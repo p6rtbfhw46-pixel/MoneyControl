@@ -608,6 +608,66 @@ struct MoneyControlTests {
         #expect(result.category == .wants)
     }
 
+    @Test func backgroundCardCalculatorMatchesEstablishedPlanningRules() {
+        let month = Date.monthStart(month: 11, year: 2026)
+        let weekly = makeExpense(
+            title: "Semanal",
+            day: 2,
+            month: month,
+            amount: 25,
+            recurrenceType: .weekly
+        )
+        let monthly = makeExpense(
+            title: "Mensal",
+            day: 12,
+            month: month,
+            amount: 300,
+            recurrenceType: .monthly
+        )
+        let income = makeIncome(
+            title: "Salário",
+            day: 20,
+            month: month,
+            amount: 1_000,
+            recurrenceType: .monthly
+        )
+        let excludedDay = weekly.occurrenceDays(in: month).last
+        let payments = [
+            ExpensePayment(transactionID: weekly.id, monthStart: month, amountPaid: 50),
+            ExpensePayment(transactionID: monthly.id, monthStart: month, amountPaid: 120)
+        ]
+        let exclusions = [
+            RecurrenceExclusion(transactionID: weekly.id, monthStart: month, occurrenceDay: excludedDay)
+        ]
+        let transactions = [weekly, monthly, income]
+        let established = MoneyCalculationService(
+            transactions: transactions,
+            payments: payments,
+            exclusions: exclusions
+        )
+        let accountID = UUID()
+        let snapshot = CurrentAccountCardSnapshot(
+            selectedMonth: month,
+            now: month.date(day: 10),
+            transactions: transactions.map(cardTransaction),
+            payments: payments.map {
+                .init(transactionID: $0.transactionID, monthStart: $0.monthStart, amountPaid: $0.amountPaid, occurrenceDay: $0.occurrenceDay)
+            },
+            exclusions: exclusions.map {
+                .init(transactionID: $0.transactionID, monthStart: $0.monthStart, occurrenceDay: $0.occurrenceDay)
+            },
+            accounts: [.init(id: accountID, initialBalance: 500)],
+            movements: []
+        )
+
+        let result = CurrentAccountCardCalculator.calculate(snapshot)
+
+        #expect(result.monthUnpaidExpenses == established.monthSummary(in: month).unpaidExpenses)
+        #expect(result.monthRemainingCalculation.base == 500)
+        #expect(result.monthRemainingCalculation.income == 1_000)
+        #expect(result.monthRemainingCalculation.unpaidExpenses == established.monthSummary(in: month).unpaidExpenses)
+    }
+
     private func makeIncome(
         title: String,
         day: Int,
@@ -653,6 +713,22 @@ struct MoneyControlTests {
             recurrenceType: recurrenceType?.rawValue,
             recurrenceMonth: recurrenceMonth,
             recurrenceEndMonthStart: recurrenceEndMonthStart
+        )
+    }
+
+    private func cardTransaction(_ transaction: MoneyTransaction) -> CurrentAccountCardSnapshot.Transaction {
+        .init(
+            id: transaction.id,
+            day: transaction.day,
+            monthStart: transaction.monthStart,
+            amount: transaction.amount,
+            kind: transaction.kind,
+            recurrence: transaction.recurrence?.rawValue,
+            recurrenceMonth: transaction.recurrenceMonth,
+            recurrenceEndMonthStart: transaction.recurrenceEndMonthStart,
+            recurrenceDisabledFromMonthStart: transaction.recurrenceDisabledFromMonthStart,
+            budgetAllocation: transaction.budgetAllocation.rawValue,
+            budgetMonthStart: transaction.budgetMonthStart
         )
     }
 }

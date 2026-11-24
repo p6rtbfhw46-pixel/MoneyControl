@@ -22,7 +22,7 @@ struct CurrentAccountSummaryMetrics: Equatable {
     var monthRemaining: Double? { monthRemainingCalculation?.result }
 }
 
-struct MonthRemainingCalculation: Equatable {
+struct MonthRemainingCalculation: Equatable, Sendable {
     let base: Double
     let income: Double
     let unpaidExpenses: Double
@@ -97,21 +97,13 @@ struct AccountBalanceSummaryTile: View {
 
 
 struct CurrentAccountMonthRemainingCard: View {
-    let month: Date
     let usesSidebarNavigation: Bool
+    let calculation: MonthRemainingCalculation?
+    let isLoading: Bool
     let onTap: (MonthRemainingCalculation) -> Void
 
-    @Query private var transactions: [MoneyTransaction]
-    @Query private var payments: [ExpensePayment]
-    @Query private var exclusions: [RecurrenceExclusion]
-    @Query private var spendAccounts: [SpendAccount]
-    @Query private var accountMovements: [AccountMovement]
-
-    @State private var value = 0.0
-    @State private var calculation: MonthRemainingCalculation?
-    @State private var isLoading = true
-
     var body: some View {
+        let value = calculation?.result ?? 0
         SummaryTile(
             title: value < 0
                 ? AppStrings.text(.monthBudgetExceeded)
@@ -130,184 +122,6 @@ struct CurrentAccountMonthRemainingCard: View {
                 }
             }
         )
-        .task(id: refreshSignature) {
-            isLoading = true
-            calculation = nil
-            try? await Task.sleep(for: .milliseconds(200))
-            guard !Task.isCancelled else { return }
-            let updatedCalculation = calculateAvailableInMonth()
-            calculation = updatedCalculation
-            value = updatedCalculation.result
-            isLoading = false
-        }
-    }
-
-
-    private var refreshSignature: Int {
-        var hasher = Hasher()
-        let currentMonth = Date().monthStart
-        let selectedMonth = month.monthStart
-        hasher.combine(selectedMonth)
-
-        transactions.forEach { transaction in
-            hasher.combine(transaction.id)
-            hasher.combine(transaction.amount)
-            hasher.combine(transaction.day)
-            hasher.combine(transaction.monthStart)
-            hasher.combine(transaction.kind)
-            hasher.combine(transaction.recurrenceType)
-            hasher.combine(transaction.recurrenceMonth)
-            hasher.combine(transaction.recurrenceEndMonthStart)
-            hasher.combine(transaction.recurrenceDisabledFromMonthStart)
-            hasher.combine(transaction.budgetAllocationType)
-            hasher.combine(transaction.budgetMonthStart)
-        }
-        payments
-            .filter {
-                let paymentMonth = $0.monthStart.monthStart
-                return paymentMonth >= currentMonth && paymentMonth <= selectedMonth
-            }
-            .forEach { payment in
-                hasher.combine(payment.transactionID)
-                hasher.combine(payment.amountPaid)
-                hasher.combine(payment.occurrenceDay)
-            }
-        exclusions
-            .filter {
-                let exclusionMonth = $0.monthStart.monthStart
-                return exclusionMonth >= currentMonth && exclusionMonth <= selectedMonth
-            }
-            .forEach { exclusion in
-                hasher.combine(exclusion.transactionID)
-                hasher.combine(exclusion.occurrenceDay)
-            }
-        spendAccounts.forEach { account in
-            hasher.combine(account.id)
-            hasher.combine(account.initialBalance)
-            hasher.combine(account.isPrimary)
-        }
-        accountMovements.forEach { movement in
-            hasher.combine(movement.id)
-            hasher.combine(movement.accountID)
-            hasher.combine(movement.amount)
-            hasher.combine(movement.date)
-            hasher.combine(movement.kind)
-            hasher.combine(movement.transactionID)
-        }
-
-        return hasher.finalize()
-    }
-
-    private func calculateAvailableInMonth() -> MonthRemainingCalculation {
-        let calendar = Calendar.current
-        let now = Date()
-        let currentMonth = now.monthStart
-        let selectedMonth = month.monthStart
-        let maximumMonth = calendar.date(byAdding: .month, value: 2, to: currentMonth)?.monthStart
-            ?? currentMonth
-        guard selectedMonth >= currentMonth, selectedMonth <= maximumMonth else {
-            return MonthRemainingCalculation(base: 0, income: 0, unpaidExpenses: 0)
-        }
-
-        let relevantPayments = payments.filter {
-            let paymentMonth = $0.monthStart.monthStart
-            return paymentMonth >= currentMonth && paymentMonth <= selectedMonth
-        }
-        let relevantExclusions = exclusions.filter {
-            let exclusionMonth = $0.monthStart.monthStart
-            return exclusionMonth >= currentMonth && exclusionMonth <= selectedMonth
-        }
-        let calculator = MoneyCalculationService(
-            transactions: transactions,
-            payments: relevantPayments,
-            exclusions: relevantExclusions
-        )
-        let totalAccountBalance: Double
-        if spendAccounts.isEmpty {
-            totalAccountBalance = calculator.accountSummary(until: now).availableBalance
-        } else {
-            totalAccountBalance = spendAccounts.reduce(0) {
-                $0 + $1.balance(with: accountMovements)
-            }
-        }
-
-        let transactionsByID = Dictionary(
-            uniqueKeysWithValues: transactions.map { ($0.id, $0) }
-        )
-        let reservedForFutureBudgets = accountMovements.reduce(0) { total, movement in
-            guard movement.kind == .income,
-                  movement.date <= now,
-                  let transactionID = movement.transactionID,
-                  let transaction = transactionsByID[transactionID],
-                  transaction.budgetMonth(
-                    forReceivedMonth: movement.date.monthStart
-                  ) > currentMonth
-            else {
-                return total
-            }
-            return total + movement.amount
-        }
-        let receivedIncomeKeys: Set<IncomeReceiptKey> = Set(accountMovements.compactMap { movement in
-            guard movement.kind == .income,
-                  let transactionID = movement.transactionID
-            else { return nil }
-            return IncomeReceiptKey(transactionID: transactionID, date: movement.date)
-        })
-        let pendingCurrentMonthIncome = calculator
-            .visibleTransactions(in: currentMonth)
-            .filter {
-                $0.kind == TransactionKind.income.rawValue
-                    && $0.isBudgeted(in: currentMonth, receivedMonth: currentMonth)
-            }
-            .reduce(0) { total, transaction in
-                total + transaction
-                    .occurrenceDays(in: currentMonth, exclusions: relevantExclusions)
-                    .filter { day in
-                        !receivedIncomeKeys.contains(
-                            IncomeReceiptKey(
-                                transactionID: transaction.id,
-                                date: currentMonth.date(day: day)
-                            )
-                        )
-                    }
-                    .reduce(0) { subtotal, day in
-                        subtotal + transaction.scheduledAmount(
-                            in: currentMonth,
-                            occurrenceDay: transaction.recurrence == .weekly ? day : nil
-                        )
-                    }
-            }
-
-        let currentSummary = calculator.monthSummary(in: currentMonth)
-        var calculation = MonthRemainingCalculation(
-            base: totalAccountBalance - reservedForFutureBudgets,
-            income: pendingCurrentMonthIncome,
-            unpaidExpenses: currentSummary.unpaidExpenses
-        )
-
-        guard selectedMonth > currentMonth else { return calculation }
-
-        var projectedMonth = calendar.date(
-            byAdding: .month,
-            value: 1,
-            to: currentMonth
-        )?.monthStart
-        while let projectedMonthValue = projectedMonth,
-              projectedMonthValue <= selectedMonth {
-            let summary = calculator.monthSummary(in: projectedMonthValue)
-            calculation = MonthRemainingCalculation(
-                base: calculation.result,
-                income: summary.income,
-                unpaidExpenses: summary.unpaidExpenses
-            )
-            projectedMonth = calendar.date(
-                byAdding: .month,
-                value: 1,
-                to: projectedMonthValue
-            )?.monthStart
-        }
-
-        return calculation
     }
 }
 
@@ -331,6 +145,7 @@ struct CurrentAccountLiveSummaryBar: View {
     @State private var balanceFootnote = ""
     @State private var monthUnpaidExpenses = 0.0
     @State private var isMonthUnpaidLoading = true
+    @State private var monthRemainingCalculation: MonthRemainingCalculation?
 
     var body: some View {
         VStack(spacing: 8) {
@@ -370,8 +185,9 @@ struct CurrentAccountLiveSummaryBar: View {
                     )
 
                     CurrentAccountMonthRemainingCard(
-                        month: month,
                         usesSidebarNavigation: usesSidebarNavigation,
+                        calculation: monthRemainingCalculation,
+                        isLoading: isMonthUnpaidLoading,
                         onTap: onOpenMonthRemaining
                     )
                 }
@@ -387,12 +203,19 @@ struct CurrentAccountLiveSummaryBar: View {
             guard !Task.isCancelled else { return }
             refreshBalance()
         }
-        .task(id: showsPlanningCards ? unpaidRefreshSignature : 0) {
+        .task(id: showsPlanningCards ? planningRefreshSignature : 0) {
             guard showsPlanningCards else { return }
             isMonthUnpaidLoading = true
+            monthRemainingCalculation = nil
             try? await Task.sleep(for: .milliseconds(200))
             guard !Task.isCancelled else { return }
-            monthUnpaidExpenses = calculateMonthUnpaidExpenses()
+            let snapshot = makePlanningSnapshot()
+            let result = await Task.detached(priority: .userInitiated) {
+                CurrentAccountCardCalculator.calculate(snapshot)
+            }.value
+            guard !Task.isCancelled else { return }
+            monthUnpaidExpenses = result.monthUnpaidExpenses
+            monthRemainingCalculation = result.monthRemainingCalculation
             isMonthUnpaidLoading = false
         }
     }
@@ -416,7 +239,7 @@ struct CurrentAccountLiveSummaryBar: View {
         return hasher.finalize()
     }
 
-    private var unpaidRefreshSignature: Int {
+    private var planningRefreshSignature: Int {
         var hasher = Hasher()
         let monthStart = month.monthStart
         hasher.combine(monthStart)
@@ -431,21 +254,33 @@ struct CurrentAccountLiveSummaryBar: View {
             hasher.combine(transaction.recurrenceMonth)
             hasher.combine(transaction.recurrenceEndMonthStart)
             hasher.combine(transaction.recurrenceDisabledFromMonthStart)
+            hasher.combine(transaction.budgetAllocationType)
+            hasher.combine(transaction.budgetMonthStart)
         }
         payments
-            .filter { $0.monthStart.monthStart == monthStart }
             .forEach { payment in
                 hasher.combine(payment.transactionID)
                 hasher.combine(payment.amountPaid)
                 hasher.combine(payment.occurrenceDay)
             }
         exclusions
-            .filter { $0.monthStart.monthStart == monthStart }
             .forEach { exclusion in
                 hasher.combine(exclusion.transactionID)
                 hasher.combine(exclusion.occurrenceDay)
             }
 
+        spendAccounts.forEach { account in
+            hasher.combine(account.id)
+            hasher.combine(account.initialBalance)
+        }
+        accountMovements.forEach { movement in
+            hasher.combine(movement.id)
+            hasher.combine(movement.accountID)
+            hasher.combine(movement.amount)
+            hasher.combine(movement.date)
+            hasher.combine(movement.kind)
+            hasher.combine(movement.transactionID)
+        }
         return hasher.finalize()
     }
 
@@ -472,22 +307,43 @@ struct CurrentAccountLiveSummaryBar: View {
             : ""
     }
 
-    private func calculateMonthUnpaidExpenses() -> Double {
-        let monthStart = month.monthStart
-        let monthPayments = payments.filter { $0.monthStart.monthStart == monthStart }
-        let monthExclusions = exclusions.filter { $0.monthStart.monthStart == monthStart }
-        let scopedCalculator = MoneyCalculationService(
-            transactions: transactions,
-            payments: monthPayments,
-            exclusions: monthExclusions
+    private func makePlanningSnapshot() -> CurrentAccountCardSnapshot {
+        CurrentAccountCardSnapshot(
+            selectedMonth: month.monthStart,
+            now: Date(),
+            transactions: transactions.map {
+                CurrentAccountCardSnapshot.Transaction(
+                    id: $0.id, day: $0.day, monthStart: $0.monthStart, amount: $0.amount,
+                    kind: $0.kind, recurrence: $0.recurrence?.rawValue,
+                    recurrenceMonth: $0.recurrenceMonth,
+                    recurrenceEndMonthStart: $0.recurrenceEndMonthStart,
+                    recurrenceDisabledFromMonthStart: $0.recurrenceDisabledFromMonthStart,
+                    budgetAllocation: $0.budgetAllocation.rawValue,
+                    budgetMonthStart: $0.budgetMonthStart
+                )
+            },
+            payments: payments.map {
+                CurrentAccountCardSnapshot.Payment(
+                    transactionID: $0.transactionID, monthStart: $0.monthStart,
+                    amountPaid: $0.amountPaid, occurrenceDay: $0.occurrenceDay
+                )
+            },
+            exclusions: exclusions.map {
+                CurrentAccountCardSnapshot.Exclusion(
+                    transactionID: $0.transactionID, monthStart: $0.monthStart,
+                    occurrenceDay: $0.occurrenceDay
+                )
+            },
+            accounts: spendAccounts.map {
+                CurrentAccountCardSnapshot.Account(id: $0.id, initialBalance: $0.initialBalance)
+            },
+            movements: accountMovements.map {
+                CurrentAccountCardSnapshot.Movement(
+                    accountID: $0.accountID, amount: $0.amount, date: $0.date,
+                    kind: $0.kind.rawValue, transactionID: $0.transactionID
+                )
+            }
         )
-        let visibleTransactions = scopedCalculator.visibleTransactions(in: month)
-        let monthCalculator = MoneyCalculationService(
-            transactions: visibleTransactions,
-            payments: monthPayments,
-            exclusions: monthExclusions
-        )
-        return monthCalculator.monthSummary(in: month).unpaidExpenses
     }
 }
 
