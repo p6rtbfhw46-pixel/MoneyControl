@@ -96,16 +96,10 @@ struct MoneyControlApp: App {
             Group {
                 if hasSeenOnboarding && hasCompletedInitialSetup {
                     authenticatedAppContent
-                } else if hasSeenOnboarding {
-                    InitialSetupWizardView {
-                        hasCompletedInitialSetup = true
-                    }
-                    .transition(.opacity)
-                    .onAppear(perform: markLaunchContentReady)
                 } else {
                     OnboardingView {
-                        hasCompletedInitialSetup = false
                         hasSeenOnboarding = true
+                        hasCompletedInitialSetup = true
                     }
                     .transition(.opacity)
                     .onAppear(perform: markLaunchContentReady)

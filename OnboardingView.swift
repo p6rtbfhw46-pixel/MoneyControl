@@ -1,346 +1,274 @@
-//
-//  OnboardingView.swift
-//  MoneyControl
-//
-
-import Charts
+import SwiftData
 import SwiftUI
 
 struct OnboardingView: View {
+    @Environment(\.modelContext) private var modelContext
+    @Query private var accounts: [SpendAccount]
+    @AppStorage(AppPreferences.selectedCurrencyCodeKey) private var currencyCode = ""
     let onFinish: () -> Void
 
-    @State private var selectedPage = 0
-
-    private let pages = OnboardingPage.pages
+    @State private var page = 0
+    @State private var balance = 0.0
+    @State private var amountText = ""
+    @State private var isSaving = false
+    @State private var errorMessage: String?
+    @FocusState private var amountFocused: Bool
 
     var body: some View {
         ZStack {
             AppPalette.appBackground.ignoresSafeArea()
-
-            VStack(spacing: 18) {
-                TabView(selection: $selectedPage) {
-                    ForEach(pages.indices, id: \.self) { index in
-                        OnboardingPageView(page: pages[index], pageIndex: index, pageCount: pages.count)
-                            .tag(index)
-                            .padding(.horizontal, 16)
-                    }
+            TabView(selection: $page) {
+                WelcomePage {
+                    withAnimation(.snappy) { page = 1 }
                 }
-                .tabViewStyle(.page(indexDisplayMode: .never))
+                .tag(0)
 
-                HStack(spacing: 8) {
-                    ForEach(pages.indices, id: \.self) { index in
-                        Circle()
-                            .fill(index == selectedPage ? AppPalette.background : AppPalette.background.opacity(0.14))
-                            .frame(width: index == selectedPage ? 9 : 8, height: index == selectedPage ? 9 : 8)
-                    }
-                }
-
-                Button {
-                    if selectedPage < pages.count - 1 {
-                        withAnimation(.snappy) {
-                            selectedPage += 1
-                        }
-                    } else {
-                        onFinish()
-                    }
-                } label: {
-                    Text(selectedPage == pages.count - 1 ? "Começar" : "Seguinte")
-                        .font(.headline)
-                        .foregroundStyle(AppPalette.surface)
-                        .frame(maxWidth: .infinity, minHeight: 54)
-                        .background(AppPalette.background, in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .padding(.horizontal, 28)
-                .padding(.bottom, 14)
+                BalancePage(
+                    amountText: $amountText,
+                    amountFocused: $amountFocused,
+                    currencySymbol: AppPreferences.selectedCurrencySymbol,
+                    isSaving: isSaving,
+                    onAmountChanged: parseAmount,
+                    onFinish: { complete(with: balance) },
+                    onZero: { complete(with: 0) }
+                )
+                .tag(1)
             }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+        }
+        .preferredColorScheme(.light)
+        .id(currencyCode)
+        .alert("Não foi possível concluir", isPresented: Binding(
+            get: { errorMessage != nil },
+            set: { if !$0 { errorMessage = nil } }
+        )) {
+            Button(AppStrings.text(.ok)) { errorMessage = nil }
+        } message: {
+            Text(errorMessage ?? "")
+        }
+    }
+
+    private func parseAmount(_ text: String) {
+        var normalized = text.replacingOccurrences(of: ",", with: ".")
+        normalized = normalized.filter { $0.isNumber || $0 == "." }
+        let parts = normalized.split(separator: ".", omittingEmptySubsequences: false)
+        if parts.count > 2 { normalized = parts.prefix(2).joined(separator: ".") }
+        balance = max(Double(normalized) ?? 0, 0)
+    }
+
+    @MainActor
+    private func complete(with initialBalance: Double) {
+        guard !isSaving else { return }
+        amountFocused = false
+        isSaving = true
+        do {
+            if accounts.isEmpty {
+                modelContext.insert(SpendAccount(
+                    name: AppStrings.text(.currentAccount),
+                    iconName: "wallet.pass.fill",
+                    colorName: SpendAccountColor.blue.rawValue,
+                    initialBalance: max(initialBalance, 0),
+                    isPrimary: true
+                ))
+            }
+            try modelContext.save()
+            onFinish()
+        } catch {
+            isSaving = false
+            errorMessage = "Tente novamente. Os seus dados não foram alterados."
         }
     }
 }
 
-private struct OnboardingPage: Identifiable {
-    enum Illustration {
-        case wallet
-        case spending
-        case rule
-        case privacy
-        case start
-    }
-
-    let id = UUID()
-    let titleParts: [(String, Bool)]
-    let body: String
-    let illustration: Illustration
-
-    static let pages: [OnboardingPage] = [
-        OnboardingPage(
-            titleParts: [("Tenha ", false), ("controlo", true), ("\nsobre o seu\n", false), ("dinheiro", true)],
-            body: "Registe os seus rendimentos e despesas em segundos e descubra para onde vai o seu dinheiro todos os meses.",
-            illustration: .wallet
-        ),
-        OnboardingPage(
-            titleParts: [("Saiba\nexatamente\n", false), ("onde gasta", true)],
-            body: "A SpendWise organiza automaticamente as suas despesas por categorias para lhe mostrar os seus maiores gastos.",
-            illustration: .spending
-        ),
-        OnboardingPage(
-            titleParts: [("Siga a regra\n", false), ("50/30/20", true)],
-            body: "Compare os seus gastos com uma distribuição equilibrada e perceba onde pode ajustar.",
-            illustration: .rule
-        ),
-        OnboardingPage(
-            titleParts: [("Os seus dados\nsão apenas ", false), ("seus", true)],
-            body: "Todos os dados permanecem no seu dispositivo. Nunca são enviados para servidores nem partilhados com terceiros.",
-            illustration: .privacy
-        ),
-        OnboardingPage(
-            titleParts: [("Vamos organizar\nas suas ", false), ("finanças", true)],
-            body: "Em menos de um minuto terá o seu primeiro orçamento criado.",
-            illustration: .start
-        )
-    ]
-}
-
-private struct OnboardingPageView: View {
-    let page: OnboardingPage
-    let pageIndex: Int
-    let pageCount: Int
+private struct WelcomePage: View {
+    let onContinue: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
-            highlightedTitle
-                .padding(.top, 40)
-                .font(.system(size: 30, weight: .bold))
-                .multilineTextAlignment(.center)
-                .lineSpacing(2)
-                .minimumScaleFactor(0.72)
-                .padding(.horizontal, 18)
-
-            Text(page.body)
-                .font(.callout)
-                .multilineTextAlignment(.center)
+            Spacer(minLength: 32)
+            SpendWiseMark()
+            Text("SpendWise")
+                .font(.system(size: 24, weight: .semibold))
                 .foregroundStyle(AppPalette.background)
+                .padding(.top, 20)
+            Text("O seu dinheiro, mais simples.")
+                .font(.system(size: 27, weight: .bold))
+                .foregroundStyle(AppPalette.background)
+                .multilineTextAlignment(.center)
+                .padding(.top, 42)
+            Text("Organize as suas despesas, acompanhe as suas\npoupanças e planeie o seu futuro.")
+                .font(.system(size: 18))
+                .foregroundStyle(AppPalette.bodyText)
+                .multilineTextAlignment(.center)
                 .lineSpacing(4)
-                .padding(.horizontal, 24)
                 .padding(.top, 22)
-
-            Spacer(minLength: 18)
-
-            illustration
-                .frame(maxWidth: .infinity)
-                .frame(height: 320)
-                .padding(.horizontal, 14)
-                .padding(.bottom, 24)
+            VStack(alignment: .leading, spacing: 22) {
+                BenefitRow("Controle o seu orçamento", image: "checkmark.circle")
+                BenefitRow("Crie objetivos financeiros", image: "checkmark.circle")
+                BenefitRow("Os seus dados são privados", image: "lock")
+            }
+            .padding(.top, 38)
+            Spacer(minLength: 24)
+            PrimaryButton(title: "Começar", action: onContinue)
+            PageIndicator(page: 0).padding(.top, 22).padding(.bottom, 10)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 24))
-        .shadow(color: AppPalette.background.opacity(0.08), radius: 18, y: 8)
-    }
-
-    private var highlightedTitle: Text {
-        var title = AttributedString()
-
-        for part in page.titleParts {
-            var segment = AttributedString(part.0)
-            segment.foregroundColor = part.1 ? AppPalette.positive : AppPalette.background
-            title += segment
-        }
-
-        return Text(title)
-    }
-
-    @ViewBuilder
-    private var illustration: some View {
-        switch page.illustration {
-        case .wallet:
-            WalletIllustration()
-        case .spending:
-            SpendingIllustration()
-        case .rule:
-            RuleIllustration()
-        case .privacy:
-            PrivacyIllustration()
-        case .start:
-            StartIllustration()
-        }
+        .padding(.horizontal, 24)
     }
 }
 
-private struct WalletIllustration: View {
-    var body: some View {
-        ZStack(alignment: .bottomLeading) {
-            Circle()
-                .fill(AppPalette.mintSurface)
-                .frame(width: 230, height: 230)
-                .offset(x: 18, y: -8)
+private struct BalancePage: View {
+    @Binding var amountText: String
+    let amountFocused: FocusState<Bool>.Binding
+    let currencySymbol: String
+    let isSaving: Bool
+    let onAmountChanged: (String) -> Void
+    let onFinish: () -> Void
+    let onZero: () -> Void
 
-            VStack(alignment: .trailing, spacing: 10) {
-                Image(systemName: "arrow.up.right")
-                    .font(.system(size: 34, weight: .bold))
-                HStack(alignment: .bottom, spacing: 12) {
-                    ForEach([52, 86, 124, 166], id: \.self) { height in
-                        RoundedRectangle(cornerRadius: 5)
-                            .fill(AppPalette.positive)
-                            .frame(width: 24, height: CGFloat(height))
-                    }
+    var body: some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: 20)
+            WalletMark().frame(height: 108)
+            Text("Qual é o seu saldo inicial?")
+                .font(.system(size: 27, weight: .bold))
+                .foregroundStyle(AppPalette.background)
+                .multilineTextAlignment(.center)
+                .padding(.top, 24)
+            Text("Introduza o valor que tem atualmente disponível na\nsua conta principal.")
+                .font(.system(size: 18))
+                .foregroundStyle(AppPalette.bodyText)
+                .multilineTextAlignment(.center)
+                .lineSpacing(4)
+                .padding(.top, 18)
+            VStack(spacing: 18) {
+                Text("Saldo inicial")
+                    .font(.system(size: 18))
+                    .foregroundStyle(AppPalette.bodyText)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    TextField("0,00", text: $amountText)
+                        .font(.system(size: 34, weight: .bold))
+                        .foregroundStyle(AppPalette.background)
+                        .multilineTextAlignment(.trailing)
+                        .keyboardType(.decimalPad)
+                        .focused(amountFocused)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .onChange(of: amountText) { _, value in onAmountChanged(value) }
+                    Text(currencySymbol)
+                        .font(.system(size: 30, weight: .bold))
+                        .foregroundStyle(AppPalette.background)
                 }
             }
-            .foregroundStyle(AppPalette.positive)
-            .offset(x: 126, y: -108)
-
-            RoundedRectangle(cornerRadius: 18)
-                .fill(AppPalette.background)
-                .frame(width: 228, height: 126)
-                .overlay(alignment: .trailing) {
-                    Circle()
-                        .fill(AppPalette.secondary.opacity(0.35))
-                        .frame(width: 46, height: 46)
-                        .overlay {
-                            Circle().fill(AppPalette.surface).frame(width: 14, height: 14)
-                        }
-                        .padding(.trailing, 14)
+            .frame(maxWidth: .infinity, minHeight: 138)
+            .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 20))
+            .padding(.top, 24)
+            Label {
+                Text("Poderá adicionar outras contas e movimentos mais tarde.")
+                    .font(.system(size: 16))
+                    .foregroundStyle(AppPalette.bodyText)
+            } icon: {
+                Image(systemName: "info.circle").foregroundStyle(AppPalette.background)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 20)
+            Spacer(minLength: 20)
+            PrimaryButton(title: "Entrar na SpendWise", isLoading: isSaving, action: onFinish)
+                .disabled(isSaving)
+            Button("Começar com saldo zero", action: onZero)
+                .font(.system(size: 16))
+                .foregroundStyle(AppPalette.bodyText)
+                .disabled(isSaving)
+                .padding(.top, 18)
+            PageIndicator(page: 1).padding(.top, 22).padding(.bottom, 10)
+        }
+        .padding(.horizontal, 24)
+        .toolbar {
+            if amountFocused.wrappedValue {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button(AppStrings.text(.ok)) { amountFocused.wrappedValue = false }
                 }
-
-            Image(systemName: "coloncurrencysign.circle.fill")
-                .font(.system(size: 60))
-                .foregroundStyle(AppPalette.accent)
-                .offset(x: 184, y: 18)
-
-            Image(systemName: "banknote.fill")
-                .font(.system(size: 74))
-                .foregroundStyle(AppPalette.positive)
-                .rotationEffect(.degrees(-14))
-                .offset(x: 26, y: -70)
+            }
         }
     }
 }
 
-private struct SpendingIllustration: View {
-    private let values = [35.0, 25.0, 15.0, 15.0, 10.0]
-    private let colors = [AppPalette.background, AppPalette.primary, AppPalette.positive, AppPalette.accent, AppPalette.purple]
-
+private struct SpendWiseMark: View {
     var body: some View {
-        VStack(spacing: 18) {
-            Chart(values.indices, id: \.self) { index in
-                SectorMark(angle: .value("Percentagem", values[index]), innerRadius: .ratio(0.56), angularInset: 1.5)
-                    .foregroundStyle(colors[index])
-                    .cornerRadius(4)
-            }
-            .frame(width: 190, height: 190)
-
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-                iconLabel("Casa", "house.fill", colors[0], "35%")
-                iconLabel("Alimentação", "fork.knife", colors[1], "25%")
-                iconLabel("Transportes", "car.fill", colors[2], "15%")
-                iconLabel("Lazer", "gift.fill", colors[3], "15%")
-            }
+        HStack(alignment: .bottom, spacing: 12) {
+            bar(AppPalette.background, width: 30, height: 42)
+            bar(AppPalette.primary, width: 30, height: 66)
+            bar(AppPalette.secondary, width: 30, height: 92)
         }
     }
 
-    private func iconLabel(_ title: String, _ icon: String, _ color: Color, _ value: String) -> some View {
-        VStack(spacing: 4) {
-            Image(systemName: icon)
-                .font(.headline)
-                .foregroundStyle(AppPalette.surface)
-                .frame(width: 36, height: 36)
-                .background(color, in: Circle())
-            Text(title)
-                .font(.caption2.bold())
-            Text(value)
-                .font(.caption2)
-        }
-        .foregroundStyle(AppPalette.background)
+    private func bar(_ color: Color, width: CGFloat, height: CGFloat) -> some View {
+        RoundedRectangle(cornerRadius: 11).fill(color).frame(width: width, height: height)
     }
 }
 
-private struct RuleIllustration: View {
-    private let values = [50.0, 30.0, 20.0]
-    private let colors = [AppPalette.background, AppPalette.primary, AppPalette.savings]
-
+private struct WalletMark: View {
     var body: some View {
-        VStack(spacing: 16) {
-            ZStack {
-                Chart(values.indices, id: \.self) { index in
-                    SectorMark(angle: .value("Percentagem", values[index]), innerRadius: .ratio(0.58), angularInset: 1.5)
-                        .foregroundStyle(colors[index])
-                        .cornerRadius(4)
-                }
-                Text("50/30/20")
-                    .font(.title2.bold())
-                    .foregroundStyle(AppPalette.background)
-            }
-            .frame(width: 220, height: 220)
-
-            VStack(alignment: .leading, spacing: 10) {
-                legend("50% Necessidades (Essenciais)", AppPalette.background)
-                legend("30% Desejos (Estilo de Vida)", AppPalette.primary)
-                legend("20% Poupança", AppPalette.savings)
-            }
-        }
-    }
-
-    private func legend(_ text: String, _ color: Color) -> some View {
-        HStack(spacing: 10) {
-            Circle().fill(color).frame(width: 12, height: 12)
-            Text(text).font(.caption).foregroundStyle(AppPalette.background)
+        ZStack {
+            RoundedRectangle(cornerRadius: 9).fill(AppPalette.background)
+                .frame(width: 92, height: 54).rotationEffect(.degrees(-12)).offset(y: -12)
+            RoundedRectangle(cornerRadius: 15).fill(AppPalette.secondary).frame(width: 124, height: 72)
+            RoundedRectangle(cornerRadius: 14).fill(AppPalette.mediumGreen)
+                .frame(width: 124, height: 60).offset(y: 8)
+            RoundedRectangle(cornerRadius: 9).fill(AppPalette.secondary)
+                .frame(width: 42, height: 26)
+                .overlay { Circle().fill(AppPalette.background).frame(width: 9, height: 9) }
+                .offset(x: 56, y: 8)
+            Text("€").font(.system(size: 26, weight: .medium)).foregroundStyle(AppPalette.surface)
+                .frame(width: 46, height: 46)
+                .background(Color(red: 0.95, green: 0.67, blue: 0.22), in: Circle())
+                .overlay { Circle().stroke(Color(red: 1, green: 0.76, blue: 0.34), lineWidth: 4) }
+                .offset(x: -42, y: 32)
         }
     }
 }
 
-private struct PrivacyIllustration: View {
+private struct BenefitRow: View {
+    let title: String
+    let image: String
+    init(_ title: String, image: String) { self.title = title; self.image = image }
     var body: some View {
-        VStack(spacing: 18) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 34)
-                    .fill(AppPalette.background)
-                    .frame(width: 148, height: 236)
-                RoundedRectangle(cornerRadius: 26)
-                    .fill(AppPalette.mintSurface)
-                    .frame(width: 124, height: 198)
-                Image(systemName: "lock.fill")
-                    .font(.system(size: 80))
-                    .foregroundStyle(AppPalette.surface)
-                Image(systemName: "checkmark.shield.fill")
-                    .font(.system(size: 86))
-                    .foregroundStyle(AppPalette.positive)
-                    .offset(x: 78, y: 72)
-            }
-
-            Label("100% Privado", systemImage: "lock.fill")
-                .font(.headline)
-                .foregroundStyle(AppPalette.positive)
-                .padding(.horizontal, 24)
-                .padding(.vertical, 14)
-                .background(AppPalette.mintSurface.opacity(0.7), in: RoundedRectangle(cornerRadius: 16))
-        }
+        Label(title, systemImage: image)
+            .font(.system(size: 17))
+            .foregroundStyle(AppPalette.background)
     }
 }
 
-private struct StartIllustration: View {
+private struct PrimaryButton: View {
+    let title: String
+    var isLoading = false
+    let action: () -> Void
     var body: some View {
-        VStack(spacing: 24) {
-            Image("SpendWiseIcon")
-                .resizable()
-                .scaledToFit()
-                .frame(width: 126, height: 126)
-                .clipShape(RoundedRectangle(cornerRadius: 28))
-                .shadow(color: AppPalette.background.opacity(0.22), radius: 16, y: 8)
-
-            HStack(spacing: 12) {
-                Image(systemName: "chart.bar.fill")
-                    .font(.title2)
-                    .foregroundStyle(AppPalette.positive)
-                Text("Pronto para começar")
-                    .font(.headline)
-                    .foregroundStyle(AppPalette.background)
+        Button(action: action) {
+            Group {
+                if isLoading { ProgressView().tint(AppPalette.surface) }
+                else { Text(title).font(.system(size: 19, weight: .semibold)) }
             }
-            .padding(.horizontal, 24)
-            .padding(.vertical, 16)
-            .background(AppPalette.mintSurface.opacity(0.72), in: RoundedRectangle(cornerRadius: 18))
+            .foregroundStyle(AppPalette.surface)
+            .frame(maxWidth: .infinity, minHeight: 62)
+            .background(AppPalette.background, in: RoundedRectangle(cornerRadius: 17))
         }
+        .buttonStyle(.plain)
     }
 }
 
-#Preview {
-    OnboardingView {}
+private struct PageIndicator: View {
+    let page: Int
+    var body: some View {
+        HStack(spacing: 8) {
+            ForEach(0..<2, id: \.self) { index in
+                Circle().fill(index == page ? AppPalette.bodyText : Color.clear)
+                    .frame(width: 10, height: 10)
+                    .overlay { Circle().stroke(AppPalette.bodyText, lineWidth: 1.5) }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Página \(page + 1) de 2")
+    }
 }
+
+#Preview { OnboardingView {} }
