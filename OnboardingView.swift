@@ -11,6 +11,7 @@ struct OnboardingView: View {
     @State private var balance = 0.0
     @State private var amountText = ""
     @State private var isSaving = false
+    @State private var showsZeroBalanceConfirmation = false
     @State private var errorMessage: String?
     @FocusState private var amountFocused: Bool
 
@@ -28,9 +29,10 @@ struct OnboardingView: View {
                     amountFocused: $amountFocused,
                     currencySymbol: AppPreferences.selectedCurrencySymbol,
                     isSaving: isSaving,
+                    isAmountFocused: amountFocused,
                     onAmountChanged: parseAmount,
-                    onFinish: { complete(with: balance) },
-                    onZero: { complete(with: 0) }
+                    onFinish: { requestCompletion(with: balance) },
+                    onZero: { requestCompletion(with: 0) }
                 )
                 .tag(1)
             }
@@ -38,6 +40,12 @@ struct OnboardingView: View {
         }
         .preferredColorScheme(.light)
         .id(currencyCode)
+        .alert("Continuar com saldo zero?", isPresented: $showsZeroBalanceConfirmation) {
+            Button("Cancelar", role: .cancel) {}
+            Button("OK") { complete(with: 0) }
+        } message: {
+            Text("Não foi introduzido um saldo inicial. Pretende entrar na SpendWise com saldo zero?")
+        }
         .alert("Não foi possível concluir", isPresented: Binding(
             get: { errorMessage != nil },
             set: { if !$0 { errorMessage = nil } }
@@ -54,6 +62,16 @@ struct OnboardingView: View {
         let parts = normalized.split(separator: ".", omittingEmptySubsequences: false)
         if parts.count > 2 { normalized = parts.prefix(2).joined(separator: ".") }
         balance = max(Double(normalized) ?? 0, 0)
+    }
+
+    private func requestCompletion(with initialBalance: Double) {
+        guard initialBalance > 0 else {
+            amountFocused = false
+            showsZeroBalanceConfirmation = true
+            return
+        }
+
+        complete(with: initialBalance)
     }
 
     @MainActor
@@ -121,6 +139,7 @@ private struct BalancePage: View {
     let amountFocused: FocusState<Bool>.Binding
     let currencySymbol: String
     let isSaving: Bool
+    let isAmountFocused: Bool
     let onAmountChanged: (String) -> Void
     let onFinish: () -> Void
     let onZero: () -> Void
@@ -172,7 +191,7 @@ private struct BalancePage: View {
             .padding(.top, 20)
             Spacer(minLength: 20)
             PrimaryButton(title: "Entrar na SpendWise", isLoading: isSaving, action: onFinish)
-                .disabled(isSaving)
+                .disabled(isSaving || isAmountFocused)
             Button("Começar com saldo zero", action: onZero)
                 .font(.system(size: 16))
                 .foregroundStyle(AppPalette.bodyText)
