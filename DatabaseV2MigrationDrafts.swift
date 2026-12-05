@@ -9,6 +9,7 @@ struct LegacyTransactionSnapshot: Sendable, Equatable {
     let kind: String
     let repeatsEveryMonth: Bool
     let recurrenceType: String?
+    let recurrenceMonth: Int
     let recurrenceEndMonthStart: Date?
     let recurrenceDisabledFromMonthStart: Date?
     let accountID: UUID?
@@ -36,6 +37,7 @@ struct RecurringTransactionMigrationDraft: Sendable, Equatable {
     let startsAt: Date
     let endsAt: Date?
     let frequency: String
+    let recurrenceMonth: Int
     let occurrenceDay: Int?
     let descriptionText: String
     let amountMinorUnits: Int64
@@ -81,6 +83,7 @@ struct DatabaseV2MigrationService {
             startsAt: snapshot.monthStart,
             endsAt: snapshot.recurrenceEndMonthStart,
             frequency: frequency,
+            recurrenceMonth: snapshot.recurrenceMonth,
             occurrenceDay: snapshot.day,
             descriptionText: snapshot.title,
             amountMinorUnits: amount.minorUnits,

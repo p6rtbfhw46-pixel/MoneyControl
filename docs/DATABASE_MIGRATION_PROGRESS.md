@@ -27,12 +27,13 @@ Atualizado em 2026-12-05. Estado: Fase 0 encerrada com baseline parcial document
 - [x] Criar fixtures de referência em `docs/DATABASE_V1_BASELINE_REFERENCE.md`.
 - [x] Registar benchmark de arranque e limitações em `docs/DATABASE_V1_BASELINE_BENCHMARK.md`.
 - [~] Implementar schema V2 (modelos paralelos e preview container criados; ainda não registados no container ativo).
-- [~] Preparar migração V1→V2 (snapshots/drafts puros criados; escrita no store ainda pendente).
+- [~] Preparar conversão única do backup V1 de desenvolvimento (snapshots/drafts puros criados; ferramenta, relatório e importação ainda pendentes).
 - [x] Implementar materialização de recorrências no preview isolado.
 - [x] Implementar saldos/resumos persistidos no preview isolado.
 - [ ] Migrar leituras e escritas.
 - [ ] Executar testes e benchmarks.
-- [ ] Remover legado após equivalência funcional.
+- [ ] Validar conversão/importação dos dados pessoais de desenvolvimento.
+- [ ] Remover legado antes da primeira publicação V2.
 
 ## Decisões tomadas
 
@@ -52,6 +53,15 @@ Atualizado em 2026-12-05. Estado: Fase 0 encerrada com baseline parcial document
 - A geração só avança o marcador após inserção completa e `save()` bem-sucedido; falhas retomam por identidade de ocorrência sem duplicados.
 - Foram criados `MoneyControl/DatabaseV2Models.swift` e os modelos paralelos `MonthlyPeriodV2`, `RecurringTransactionV2`, `MonthlyTransactionV2` e `MonthlySummaryV2`; o sufixo `V2` evita colisões durante a fase expand.
 - Criado `MoneyControl/DatabaseV2MigrationDrafts.swift`: transforma snapshots legados em drafts `Sendable`, com conversão `Double` → `Decimal` → `Int64`, identidade estável baseada no UUID legado, revisão inicial, período orçamental e clamp de dias inválidos. Ainda não escreve na store.
+- Criados no target de testes `MoneyControl/MoneyControlTests/DatabaseV2BackupMigrationReport.swift` e respetivos testes: contrato determinístico de relatório com checksum SHA-256, contagens das 15 coleções V1, IDs preservados, ocorrências materializadas, diferenças monetárias e avisos. Não é dependência do target de produção.
+- Criados no target de testes `MoneyControl/MoneyControlTests/DatabaseV2DevelopmentBackupConverter.swift` e `DatabaseV2DevelopmentBackupConverterTests.swift`: conversão parcial de `BackupTransaction` para drafts V2, incluindo `recurrenceMonth`, com bloqueios explícitos para domínios ainda não mapeados, ausência de contas, writer/importer V2 e configurações fora do JSON. O resultado parcial não pode ser importado.
+- Os testes de drafts, relatório e conversor foram executados em conjunto: 5/5 passaram. A conversão continua deliberadamente sem efeitos persistidos e sem acesso a qualquer backup pessoal.
+- O conversor de desenvolvimento passou a conservar também drafts brutos de todos os 15 domínios V1, separados dos drafts financeiros V2 já normalizados. Isto preserva os campos originais enquanto os mapeamentos relacionais são concluídos; 2/2 testes do conversor passaram (`incompleteSourceIsConvertedToDraftsButBlockedFromImport`, `converterKeepsLegacyDomainDraftsAndStableV2DraftsSeparate`).
+- A migração automática do store V1 foi retirada da estratégia de produção. A Fase 6 passa a ser uma conversão única de backup, executada numa ferramenta/target temporário e arquivável, seguida de importação pelo mecanismo normal V2.
+- Instalações novas devem criar diretamente o schema V2. A limpeza pré-publicação passa a ser uma fase obrigatória para remover modelos, serviços, queries e conversores exclusivos da V1 do target distribuído.
+- Criado `MoneyControl/MoneyControlTests/DatabaseV2FinancialMigrationDrafts.swift`: normalização temporária de pagamentos, histórico de pagamentos, exclusões, contas, movimentos de conta, créditos e poupanças. Os drafts preservam IDs legados, separam `operationID` de `effectID`, derivam identidades determinísticas e convertem valores com escala monetária explícita. Continuam sem persistência e fora do target de produção.
+- O resultado do conversor passou a expor `financialDrafts` além dos drafts brutos V1 e dos drafts de transações/recorrências V2. Foram validados os drafts de conta e conversão de saldo (`100` → `10_000` unidades mínimas em EUR) nos testes do conversor.
+- Criado `MoneyControl/MoneyControlTests/DatabaseV2PlanningAuditMigrationDrafts.swift`: drafts temporários para auditoria, planeamentos, tipos de item, itens e movimentos de planeamento. Os movimentos recebem `operationID` e `effectID` determinísticos; os valores monetários são convertidos para unidades mínimas sem criar efeitos financeiros.
 
 ## Problemas/conflitos encontrados
 
@@ -62,6 +72,8 @@ Atualizado em 2026-12-05. Estado: Fase 0 encerrada com baseline parcial document
 - Saldos atuais são derivados de movimentos carregados, não persistidos.
 - O formato de dinheiro atual é `Double`; a migração para `Int64` exige definir escala por moeda, arredondamento e relatório de diferenças.
 - O deployment target da app é iOS 26.0; targets de testes estão em iOS 26.5.
+- O backup JSON documentado cobre entidades persistidas, mas ainda não foi provado que inclui AppStorage, UserDefaults, Keychain ou ficheiros auxiliares; estes mecanismos precisam de inventário e decisão antes da conversão pessoal.
+- A limitação principal da nova estratégia é que o conversor de backup ainda não existe como ferramenta executável e a importação V2 completa ainda não foi validada num dispositivo limpo.
 
 ## Testes realizados nesta fase
 
@@ -91,6 +103,14 @@ Atualizado em 2026-12-05. Estado: Fase 0 encerrada com baseline parcial document
 - Criados `MoneyControl/DatabaseV2SummaryService.swift` e `MoneyControl/DatabaseV2IntegrityService.swift`, distinguindo projetado/real, persistindo resumos por período e permitindo detetar/reconstruir saldos a partir de `AccountMovementV2`.
 - Testes de resumo e integridade executados no scheme `MoneyControl Full Tests`: 2/2 passaram (`summarySeparatesProjectedAndActualValues`, `integrityServiceDetectsAndRebuildsPersistedBalance`).
 - Criado `MoneyControl/MoneyControlTests/DatabaseV2MigrationDraftTests.swift`; testes de identidade estável, conversão monetária, periodicidade, mês orçamental e fevereiro bissexto: 2/2 passaram (`migrationPreservesStableIdentityAndConvertsLegacyMoney`, `migrationClampsInvalidCalendarDaysWithoutChangingIdentity`).
+- A estratégia de backup V1→V2 foi reavaliada: não será criada migração automática do store no arranque; a conversão pessoal será feita sobre cópia validada, com relatório e importação numa instalação V2 limpa. Ainda não foram tocados dados pessoais nem executada conversão.
+- Build de testes após o relatório de backup: passou sem erros (3,852 s). Testes do relatório no scheme `MoneyControl Full Tests`: 2/2 passaram (`reportCapturesAllLegacyCollectionsAndDoesNotApproveIncompleteImport`, `reportRoundTripPreservesChecksumsAndFinancialDifferences`).
+- Build após o conversor parcial: passou sem erros (11,960 s). Teste do conversor no scheme `MoneyControl Full Tests`: 1/1 passou (`incompleteSourceIsConvertedToDraftsButBlockedFromImport`).
+- Build após os drafts financeiros e integração no conversor: passou sem erros (5,399 s). Os dois testes do conversor passaram, incluindo a exposição dos drafts financeiros.
+- A execução do scheme `MoneyControl Full Tests` iniciou os 61 testes em paralelo, mas ficou retida nos benchmarks V1 de 1.000/10.000/50.000/100.000 movimentos. Não foram esperados resultados adicionais nem inventadas métricas; os testes V2 relevantes observados no log passaram, incluindo os dois do conversor, os dois de migração, os dois do relatório, a conversão monetária e a identidade de ocorrência. A execução integral foi interrompida por duração excessiva do runner.
+- Por decisão de continuidade, os benchmarks V1 não serão repetidos nesta fase. A limitação e a ausência de métricas para os quatro volumes permanecem registadas; o trabalho prossegue na preparação V2.
+- Build após os drafts de planeamentos/auditoria: passou sem erros (7,232 s). Testes direcionados do conversor: 2/2 passaram.
+- Criado `MoneyControl/MoneyControlTests/DatabaseV2PlanningAuditMigrationDraftTests.swift`: valida preservação de relações entre planeamento, tipo, item e movimento, conversão monetária de auditoria/planeamento e identidade de efeitos de planeamento. Teste direcionado: 1/1 passou.
 
 ## Cálculos financeiros atuais documentados
 
@@ -105,4 +125,4 @@ Atualizado em 2026-12-05. Estado: Fase 0 encerrada com baseline parcial document
 
 ## Trabalho pendente
 
-Fase 0 está encerrada com limitações documentadas. A baseline de arranque e os testes existentes são válidos; a baseline de massa controlada ficou sem resultados por duração excessiva do runner. O harness foi preservado para comparação futura. A Fase 1 foi iniciada com modelos paralelos V2, preview container isolado em memória, conversão monetária centralizada, repositórios limitados por período, materialização incremental idempotente de recorrências, serviços financeiros transacionais, resumos persistidos, reconciliação de saldos e drafts puros para migração. Tudo permanece fora do container ativo, sem apagar ou substituir o legado e sem alterar fórmulas ou comportamento funcional. Ainda faltam o escritor da migração V1→V2, integração com as views, equivalência funcional completa e benchmarks V2 comparáveis.
+Fase 0 está encerrada com limitações documentadas. A baseline de arranque e os testes existentes são válidos; a baseline de massa controlada ficou sem resultados por duração excessiva do runner. O harness foi preservado para comparação futura. A Fase 1 foi iniciada com modelos paralelos V2, preview container isolado em memória, conversão monetária centralizada, repositórios limitados por período, materialização incremental idempotente de recorrências, serviços financeiros transacionais, resumos persistidos, reconciliação de saldos e drafts puros para conversão. A estratégia foi alterada para não levar migração V1 automática para produção: falta criar a ferramenta temporária de conversão de backup, inventariar configurações fora do JSON, validar importação numa instalação V2 limpa e executar a equivalência financeira. Tudo permanece fora do container ativo e nenhum dado pessoal foi alterado. Antes da publicação, será obrigatória a remoção do legado V1 do target de produção.

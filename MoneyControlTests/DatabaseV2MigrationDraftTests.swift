@@ -17,6 +17,7 @@ struct DatabaseV2MigrationDraftTests {
             kind: "income",
             repeatsEveryMonth: true,
             recurrenceType: "annual",
+            recurrenceMonth: 2,
             recurrenceEndMonthStart: nil,
             recurrenceDisabledFromMonthStart: nil,
             accountID: nil,
@@ -40,6 +41,7 @@ struct DatabaseV2MigrationDraftTests {
         #expect(recurring?.stableIdentity == "legacy:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
         #expect(recurring?.revisionID == "legacy:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee::revision:1")
         #expect(recurring?.frequency == "annual")
+        #expect(recurring?.recurrenceMonth == 2)
     }
 
     @Test
@@ -57,6 +59,7 @@ struct DatabaseV2MigrationDraftTests {
             kind: "expense",
             repeatsEveryMonth: false,
             recurrenceType: nil,
+            recurrenceMonth: 1,
             recurrenceEndMonthStart: nil,
             recurrenceDisabledFromMonthStart: nil,
             accountID: nil,
