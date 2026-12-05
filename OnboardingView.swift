@@ -24,6 +24,11 @@ struct OnboardingView: View {
                 }
                 .tag(0)
 
+                EssentialsPage {
+                    withAnimation(.snappy) { page = 2 }
+                }
+                .tag(1)
+
                 BalancePage(
                     amountText: $amountText,
                     amountFocused: $amountFocused,
@@ -34,19 +39,27 @@ struct OnboardingView: View {
                     onFinish: { requestCompletion(with: balance) },
                     onZero: { requestCompletion(with: 0) }
                 )
-                .tag(1)
+                .tag(2)
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                PageIndicator(page: page)
+                    .padding(.top, 12)
+                    .padding(.bottom, 10)
+            }
         }
         .preferredColorScheme(.light)
         .id(currencyCode)
-        .alert("Continuar com saldo zero?", isPresented: $showsZeroBalanceConfirmation) {
-            Button("Cancelar", role: .cancel) {}
+        .alert(onboardingText("Continuar com saldo zero?", "Continue with a zero balance?"), isPresented: $showsZeroBalanceConfirmation) {
+            Button(onboardingText("Cancelar", "Cancel"), role: .cancel) {}
             Button("OK") { complete(with: 0) }
         } message: {
-            Text("Não foi introduzido um saldo inicial. Pretende entrar na SpendWise com saldo zero?")
+            Text(onboardingText(
+                "Não foi introduzido um saldo inicial. Pretende entrar na SpendWise com saldo zero?",
+                "No initial balance was entered. Do you want to enter SpendWise with a zero balance?"
+            ))
         }
-        .alert("Não foi possível concluir", isPresented: Binding(
+        .alert(onboardingText("Não foi possível concluir", "Unable to finish"), isPresented: Binding(
             get: { errorMessage != nil },
             set: { if !$0 { errorMessage = nil } }
         )) {
@@ -93,7 +106,10 @@ struct OnboardingView: View {
             onFinish()
         } catch {
             isSaving = false
-            errorMessage = "Tente novamente. Os seus dados não foram alterados."
+            errorMessage = onboardingText(
+                "Tente novamente. Os seus dados não foram alterados.",
+                "Please try again. Your data has not been changed."
+            )
         }
     }
 }
@@ -109,28 +125,162 @@ private struct WelcomePage: View {
                 .font(.system(size: 24, weight: .semibold))
                 .foregroundStyle(AppPalette.background)
                 .padding(.top, 20)
-            Text("O seu dinheiro, mais simples.")
+            Text(onboardingText("O seu dinheiro, mais simples.", "Your money, made simpler."))
                 .font(.system(size: 27, weight: .bold))
                 .foregroundStyle(AppPalette.background)
                 .multilineTextAlignment(.center)
                 .padding(.top, 42)
-            Text("Organize as suas despesas, acompanhe as suas\npoupanças e planeie o seu futuro.")
+            Text(onboardingText(
+                "Organize as suas despesas, acompanhe as suas\npoupanças e planeie o seu futuro.",
+                "Organize your expenses, track your savings,\nand plan your future."
+            ))
                 .font(.system(size: 18))
                 .foregroundStyle(AppPalette.bodyText)
                 .multilineTextAlignment(.center)
                 .lineSpacing(4)
                 .padding(.top, 22)
             VStack(alignment: .leading, spacing: 22) {
-                BenefitRow("Controle o seu orçamento", image: "checkmark.circle")
-                BenefitRow("Crie objetivos financeiros", image: "checkmark.circle")
-                BenefitRow("Os seus dados são privados", image: "lock")
+                BenefitRow(onboardingText("Controle o seu orçamento", "Keep your budget under control"), image: "checkmark.circle")
+                BenefitRow(onboardingText("Crie objetivos financeiros", "Create financial goals"), image: "checkmark.circle")
+                BenefitRow(onboardingText("Os seus dados são privados", "Your data stays private"), image: "lock")
             }
             .padding(.top, 38)
             Spacer(minLength: 24)
-            PrimaryButton(title: "Começar", action: onContinue)
-            PageIndicator(page: 0).padding(.top, 22).padding(.bottom, 10)
+            PrimaryButton(title: onboardingText("Começar", "Get started"), action: onContinue)
         }
         .padding(.horizontal, 24)
+    }
+}
+
+private struct EssentialsPage: View {
+    let onContinue: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: 18)
+
+            EssentialsMark()
+                .frame(height: 92)
+
+            Text(onboardingText("Comece pelo essencial", "Start with the essentials"))
+                .font(.system(size: 27, weight: .bold))
+                .foregroundStyle(AppPalette.background)
+                .multilineTextAlignment(.center)
+                .padding(.top, 20)
+
+            Text(onboardingText(
+                "A SpendWise ajuda-o a organizar o presente e a preparar o futuro.",
+                "SpendWise helps you organize today and prepare for the future."
+            ))
+            .font(.system(size: 17))
+            .foregroundStyle(AppPalette.bodyText)
+            .multilineTextAlignment(.center)
+            .lineSpacing(3)
+            .padding(.top, 14)
+
+            VStack(spacing: 12) {
+                EssentialsFeatureRow(
+                    title: onboardingText("Organize o mês", "Organize your month"),
+                    message: onboardingText(
+                        "Registe despesas, rendimentos e pagamentos.",
+                        "Record expenses, income, and payments."
+                    ),
+                    systemImage: "calendar"
+                )
+
+                EssentialsFeatureRow(
+                    title: onboardingText("Automatize as rotinas", "Automate your routines"),
+                    message: onboardingText(
+                        "Configure o ordenado, subscrições e outras recorrências.",
+                        "Set up your salary, subscriptions, and other recurring items."
+                    ),
+                    systemImage: "arrow.triangle.2.circlepath"
+                )
+
+                EssentialsFeatureRow(
+                    title: onboardingText("Acompanhe os seus objetivos", "Track your goals"),
+                    message: onboardingText(
+                        "Controle poupanças, créditos e planeamentos.",
+                        "Manage savings, credit, and planning."
+                    ),
+                    systemImage: "target"
+                )
+            }
+            .padding(.top, 22)
+
+            Text(onboardingText(
+                "Não precisa de configurar tudo agora. Os tutoriais ajudam-no em cada área, quando precisar.",
+                "You don't need to set everything up now. Tutorials will guide you in each area when you need them."
+            ))
+            .font(.system(size: 14))
+            .foregroundStyle(AppPalette.mutedText)
+            .multilineTextAlignment(.center)
+            .lineSpacing(2)
+            .padding(.horizontal, 12)
+            .padding(.top, 18)
+
+            Spacer(minLength: 18)
+            PrimaryButton(title: onboardingText("Continuar", "Continue"), action: onContinue)
+        }
+        .padding(.horizontal, 24)
+    }
+}
+
+private struct EssentialsMark: View {
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 22)
+                .fill(AppPalette.surface)
+                .frame(width: 112, height: 82)
+                .shadow(color: AppPalette.background.opacity(0.10), radius: 12, y: 6)
+
+            Image(systemName: "calendar")
+                .font(.system(size: 28, weight: .semibold))
+                .foregroundStyle(AppPalette.background)
+                .offset(x: -28, y: -14)
+
+            Image(systemName: "arrow.triangle.2.circlepath")
+                .font(.system(size: 25, weight: .semibold))
+                .foregroundStyle(AppPalette.primary)
+                .offset(x: 28, y: -14)
+
+            Image(systemName: "target")
+                .font(.system(size: 29, weight: .semibold))
+                .foregroundStyle(AppPalette.secondary)
+                .offset(y: 23)
+        }
+    }
+}
+
+private struct EssentialsFeatureRow: View {
+    let title: String
+    let message: String
+    let systemImage: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 13) {
+            Image(systemName: systemImage)
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(AppPalette.background)
+                .frame(width: 38, height: 38)
+                .background(AppPalette.secondary.opacity(0.28), in: Circle())
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(AppPalette.background)
+
+                Text(message)
+                    .font(.system(size: 14))
+                    .foregroundStyle(AppPalette.bodyText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 16))
     }
 }
 
@@ -148,19 +298,22 @@ private struct BalancePage: View {
         VStack(spacing: 0) {
             Spacer(minLength: 20)
             WalletMark().frame(height: 108)
-            Text("Qual é o seu saldo inicial?")
+            Text(onboardingText("Qual é o seu saldo inicial?", "What is your initial balance?"))
                 .font(.system(size: 27, weight: .bold))
                 .foregroundStyle(AppPalette.background)
                 .multilineTextAlignment(.center)
                 .padding(.top, 24)
-            Text("Introduza o valor que tem atualmente disponível na\nsua conta principal.")
+            Text(onboardingText(
+                "Introduza o valor que tem atualmente disponível na\nsua conta principal.",
+                "Enter the amount currently available in\nyour main account."
+            ))
                 .font(.system(size: 18))
                 .foregroundStyle(AppPalette.bodyText)
                 .multilineTextAlignment(.center)
                 .lineSpacing(4)
                 .padding(.top, 18)
             VStack(spacing: 18) {
-                Text("Saldo inicial")
+                Text(onboardingText("Saldo inicial", "Initial balance"))
                     .font(.system(size: 18))
                     .foregroundStyle(AppPalette.bodyText)
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -181,7 +334,10 @@ private struct BalancePage: View {
             .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 20))
             .padding(.top, 24)
             Label {
-                Text("Poderá adicionar outras contas e movimentos mais tarde.")
+                Text(onboardingText(
+                    "Poderá adicionar outras contas e movimentos mais tarde.",
+                    "You can add other accounts and movements later."
+                ))
                     .font(.system(size: 16))
                     .foregroundStyle(AppPalette.bodyText)
             } icon: {
@@ -190,14 +346,13 @@ private struct BalancePage: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 20)
             Spacer(minLength: 20)
-            PrimaryButton(title: "Entrar na SpendWise", isLoading: isSaving, action: onFinish)
+            PrimaryButton(title: onboardingText("Entrar na SpendWise", "Enter SpendWise"), isLoading: isSaving, action: onFinish)
                 .disabled(isSaving || isAmountFocused)
-            Button("Começar com saldo zero", action: onZero)
+            Button(onboardingText("Começar com saldo zero", "Start with a zero balance"), action: onZero)
                 .font(.system(size: 16))
                 .foregroundStyle(AppPalette.bodyText)
                 .disabled(isSaving)
                 .padding(.top, 18)
-            PageIndicator(page: 1).padding(.top, 22).padding(.bottom, 10)
         }
         .padding(.horizontal, 24)
         .toolbar {
@@ -279,15 +434,23 @@ private struct PageIndicator: View {
     let page: Int
     var body: some View {
         HStack(spacing: 8) {
-            ForEach(0..<2, id: \.self) { index in
-                Circle().fill(index == page ? AppPalette.bodyText : Color.clear)
-                    .frame(width: 10, height: 10)
-                    .overlay { Circle().stroke(AppPalette.bodyText, lineWidth: 1.5) }
+            ForEach(0..<3, id: \.self) { index in
+                Capsule()
+                    .fill(index == page ? AppPalette.bodyText : AppPalette.bodyText.opacity(0.25))
+                    .frame(width: index == page ? 24 : 8, height: 8)
             }
         }
+        .animation(.snappy, value: page)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Página \(page + 1) de 2")
+        .accessibilityLabel(onboardingText(
+            "Página \(page + 1) de 3",
+            "Page \(page + 1) of 3"
+        ))
     }
+}
+
+private func onboardingText(_ portuguese: String, _ english: String) -> String {
+    AppStrings.currentLanguage == .portuguese ? portuguese : english
 }
 
 #Preview { OnboardingView {} }

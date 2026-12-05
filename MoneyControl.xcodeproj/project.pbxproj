@@ -17,6 +17,12 @@
 		7840972E30B11C240025C510 /* PhoneActionComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7840972D30B11C240025C510 /* PhoneActionComponents.swift */; };
 		7840973030B11C240025C510 /* PhoneNavigationComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7840972F30B11C240025C510 /* PhoneNavigationComponents.swift */; };
 		7840973230B11C250025C510 /* SidebarLayoutComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7840973130B11C250025C510 /* SidebarLayoutComponents.swift */; };
+		7863DEE630BF00970057B549 /* CurrentAccountCardCalculator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7863DEE530BF00970057B549 /* CurrentAccountCardCalculator.swift */; };
+		7863DEE830BF00A30057B549 /* TutorialSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7863DEE730BF00A30057B549 /* TutorialSystem.swift */; };
+		7863DEEA30BF03A00057B549 /* ExpenseEditorTutorial.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7863DEE930BF03A00057B549 /* ExpenseEditorTutorial.swift */; };
+		7863DEEC30BF0A8E0057B549 /* RecurringSetupTutorial.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7863DEEB30BF0A8E0057B549 /* RecurringSetupTutorial.swift */; };
+		7863DEEE30BF50F00057B549 /* PaymentTutorial.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7863DEED30BF50F00057B549 /* PaymentTutorial.swift */; };
+		7863DEF030C0505A0057B549 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 7863DEEF30C0505A0057B549 /* PrivacyInfo.xcprivacy */; };
 		787C4E7A30462B8F008F162D /* AccountsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 787C4E7930462B8F008F162D /* AccountsViews.swift */; };
 		78A03BE5309B4C65005BC4BE /* BrandIconPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78A03BE4309B4C65005BC4BE /* BrandIconPicker.swift */; };
 		78DB10F8301BFDD4009F36E8 /* AppStrings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78DB10F7301BFDD3009F36E8 /* AppStrings.swift */; };
@@ -83,6 +89,12 @@
 		7840972D30B11C240025C510 /* PhoneActionComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneActionComponents.swift; sourceTree = "<group>"; };
 		7840972F30B11C240025C510 /* PhoneNavigationComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneNavigationComponents.swift; sourceTree = "<group>"; };
 		7840973130B11C250025C510 /* SidebarLayoutComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarLayoutComponents.swift; sourceTree = "<group>"; };
+		7863DEE530BF00970057B549 /* CurrentAccountCardCalculator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CurrentAccountCardCalculator.swift; sourceTree = "<group>"; };
+		7863DEE730BF00A30057B549 /* TutorialSystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TutorialSystem.swift; sourceTree = "<group>"; };
+		7863DEE930BF03A00057B549 /* ExpenseEditorTutorial.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExpenseEditorTutorial.swift; sourceTree = "<group>"; };
+		7863DEEB30BF0A8E0057B549 /* RecurringSetupTutorial.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecurringSetupTutorial.swift; sourceTree = "<group>"; };
+		7863DEED30BF50F00057B549 /* PaymentTutorial.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaymentTutorial.swift; sourceTree = "<group>"; };
+		7863DEEF30C0505A0057B549 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		787C4E7930462B8F008F162D /* AccountsViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountsViews.swift; sourceTree = "<group>"; };
 		78A03BE4309B4C65005BC4BE /* BrandIconPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrandIconPicker.swift; sourceTree = "<group>"; };
 		78DB10F7301BFDD3009F36E8 /* AppStrings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStrings.swift; sourceTree = "<group>"; };
@@ -224,6 +236,12 @@
 				7840972D30B11C240025C510 /* PhoneActionComponents.swift */,
 				7840972F30B11C240025C510 /* PhoneNavigationComponents.swift */,
 				7840973130B11C250025C510 /* SidebarLayoutComponents.swift */,
+				7863DEE530BF00970057B549 /* CurrentAccountCardCalculator.swift */,
+				7863DEE730BF00A30057B549 /* TutorialSystem.swift */,
+				7863DEE930BF03A00057B549 /* ExpenseEditorTutorial.swift */,
+				7863DEEB30BF0A8E0057B549 /* RecurringSetupTutorial.swift */,
+				7863DEED30BF50F00057B549 /* PaymentTutorial.swift */,
+				7863DEEF30C0505A0057B549 /* PrivacyInfo.xcprivacy */,
 			);
 			sourceTree = "<group>";
 		};
@@ -357,6 +375,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				7863DEF030C0505A0057B549 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -381,6 +400,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				7863DEEC30BF0A8E0057B549 /* RecurringSetupTutorial.swift in Sources */,
 				78DB110A302D16EB009F36E8 /* CreditDomain.swift in Sources */,
 				78DDB61630AF0523009BEA0D /* CurrentAccountMonthHeader.swift in Sources */,
 				78DDB62630AF532A009BEA0D /* AnalyticsExpenseComponents.swift in Sources */,
@@ -391,6 +411,7 @@
 				78DDB62030AF0FB4009BEA0D /* SidebarNavigationComponents.swift in Sources */,
 				78DDB62830AF5468009BEA0D /* AnalyticsCardComponents.swift in Sources */,
 				78DB10FC301BFE1E009F36E8 /* MoneyComponents.swift in Sources */,
+				7863DEE830BF00A30057B549 /* TutorialSystem.swift in Sources */,
 				7840972630B11C200025C510 /* AnalyticsPeriodControls.swift in Sources */,
 				78DDB61430AEFF8C009BEA0D /* AnalyticsSupport.swift in Sources */,
 				7840972030B11C0C0025C510 /* AnalyticsAnnualAllocationComponents.swift in Sources */,
@@ -398,6 +419,7 @@
 				78DDB62430AF49EB009BEA0D /* AnalyticsEvolutionComponents.swift in Sources */,
 				78DDB61230AEFE20009BEA0D /* ReceiptScanner.swift in Sources */,
 				78DB10FE301BFE35009F36E8 /* SettingsEditor.swift in Sources */,
+				7863DEE630BF00970057B549 /* CurrentAccountCardCalculator.swift in Sources */,
 				78DDB61A30AF08D9009BEA0D /* AnalyticsRows.swift in Sources */,
 				7840972430B11C1F0025C510 /* AnalyticsOverviewComponents.swift in Sources */,
 				787C4E7A30462B8F008F162D /* AccountsViews.swift in Sources */,
@@ -414,7 +436,9 @@
 				78DB1102301D7647009F36E8 /* AppPalette.swift in Sources */,
 				78DDB62230AF1192009BEA0D /* SidebarSummaryComponents.swift in Sources */,
 				78DDB62A30AF557C009BEA0D /* AnalyticsSubscriptionList.swift in Sources */,
+				7863DEEA30BF03A00057B549 /* ExpenseEditorTutorial.swift in Sources */,
 				78F8C9F1303CCBDC00F0F7C3 /* AppLockView.swift in Sources */,
+				7863DEEE30BF50F00057B549 /* PaymentTutorial.swift in Sources */,
 				78DB110E302D1EAB009F36E8 /* MoneyCalculationService.swift in Sources */,
 				7840973230B11C250025C510 /* SidebarLayoutComponents.swift in Sources */,
 				78DB1106301E3E8A009F36E8 /* InitialSetupWizardView.swift in Sources */,

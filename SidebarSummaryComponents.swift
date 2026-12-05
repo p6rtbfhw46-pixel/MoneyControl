@@ -13,7 +13,7 @@ struct SidebarSummaryTiles: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Resumo")
+            Text(AppStrings.localized(portuguese: "Resumo", english: "Summary"))
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(AppPalette.mutedText)
 

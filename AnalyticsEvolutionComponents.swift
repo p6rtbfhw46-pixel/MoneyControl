@@ -257,7 +257,7 @@ struct AnalyticsEvolutionChart: View {
                 }
                 .stroke(AppPalette.mutedText.opacity(0.24), lineWidth: 1)
 
-                Text("Hoje")
+                Text(AppStrings.text(.today))
                     .font(.caption2.bold())
                     .foregroundStyle(AppPalette.background)
                     .position(

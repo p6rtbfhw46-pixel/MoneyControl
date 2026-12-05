@@ -141,11 +141,15 @@ struct SaveResultNoticeOverlay: View {
                         .multilineTextAlignment(.center)
                 }
 
-                Button(AppStrings.text(.ok), action: onDismiss)
-                    .font(.headline)
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .background(AppPalette.background, in: RoundedRectangle(cornerRadius: 12))
+                Button(action: onDismiss) {
+                    Text(AppStrings.text(.ok))
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
+                        .background(AppPalette.background, in: RoundedRectangle(cornerRadius: 12))
+                }
+                .buttonStyle(.plain)
             }
             .padding(22)
             .frame(maxWidth: 330)
@@ -187,15 +191,23 @@ struct ConfirmationNoticeOverlay: View {
                 }
 
                 HStack(spacing: 10) {
-                    Button(AppStrings.text(.cancel), action: onCancel)
-                        .foregroundStyle(AppPalette.background)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .background(AppPalette.appBackground, in: RoundedRectangle(cornerRadius: 12))
+                    Button(action: onCancel) {
+                        Text(AppStrings.text(.cancel))
+                            .foregroundStyle(AppPalette.background)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .contentShape(Rectangle())
+                            .background(AppPalette.appBackground, in: RoundedRectangle(cornerRadius: 12))
+                    }
+                    .buttonStyle(.plain)
 
-                    Button(AppStrings.text(.ok), action: onConfirm)
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .background(AppPalette.background, in: RoundedRectangle(cornerRadius: 12))
+                    Button(action: onConfirm) {
+                        Text(AppStrings.text(.ok))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .contentShape(Rectangle())
+                            .background(AppPalette.background, in: RoundedRectangle(cornerRadius: 12))
+                    }
+                    .buttonStyle(.plain)
                 }
                 .font(.headline)
             }
@@ -2205,6 +2217,7 @@ private struct ClosePlanningOnSaveRow: View {
 struct PaymentAmountPicker: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage(AppPreferences.selectedCurrencyCodeKey) private var selectedCurrencyCode = ""
+    @AppStorage(PaymentTutorialPreferences.completedKey) private var hasCompletedPaymentTutorial = false
 
     let title: String
     let freeTextTitle: String?
@@ -2237,6 +2250,20 @@ struct PaymentAmountPicker: View {
     @State private var showsFuturePaymentConfirmation = false
     @State private var hasConfirmedFuturePayment = false
     @State private var deletedHistoryEntryIDs: Set<UUID> = []
+    @State private var activePaymentTutorialIndex: Int?
+    @State private var showsNoPaymentChangeNotice = false
+
+    private var paymentTutorial: [TutorialStep] {
+        SpendWiseTutorials.firstPayment
+    }
+
+    private var activePaymentTutorialStep: TutorialStep? {
+        guard let activePaymentTutorialIndex,
+              paymentTutorial.indices.contains(activePaymentTutorialIndex) else {
+            return nil
+        }
+        return paymentTutorial[activePaymentTutorialIndex]
+    }
 
     private var remainingAmount: Double {
         max(totalAmount - paidAmountInSheet, 0)
@@ -2323,22 +2350,27 @@ struct PaymentAmountPicker: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 14) {
+            ScrollViewReader { tutorialScrollProxy in
+                ScrollView {
+                    VStack(spacing: 14) {
                     paymentSummaryCard
 
                     if canAddPayment {
                         accountSelectionSection
                         quickPaymentSection
+                            .tutorialTarget(.paymentQuickActions)
 
                         paymentCard {
                             MoneyAmountPicker(
                                 title: AppStrings.text(.amountToPay),
                                 amount: $selectedAmount,
                                 maximumAmount: 1_000_000,
+                                summaryAmount: max(remainingAmount - selectedAmount, 0),
                                 onConfirm: confirmPayment
                             )
                         }
+                        .id("payment.amount")
+                        .tutorialTarget(.paymentAmount)
 
                         paymentNoteSection
                     } else {
@@ -2361,10 +2393,20 @@ struct PaymentAmountPicker: View {
                         .frame(maxWidth: .infinity)
 
                     paymentHistorySection
+                    }
+                    .padding()
                 }
-                .padding()
+                .scrollDismissesKeyboard(.interactively)
+                .onChange(of: activePaymentTutorialIndex) { _, _ in
+                    guard activePaymentTutorialStep?.target == .paymentAmount else { return }
+                    Task { @MainActor in
+                        await Task.yield()
+                        withAnimation(.easeInOut(duration: 0.25)) {
+                            tutorialScrollProxy.scrollTo("payment.amount", anchor: .center)
+                        }
+                    }
+                }
             }
-            .scrollDismissesKeyboard(.interactively)
             .background(AppPalette.appBackground.ignoresSafeArea())
             .navigationTitle(AppStrings.text(.pay))
             .toolbarBackground(AppPalette.appBackground, for: .navigationBar)
@@ -2400,11 +2442,38 @@ struct PaymentAmountPicker: View {
                 hasConfirmedFuturePayment = true
                 confirmPayment()
             }
+            .alert(
+                AppStrings.currentLanguage == .portuguese ? "Nenhum pagamento registado" : "No payment recorded",
+                isPresented: $showsNoPaymentChangeNotice
+            ) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(
+                    AppStrings.currentLanguage == .portuguese
+                        ? "O valor a pagar não foi alterado, por isso não foi registado nenhum pagamento. Introduza um valor ou utilize uma ação rápida."
+                        : "The amount to pay was not changed, so no payment was recorded. Enter an amount or use a quick action."
+                )
+            }
             .onAppear {
                 paidAmountInSheet = initialAmount
                 selectedAmount = 0
                 selectedAccountID = selectedAccountID ?? defaultAccountID
+                if !hasCompletedPaymentTutorial, activePaymentTutorialIndex == nil {
+                    activePaymentTutorialIndex = 0
+                }
             }
+            .onChange(of: isQuickPaymentSectionExpanded) { _, isExpanded in
+                guard isExpanded,
+                      activePaymentTutorialStep?.target == .paymentQuickActions else { return }
+                advancePaymentTutorial()
+            }
+            .tutorialOverlay(
+                step: activePaymentTutorialStep,
+                stepNumber: (activePaymentTutorialIndex ?? 0) + 1,
+                totalSteps: paymentTutorial.count,
+                onNext: advancePaymentTutorial,
+                onSkip: finishPaymentTutorial
+            )
             .overlay {
                 if isProcessing {
                     ZStack {
@@ -2575,7 +2644,7 @@ struct PaymentAmountPicker: View {
 
     private func confirmPayment() {
         guard selectedAmount > 0 else {
-            dismiss()
+            showsNoPaymentChangeNotice = true
             return
         }
 
@@ -2589,6 +2658,21 @@ struct PaymentAmountPicker: View {
         } else {
             performPayment()
         }
+    }
+
+    private func advancePaymentTutorial() {
+        guard let activePaymentTutorialIndex else { return }
+        let nextIndex = activePaymentTutorialIndex + 1
+        guard paymentTutorial.indices.contains(nextIndex) else {
+            finishPaymentTutorial()
+            return
+        }
+        self.activePaymentTutorialIndex = nextIndex
+    }
+
+    private func finishPaymentTutorial() {
+        hasCompletedPaymentTutorial = true
+        activePaymentTutorialIndex = nil
     }
 
     private func performPayment() {
@@ -2875,16 +2959,24 @@ struct MoneyAmountPicker: View {
     let title: String
     @Binding var amount: Double
     let maximumAmount: Double
+    let summaryAmount: Double?
     let onConfirm: (() -> Void)?
 
     @State private var amountText = ""
     @State private var isUpdatingText = false
     @FocusState private var isAmountFocused: Bool
 
-    init(title: String, amount: Binding<Double>, maximumAmount: Double, onConfirm: (() -> Void)? = nil) {
+    init(
+        title: String,
+        amount: Binding<Double>,
+        maximumAmount: Double,
+        summaryAmount: Double? = nil,
+        onConfirm: (() -> Void)? = nil
+    ) {
         self.title = title
         self._amount = amount
         self.maximumAmount = maximumAmount
+        self.summaryAmount = summaryAmount
         self.onConfirm = onConfirm
     }
 
@@ -2961,10 +3053,12 @@ struct MoneyAmountPicker: View {
                 .buttonStyle(.plain)
             }
 
-            Text(amount.currencyText)
-                .font(.headline)
-                .foregroundStyle(AppPalette.background)
-                .frame(maxWidth: .infinity, alignment: .center)
+            if let summaryAmount {
+                Text(summaryAmount.currencyText)
+                    .font(.headline)
+                    .foregroundStyle(AppPalette.background)
+                    .frame(maxWidth: .infinity, alignment: .center)
+            }
         }
         .onAppear(perform: syncTextFromAmount)
         .onChange(of: amount) { _, _ in syncTextFromAmount() }

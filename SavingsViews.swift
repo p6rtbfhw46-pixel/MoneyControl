@@ -242,7 +242,7 @@ private enum SavingPurpose: CaseIterable, Identifiable {
     }
 }
 
-private struct SavingEditor: View {
+struct SavingEditor: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @Query private var allMovements: [SavingMovement]
@@ -252,6 +252,7 @@ private struct SavingEditor: View {
     @Query private var savingAccounts: [SavingAccount]
     @Query private var creditAccounts: [CreditAccount]
     @Query private var creditMovements: [CreditMovement]
+    @AppStorage(SavingEditorTutorialPreferences.completedKey) private var hasCompletedNewSavingTutorial = false
 
     let request: SavingEditorRequest
     var onDelete: (() -> Void)? = nil
@@ -266,8 +267,16 @@ private struct SavingEditor: View {
     @State private var showsDeleteConfirmation = false
     @State private var isTargetExpanded = false
     @State private var saveNotice: SaveResultNotice?
+    @State private var activeNewSavingTutorialIndex: Int?
 
     private var isEditing: Bool { request.saving != nil }
+    private var newSavingTutorial: [TutorialStep] { SpendWiseTutorials.newSaving }
+    private var activeNewSavingTutorialStep: TutorialStep? {
+        guard let activeNewSavingTutorialIndex,
+              newSavingTutorial.indices.contains(activeNewSavingTutorialIndex)
+        else { return nil }
+        return newSavingTutorial[activeNewSavingTutorialIndex]
+    }
     private var auditBalance: Double {
         AuditSnapshot.totalBalance(
             spendAccounts: spendAccounts,
@@ -300,6 +309,7 @@ private struct SavingEditor: View {
 
                 Section {
                     savingPurposePicker
+                        .tutorialTarget(.newSavingPurpose)
 
                     if selectedPurpose == .other {
                         TextField(SavingsStrings.text(.savingName), text: $name)
@@ -324,8 +334,10 @@ private struct SavingEditor: View {
                 Section {
                     if !isEditing {
                         MoneyAmountPicker(title: SavingsStrings.text(.currentSaved), amount: $currentSaved, maximumAmount: 1_000_000, onConfirm: save)
+                            .tutorialTarget(.newSavingBalance)
                     }
                     targetDisclosure
+                        .tutorialTarget(.newSavingTarget)
                 }
                 .listRowBackground(AppPalette.surface)
 
@@ -358,6 +370,10 @@ private struct SavingEditor: View {
                 }
             }
             .onAppear(perform: loadInitialValues)
+            .task {
+                await Task.yield()
+                startNewSavingTutorialIfNeeded()
+            }
             .alert(SavingsStrings.text(.deleteSavingTitle), isPresented: $showsDeleteConfirmation) {
                 Button(AppStrings.text(.cancel), role: .cancel) {}
                 Button(AppStrings.text(.delete), role: .destructive, action: deleteSaving)
@@ -365,7 +381,34 @@ private struct SavingEditor: View {
                 Text(SavingsStrings.text(.deleteSavingMessage))
             }
             .saveResultAlert($saveNotice, onDismiss: dismiss.callAsFunction)
+            .tutorialOverlay(
+                step: activeNewSavingTutorialStep,
+                stepNumber: (activeNewSavingTutorialIndex ?? 0) + 1,
+                totalSteps: newSavingTutorial.count,
+                onNext: advanceNewSavingTutorial,
+                onSkip: finishNewSavingTutorial
+            )
         }
+    }
+
+    private func startNewSavingTutorialIfNeeded() {
+        guard !isEditing, !hasCompletedNewSavingTutorial, activeNewSavingTutorialIndex == nil else { return }
+        activeNewSavingTutorialIndex = 0
+    }
+
+    private func advanceNewSavingTutorial() {
+        guard let activeNewSavingTutorialIndex else { return }
+        let nextIndex = activeNewSavingTutorialIndex + 1
+        guard newSavingTutorial.indices.contains(nextIndex) else {
+            finishNewSavingTutorial()
+            return
+        }
+        self.activeNewSavingTutorialIndex = nextIndex
+    }
+
+    private func finishNewSavingTutorial() {
+        hasCompletedNewSavingTutorial = true
+        activeNewSavingTutorialIndex = nil
     }
 
     private var targetDisclosure: some View {

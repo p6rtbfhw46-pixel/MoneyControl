@@ -20,6 +20,30 @@ struct SettingsEditor: View {
     @AppStorage(AppPreferences.launchPaymentReminderEnabledKey) private var launchPaymentReminderEnabled = true
     @AppStorage(AppPreferences.showsCurrentAccountBalanceCardKey) private var showsCurrentAccountBalanceCard = true
     @AppStorage(AppPreferences.showsCurrentAccountPlanningCardsKey) private var showsCurrentAccountPlanningCards = true
+    @AppStorage(TutorialPreferences.firstStepsCompletedKey) private var hasCompletedFirstStepsTutorial = false
+    @AppStorage(TutorialPreferences.firstStepsReplayRequestKey) private var firstStepsReplayRequest = 0
+    @AppStorage(TutorialPreferences.multipleAccountsCompletedKey) private var hasCompletedMultipleAccountsTutorial = false
+    @AppStorage(TutorialPreferences.multipleAccountsReplayRequestKey) private var multipleAccountsReplayRequest = 0
+    @AppStorage(ExpenseEditorTutorialPreferences.completedKey) private var hasCompletedNewExpenseTutorial = false
+    @AppStorage(ExpenseEditorTutorialPreferences.replayRequestKey) private var newExpenseTutorialReplayRequest = 0
+    @AppStorage(RecurringSetupTutorialPreferences.completedKey) private var hasCompletedRecurringSetupTutorial = false
+    @AppStorage(RecurringSetupTutorialPreferences.replayRequestKey) private var recurringSetupTutorialReplayRequest = 0
+    @AppStorage(PaymentTutorialPreferences.completedKey) private var hasCompletedPaymentTutorial = false
+    @AppStorage(PaymentTutorialPreferences.replayRequestKey) private var paymentTutorialReplayRequest = 0
+    @AppStorage(SavingEditorTutorialPreferences.completedKey) private var hasCompletedNewSavingTutorial = false
+    @AppStorage(SavingEditorTutorialPreferences.replayRequestKey) private var newSavingTutorialReplayRequest = 0
+    @AppStorage(CreditEditorTutorialPreferences.completedKey) private var hasCompletedNewCreditTutorial = false
+    @AppStorage(CreditEditorTutorialPreferences.replayRequestKey) private var newCreditTutorialReplayRequest = 0
+    @AppStorage(AnalyticsTutorialPreferences.monthYearCompletedKey) private var hasCompletedAnalyticsMonthYearTutorial = false
+    @AppStorage(AnalyticsTutorialPreferences.monthYearReplayRequestKey) private var analyticsMonthYearTutorialReplayRequest = 0
+    @AppStorage(AnalyticsTutorialPreferences.insightsCompletedKey) private var hasCompletedAnalyticsInsightsTutorial = false
+    @AppStorage(AnalyticsTutorialPreferences.insightsReplayRequestKey) private var analyticsInsightsTutorialReplayRequest = 0
+    @AppStorage(PlanningTutorialPreferences.overviewCompletedKey) private var hasCompletedPlanningOverviewTutorial = false
+    @AppStorage(PlanningTutorialPreferences.detailCompletedKey) private var hasCompletedPlanningDetailTutorial = false
+    @AppStorage(PlanningTutorialPreferences.movementCompletedKey) private var hasCompletedPlanningMovementTutorial = false
+    @AppStorage(PlanningTutorialPreferences.overviewReplayRequestKey) private var planningOverviewTutorialReplayRequest = 0
+    @AppStorage(PlanningTutorialPreferences.detailReplayRequestKey) private var planningDetailTutorialReplayRequest = 0
+    @AppStorage(PlanningTutorialPreferences.movementReplayRequestKey) private var planningMovementTutorialReplayRequest = 0
     @Query private var transactions: [MoneyTransaction]
     @Query private var payments: [ExpensePayment]
     @Query private var paymentHistory: [PaymentHistoryEntry]
@@ -189,6 +213,30 @@ struct SettingsEditor: View {
                     Divider().padding(.leading, 74)
 
                     appSettingsNavigationRow(
+                        title: AppStrings.currentLanguage == .portuguese ? "Tutoriais" : "Tutorials",
+                        subtitle: AppStrings.currentLanguage == .portuguese
+                            ? "Consulte ou repita as ajudas interativas da aplicação."
+                            : "View or replay the app's interactive guides.",
+                        systemImage: "graduationcap",
+                        destination: appTutorialsView
+                    )
+
+                    Divider().padding(.leading, 74)
+
+#if DEBUG
+                    appSettingsNavigationRow(
+                        title: AppStrings.currentLanguage == .portuguese ? "Teste de desempenho" : "Performance Test",
+                        subtitle: AppStrings.currentLanguage == .portuguese
+                            ? "Gerar e remover dados de utilização de quatro anos."
+                            : "Generate and remove four years of usage data.",
+                        systemImage: "gauge.with.dots.needle.67percent",
+                        destination: PerformanceTestDataView()
+                    )
+
+                    Divider().padding(.leading, 74)
+#endif
+
+                    appSettingsNavigationRow(
                         title: AppStrings.text(.aboutSpendWise),
                         subtitle: AppStrings.text(.aboutSpendWiseSubtitle),
                         systemImage: "info.circle",
@@ -270,25 +318,31 @@ struct SettingsEditor: View {
 
             Section {
                 Toggle(isOn: $notificationsEnabled) {
-                    Label("Notificações", systemImage: notificationsEnabled ? "bell.fill" : "bell.slash")
+                    Label(AppStrings.localized(portuguese: "Notificações", english: "Notifications"), systemImage: notificationsEnabled ? "bell.fill" : "bell.slash")
                         .font(.headline.bold())
                         .foregroundStyle(AppPalette.background)
                 }
                 .tint(AppPalette.primary)
 
-                Text("A app pode usar notificações para avisos importantes, como despesas por pagar e lembretes relacionados com o orçamento.")
+                Text(AppStrings.localized(
+                    portuguese: "A app pode usar notificações para avisos importantes, como despesas por pagar e lembretes relacionados com o orçamento.",
+                    english: "The app can use notifications for important alerts, such as unpaid expenses and budget-related reminders."
+                ))
                     .font(.caption)
                     .foregroundStyle(AppPalette.mutedText)
                     .fixedSize(horizontal: false, vertical: true)
 
                 Toggle(isOn: $launchPaymentReminderEnabled) {
-                    Label("Aviso ao abrir a app", systemImage: "exclamationmark.circle")
+                    Label(AppStrings.localized(portuguese: "Aviso ao abrir a app", english: "Alert when opening the app"), systemImage: "exclamationmark.circle")
                         .font(.headline.bold())
                         .foregroundStyle(AppPalette.background)
                 }
                 .tint(AppPalette.primary)
 
-                Text("Mostra um aviso no início ao abrir a app quando existir algo a pagar.")
+                Text(AppStrings.localized(
+                    portuguese: "Mostra um aviso no início ao abrir a app quando existir algo a pagar.",
+                    english: "Shows an alert when the app opens if there is something to pay."
+                ))
                     .font(.caption)
                     .foregroundStyle(AppPalette.mutedText)
                     .fixedSize(horizontal: false, vertical: true)
@@ -337,6 +391,7 @@ struct SettingsEditor: View {
                 .font(.caption)
                 .foregroundStyle(AppPalette.mutedText)
                 .fixedSize(horizontal: false, vertical: true)
+
             } header: {
                 Text(
                     AppStrings.currentLanguage == .portuguese
@@ -345,6 +400,213 @@ struct SettingsEditor: View {
                 )
             }
             .listRowBackground(AppPalette.surface)
+
+            if false {
+            Section {
+                DisclosureGroup {
+                    VStack(alignment: .leading, spacing: 18) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Button {
+                                hasCompletedFirstStepsTutorial = false
+                                firstStepsReplayRequest += 1
+                                dismiss()
+                            } label: {
+                                Label(
+                                    AppStrings.currentLanguage == .portuguese
+                                        ? "Repetir Primeiros passos"
+                                        : "Replay First Steps",
+                                    systemImage: "questionmark.circle"
+                                )
+                                .font(.headline.bold())
+                                .foregroundStyle(AppPalette.background)
+                            }
+                            .buttonStyle(.plain)
+
+                            Text(
+                                AppStrings.currentLanguage == .portuguese
+                                    ? "Volta à Conta Corrente e mostra novamente o tutorial sobre movimentos."
+                                    : "Returns to the Current Account and shows the movements tutorial again."
+                            )
+                            .font(.caption)
+                            .foregroundStyle(AppPalette.mutedText)
+                            .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Button {
+                                hasCompletedNewExpenseTutorial = false
+                                newExpenseTutorialReplayRequest += 1
+                                dismiss()
+                            } label: {
+                                Label(
+                                    AppStrings.currentLanguage == .portuguese
+                                        ? "Repetir tutorial Nova despesa"
+                                        : "Replay New Expense tutorial",
+                                    systemImage: "calendar.badge.plus"
+                                )
+                                .font(.headline.bold())
+                                .foregroundStyle(AppPalette.background)
+                            }
+                            .buttonStyle(.plain)
+
+                            Text(
+                                AppStrings.currentLanguage == .portuguese
+                                    ? "O tutorial será apresentado na próxima vez que abrir Agendar nova despesa."
+                                    : "The tutorial will appear the next time you open Schedule New Expense."
+                            )
+                            .font(.caption)
+                            .foregroundStyle(AppPalette.mutedText)
+                            .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Button {
+                                hasCompletedRecurringSetupTutorial = false
+                                recurringSetupTutorialReplayRequest += 1
+                                dismiss()
+                            } label: {
+                                Label(
+                                    AppStrings.currentLanguage == .portuguese
+                                        ? "Repetir tutorial Automatizar o mês"
+                                        : "Replay Automate Your Month tutorial",
+                                    systemImage: "arrow.triangle.2.circlepath"
+                                )
+                                .font(.headline.bold())
+                                .foregroundStyle(AppPalette.background)
+                            }
+                            .buttonStyle(.plain)
+
+                            Text(
+                                AppStrings.currentLanguage == .portuguese
+                                    ? "O tutorial será apresentado na próxima entrada na área de movimentos recorrentes."
+                                    : "The tutorial will appear the next time you enter the recurring movements area."
+                            )
+                            .font(.caption)
+                            .foregroundStyle(AppPalette.mutedText)
+                            .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Button {
+                                hasCompletedPaymentTutorial = false
+                                paymentTutorialReplayRequest += 1
+                                dismiss()
+                            } label: {
+                                Label(
+                                    AppStrings.currentLanguage == .portuguese
+                                        ? "Repetir tutorial Pagar"
+                                        : "Replay Pay tutorial",
+                                    systemImage: "eurosign.circle"
+                                )
+                                .font(.headline.bold())
+                                .foregroundStyle(AppPalette.background)
+                            }
+                            .buttonStyle(.plain)
+
+                            Text(
+                                AppStrings.currentLanguage == .portuguese
+                                    ? "O tutorial será apresentado na próxima vez que abrir Pagar numa despesa."
+                                    : "The tutorial will appear the next time you open Pay for an expense."
+                            )
+                            .font(.caption)
+                            .foregroundStyle(AppPalette.mutedText)
+                            .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Button {
+                                hasCompletedPlanningOverviewTutorial = false
+                                planningOverviewTutorialReplayRequest += 1
+                                dismiss()
+                            } label: {
+                                Label(
+                                    AppStrings.currentLanguage == .portuguese
+                                        ? "Repetir tutorial Introdução aos planeamentos"
+                                        : "Replay Planning introduction tutorial",
+                                    systemImage: "map"
+                                )
+                                .font(.headline.bold())
+                                .foregroundStyle(AppPalette.background)
+                            }
+                            .buttonStyle(.plain)
+
+                            Text(
+                                AppStrings.currentLanguage == .portuguese
+                                    ? "Abre a área de Planeamentos e explica o botão para criar um novo planeamento."
+                                    : "Opens the Planning area and explains the button used to create a new planning."
+                            )
+                            .font(.caption)
+                            .foregroundStyle(AppPalette.mutedText)
+                            .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Button {
+                                hasCompletedPlanningDetailTutorial = false
+                                planningDetailTutorialReplayRequest += 1
+                                dismiss()
+                            } label: {
+                                Label(
+                                    AppStrings.currentLanguage == .portuguese
+                                        ? "Repetir tutorial Itens do planeamento"
+                                        : "Replay Planning items tutorial",
+                                    systemImage: "list.bullet.rectangle"
+                                )
+                                .font(.headline.bold())
+                                .foregroundStyle(AppPalette.background)
+                            }
+                            .buttonStyle(.plain)
+
+                            Text(
+                                AppStrings.currentLanguage == .portuguese
+                                    ? "Abre um planeamento existente e explica como gerir os itens sugeridos."
+                                    : "Opens an existing planning and explains how to manage its suggested items."
+                            )
+                            .font(.caption)
+                            .foregroundStyle(AppPalette.mutedText)
+                            .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Button {
+                                hasCompletedPlanningMovementTutorial = false
+                                planningMovementTutorialReplayRequest += 1
+                                dismiss()
+                            } label: {
+                                Label(
+                                    AppStrings.currentLanguage == .portuguese
+                                        ? "Repetir tutorial Movimentos do planeamento"
+                                        : "Replay Planning movements tutorial",
+                                    systemImage: "arrow.left.arrow.right.circle"
+                                )
+                                .font(.headline.bold())
+                                .foregroundStyle(AppPalette.background)
+                            }
+                            .buttonStyle(.plain)
+
+                            Text(
+                                AppStrings.currentLanguage == .portuguese
+                                    ? "Abre um item existente. Toque em Adicionar movimento para rever as opções de impacto nas contas."
+                                    : "Opens an existing item. Tap Add movement to review the account impact options."
+                            )
+                            .font(.caption)
+                            .foregroundStyle(AppPalette.mutedText)
+                            .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(.top, 8)
+                } label: {
+                    Label(
+                        AppStrings.currentLanguage == .portuguese ? "Tutoriais" : "Tutorials",
+                        systemImage: "graduationcap"
+                    )
+                    .font(.headline.bold())
+                    .foregroundStyle(AppPalette.background)
+                }
+                .tint(AppPalette.primary)
+            }
+            .listRowBackground(AppPalette.surface)
+            }
 
             Section(AppStrings.text(.appearance)) {
                 Text(AppStrings.text(.colorPalette))
@@ -399,6 +661,250 @@ struct SettingsEditor: View {
         .background(AppPalette.appBackground)
     }
 
+    private var appTutorialsView: some View {
+        List {
+            Section {
+                tutorialReplayRow(
+                    title: localizedTutorialText("Primeiros passos", "First Steps"),
+                    description: localizedTutorialText(
+                        "Conta Corrente, movimentos, filtros e ações principais.",
+                        "Current Account, movements, filters, and main actions."
+                    ),
+                    systemImage: "questionmark.circle",
+                    isCompleted: hasCompletedFirstStepsTutorial
+                ) {
+                    hasCompletedFirstStepsTutorial = false
+                    firstStepsReplayRequest += 1
+                    dismiss()
+                }
+
+                tutorialReplayRow(
+                    title: localizedTutorialText("Várias contas", "Multiple Accounts"),
+                    description: localizedTutorialText(
+                        "Consulte os saldos individuais, o total das contas e controle a visibilidade dos cartões.",
+                        "View individual balances, the combined account total, and control card visibility."
+                    ),
+                    systemImage: "rectangle.stack",
+                    isCompleted: hasCompletedMultipleAccountsTutorial
+                ) {
+                    hasCompletedMultipleAccountsTutorial = false
+                    multipleAccountsReplayRequest += 1
+                    dismiss()
+                }
+
+                tutorialReplayRow(
+                    title: localizedTutorialText("Agendar nova despesa", "Schedule New Expense"),
+                    description: localizedTutorialText(
+                        "Classificação, tipo de despesa e restantes áreas do agendamento.",
+                        "Classification, expense type, and the remaining scheduling fields."
+                    ),
+                    systemImage: "calendar.badge.plus",
+                    isCompleted: hasCompletedNewExpenseTutorial
+                ) {
+                    hasCompletedNewExpenseTutorial = false
+                    newExpenseTutorialReplayRequest += 1
+                    dismiss()
+                }
+
+                tutorialReplayRow(
+                    title: localizedTutorialText("Automatizar o mês", "Automate Your Month"),
+                    description: localizedTutorialText(
+                        "Rendimentos e despesas recorrentes e a sua utilidade no dia a dia.",
+                        "Recurring income and expenses and how they help day to day."
+                    ),
+                    systemImage: "arrow.triangle.2.circlepath",
+                    isCompleted: hasCompletedRecurringSetupTutorial
+                ) {
+                    hasCompletedRecurringSetupTutorial = false
+                    recurringSetupTutorialReplayRequest += 1
+                    dismiss()
+                }
+
+                tutorialReplayRow(
+                    title: localizedTutorialText("Pagar uma despesa", "Pay an Expense"),
+                    description: localizedTutorialText(
+                        "Ações rápidas, pagamentos totais e pagamentos parciais.",
+                        "Quick actions, full payments, and partial payments."
+                    ),
+                    systemImage: "eurosign.circle",
+                    isCompleted: hasCompletedPaymentTutorial
+                ) {
+                    hasCompletedPaymentTutorial = false
+                    paymentTutorialReplayRequest += 1
+                    dismiss()
+                }
+            } header: {
+                Text(localizedTutorialText("Conta Corrente", "Current Account"))
+            }
+            .listRowBackground(AppPalette.surface)
+
+            Section {
+                tutorialReplayRow(
+                    title: localizedTutorialText("Adicionar poupança", "Add Saving"),
+                    description: localizedTutorialText(
+                        "Tipos de poupança e as possibilidades de cada opção. Será apresentado ao abrir novamente Adicionar poupança.",
+                        "Saving types and what each option offers. It will appear when you next open Add Saving."
+                    ),
+                    systemImage: "banknote",
+                    isCompleted: hasCompletedNewSavingTutorial
+                ) {
+                    hasCompletedNewSavingTutorial = false
+                    newSavingTutorialReplayRequest += 1
+                    dismiss()
+                }
+
+                tutorialReplayRow(
+                    title: localizedTutorialText("Adicionar crédito", "Add Credit"),
+                    description: localizedTutorialText(
+                        "Tipos de crédito e as possibilidades de cada opção. Será apresentado ao abrir novamente Adicionar crédito.",
+                        "Credit types and what each option offers. It will appear when you next open Add Credit."
+                    ),
+                    systemImage: "creditcard",
+                    isCompleted: hasCompletedNewCreditTutorial
+                ) {
+                    hasCompletedNewCreditTutorial = false
+                    newCreditTutorialReplayRequest += 1
+                    dismiss()
+                }
+            } header: {
+                Text(localizedTutorialText("Contas", "Accounts"))
+            }
+            .listRowBackground(AppPalette.surface)
+
+            Section {
+                tutorialReplayRow(
+                    title: localizedTutorialText("Análise Mês e Ano", "Month and Year Analysis"),
+                    description: localizedTutorialText(
+                        "Leitura dos resultados mensais e anuais. Será apresentado na próxima entrada nesta análise.",
+                        "How to read monthly and yearly results. It will appear the next time you open this analysis."
+                    ),
+                    systemImage: "chart.bar.xaxis",
+                    isCompleted: hasCompletedAnalyticsMonthYearTutorial
+                ) {
+                    hasCompletedAnalyticsMonthYearTutorial = false
+                    analyticsMonthYearTutorialReplayRequest += 1
+                    dismiss()
+                }
+
+                tutorialReplayRow(
+                    title: localizedTutorialText("Insights", "Insights"),
+                    description: localizedTutorialText(
+                        "Recomendações, subscrições e informação baseada nos seus dados. Será apresentado na próxima entrada em Insights.",
+                        "Recommendations, subscriptions, and information based on your data. It will appear the next time you open Insights."
+                    ),
+                    systemImage: "lightbulb",
+                    isCompleted: hasCompletedAnalyticsInsightsTutorial
+                ) {
+                    hasCompletedAnalyticsInsightsTutorial = false
+                    analyticsInsightsTutorialReplayRequest += 1
+                    dismiss()
+                }
+            } header: {
+                Text(localizedTutorialText("Análises", "Analytics"))
+            }
+            .listRowBackground(AppPalette.surface)
+
+            Section {
+                tutorialReplayRow(
+                    title: localizedTutorialText("Introdução aos planeamentos", "Introduction to Planning"),
+                    description: localizedTutorialText(
+                        "Para que servem os planeamentos e como criar um novo.",
+                        "What planning is for and how to create a new plan."
+                    ),
+                    systemImage: "map",
+                    isCompleted: hasCompletedPlanningOverviewTutorial
+                ) {
+                    hasCompletedPlanningOverviewTutorial = false
+                    planningOverviewTutorialReplayRequest += 1
+                    dismiss()
+                }
+
+                tutorialReplayRow(
+                    title: localizedTutorialText("Itens do planeamento", "Planning Items"),
+                    description: localizedTutorialText(
+                        "Itens sugeridos e como os editar, remover ou acrescentar.",
+                        "Suggested items and how to edit, remove, or add them."
+                    ),
+                    systemImage: "list.bullet.rectangle",
+                    isCompleted: hasCompletedPlanningDetailTutorial
+                ) {
+                    hasCompletedPlanningDetailTutorial = false
+                    planningDetailTutorialReplayRequest += 1
+                    dismiss()
+                }
+
+                tutorialReplayRow(
+                    title: localizedTutorialText("Movimentos do planeamento", "Planning Movements"),
+                    description: localizedTutorialText(
+                        "Diferença entre afetar apenas o planeamento, uma conta ou uma poupança.",
+                        "The difference between affecting only the plan, an account, or a saving."
+                    ),
+                    systemImage: "arrow.left.arrow.right.circle",
+                    isCompleted: hasCompletedPlanningMovementTutorial
+                ) {
+                    hasCompletedPlanningMovementTutorial = false
+                    planningMovementTutorialReplayRequest += 1
+                    dismiss()
+                }
+            } header: {
+                Text(localizedTutorialText("Planeamentos", "Planning"))
+            }
+            .listRowBackground(AppPalette.surface)
+        }
+        .navigationTitle(localizedTutorialText("Tutoriais", "Tutorials"))
+        .navigationBarTitleDisplayMode(.inline)
+        .scrollContentBackground(.hidden)
+        .foregroundStyle(AppPalette.background)
+        .tint(AppPalette.background)
+        .background(AppPalette.appBackground)
+    }
+
+    private func tutorialReplayRow(
+        title: String,
+        description: String,
+        systemImage: String,
+        isCompleted: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: systemImage)
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(AppPalette.primary)
+                    .frame(width: 30)
+
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(title)
+                        .font(.headline.bold())
+                        .foregroundStyle(AppPalette.background)
+
+                    Text(description)
+                        .font(.caption)
+                        .foregroundStyle(AppPalette.mutedText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Spacer(minLength: 8)
+
+                Image(systemName: isCompleted ? "checkmark.circle.fill" : "circle.dashed")
+                    .foregroundStyle(isCompleted ? AppPalette.savings : AppPalette.secondaryText)
+                    .accessibilityLabel(
+                        isCompleted
+                            ? localizedTutorialText("Apresentado", "Presented")
+                            : localizedTutorialText("Por apresentar", "Not yet presented")
+                    )
+            }
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint(localizedTutorialText("Repete este tutorial", "Replays this tutorial"))
+    }
+
+    private func localizedTutorialText(_ portuguese: String, _ english: String) -> String {
+        AppStrings.currentLanguage == .portuguese ? portuguese : english
+    }
+
     private var appDataPrivacyView: some View {
         Form {
             Section {
@@ -440,11 +946,13 @@ struct SettingsEditor: View {
                             .frame(width: 30, height: 30)
 
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("Bloquear app com código")
+                            Text(AppStrings.localized(portuguese: "Bloquear app com código", english: "Lock app with a passcode"))
                                 .font(.headline.bold())
                                 .foregroundStyle(AppPalette.background)
 
-                            Text(appLockEnabled ? "A SpendWise pede autenticação ao voltar à app." : "Crie um código de 4 dígitos para proteger o acesso à app.")
+                            Text(appLockEnabled
+                                ? AppStrings.localized(portuguese: "A SpendWise pede autenticação ao voltar à app.", english: "SpendWise asks for authentication when you return to the app.")
+                                : AppStrings.localized(portuguese: "Crie um código de 4 dígitos para proteger o acesso à app.", english: "Create a 4-digit passcode to protect access to the app."))
                                 .font(.subheadline)
                                 .foregroundStyle(AppPalette.mutedText)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -471,11 +979,14 @@ struct SettingsEditor: View {
                             .frame(width: 30, height: 30)
 
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("Usar \(AppLockService.biometricTypeName)")
+                            Text(AppStrings.localized(portuguese: "Usar", english: "Use") + " \(AppLockService.biometricTypeName)")
                                 .font(.headline.bold())
                                 .foregroundStyle(AppPalette.background)
 
-                            Text("Permite desbloquear com biometria e manter o código como alternativa.")
+                            Text(AppStrings.localized(
+                                portuguese: "Permite desbloquear com biometria e manter o código como alternativa.",
+                                english: "Allows biometric unlocking while keeping the passcode as an alternative."
+                            ))
                                 .font(.subheadline)
                                 .foregroundStyle(AppPalette.mutedText)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -539,15 +1050,18 @@ struct SettingsEditor: View {
                 showsAppLockSetup = false
             }
         }
-        .alert("Remover bloqueio da app?", isPresented: $showsDisableAppLockConfirmation) {
+        .alert(AppStrings.localized(portuguese: "Remover bloqueio da app?", english: "Remove app lock?"), isPresented: $showsDisableAppLockConfirmation) {
             Button(AppStrings.text(.cancel), role: .cancel) {}
-            Button("Remover", role: .destructive) {
+            Button(AppStrings.localized(portuguese: "Remover", english: "Remove"), role: .destructive) {
                 AppLockService.deletePIN()
                 appLockEnabled = false
                 appLockBiometricsEnabled = false
             }
         } message: {
-            Text("A app deixará de pedir código ou biometria ao abrir.")
+            Text(AppStrings.localized(
+                portuguese: "A app deixará de pedir código ou biometria ao abrir.",
+                english: "The app will no longer ask for a passcode or biometrics when opening."
+            ))
         }
         .alert(AppStrings.text(.deleteAllDataTitle), isPresented: $showsDeleteAllDataConfirmation) {
             Button(AppStrings.text(.cancel), role: .cancel) {}
@@ -560,9 +1074,9 @@ struct SettingsEditor: View {
         } message: {
             Text(backupHelp?.message ?? "")
         }
-        .alert("Encriptar backup", isPresented: $showsExportPasswordPrompt) {
-            SecureField("Palavra-passe", text: $exportPassword)
-            SecureField("Confirmar palavra-passe", text: $exportPasswordConfirmation)
+        .alert(AppStrings.localized(portuguese: "Encriptar backup", english: "Encrypt backup"), isPresented: $showsExportPasswordPrompt) {
+            SecureField(AppStrings.localized(portuguese: "Palavra-passe", english: "Password"), text: $exportPassword)
+            SecureField(AppStrings.localized(portuguese: "Confirmar palavra-passe", english: "Confirm password"), text: $exportPasswordConfirmation)
             Button(AppStrings.text(.cancel), role: .cancel) {
                 exportPassword = ""
                 exportPasswordConfirmation = ""
@@ -571,7 +1085,10 @@ struct SettingsEditor: View {
                 exportEncryptedBackup()
             }
         } message: {
-            Text("Defina uma palavra-passe para proteger o ficheiro. Vai precisar dela para importar este backup.")
+            Text(AppStrings.localized(
+                portuguese: "Defina uma palavra-passe para proteger o ficheiro. Vai precisar dela para importar este backup.",
+                english: "Set a password to protect the file. You will need it to import this backup."
+            ))
         }
         .alert(AppStrings.text(.importBackupConfirmationTitle), isPresented: hasPendingImportedBackup) {
             Button(AppStrings.text(.cancel), role: .cancel) { pendingImportedBackup = nil }
@@ -579,8 +1096,8 @@ struct SettingsEditor: View {
         } message: {
             Text(AppStrings.text(.importBackupConfirmationMessage))
         }
-        .alert("Backup encriptado", isPresented: $showsImportPasswordPrompt) {
-            SecureField("Palavra-passe", text: $importPassword)
+        .alert(AppStrings.localized(portuguese: "Backup encriptado", english: "Encrypted backup"), isPresented: $showsImportPasswordPrompt) {
+            SecureField(AppStrings.localized(portuguese: "Palavra-passe", english: "Password"), text: $importPassword)
             Button(AppStrings.text(.cancel), role: .cancel) {
                 pendingEncryptedBackup = nil
                 importPassword = ""
@@ -589,7 +1106,10 @@ struct SettingsEditor: View {
                 decryptPendingBackup()
             }
         } message: {
-            Text("Introduza a palavra-passe usada ao exportar este backup.")
+            Text(AppStrings.localized(
+                portuguese: "Introduza a palavra-passe usada ao exportar este backup.",
+                english: "Enter the password used when exporting this backup."
+            ))
         }
         .alert(backupNotice?.title ?? "", isPresented: showsBackupNotice) {
             Button(AppStrings.text(.ok)) { backupNotice = nil }
@@ -986,15 +1506,18 @@ struct SettingsEditor: View {
     private func backupErrorMessage(_ error: Error) -> String {
         switch error {
         case BackupError.emptyPassword:
-            return "Introduza uma palavra-passe para proteger o backup."
+            return AppStrings.localized(portuguese: "Introduza uma palavra-passe para proteger o backup.", english: "Enter a password to protect the backup.")
         case BackupError.passwordMismatch:
-            return "As palavras-passe não coincidem."
+            return AppStrings.localized(portuguese: "As palavras-passe não coincidem.", english: "The passwords do not match.")
         case BackupError.invalidBackup:
             return AppStrings.text(.importBackupFailureMessage)
         case BackupError.unsupportedVersion:
-            return "Este backup pertence a uma versão com uma estrutura de dados diferente e não pode ser restaurado nesta versão da app."
+            return AppStrings.localized(
+                portuguese: "Este backup pertence a uma versão com uma estrutura de dados diferente e não pode ser restaurado nesta versão da app.",
+                english: "This backup was created with a different data structure and cannot be restored in this version of the app."
+            )
         case BackupError.invalidPassword:
-            return "Não foi possível desencriptar o backup. Confirme a palavra-passe."
+            return AppStrings.localized(portuguese: "Não foi possível desencriptar o backup. Confirme a palavra-passe.", english: "The backup could not be decrypted. Check the password.")
         default:
             return error.localizedDescription
         }
@@ -1117,11 +1640,14 @@ private struct RecurringSaveProgressCurtain: View {
                     .controlSize(.large)
                     .tint(AppPalette.background)
 
-                Text("A atualizar recorrentes…")
+                Text(AppStrings.localized(portuguese: "A atualizar recorrentes…", english: "Updating recurring items…"))
                     .font(.headline)
                     .foregroundStyle(AppPalette.background)
 
-                Text("A aplicar a alteração aos planeamentos futuros.")
+                Text(AppStrings.localized(
+                    portuguese: "A aplicar a alteração aos planeamentos futuros.",
+                    english: "Applying the change to future plannings."
+                ))
                     .font(.subheadline)
                     .foregroundStyle(AppPalette.mutedText)
                     .multilineTextAlignment(.center)
@@ -1194,6 +1720,7 @@ struct BudgetSettingsView: View {
     @Query private var exclusions: [RecurrenceExclusion]
     @Query private var creditAccounts: [CreditAccount]
     @Query private var savingAccounts: [SavingAccount]
+    @AppStorage(RecurringSetupTutorialPreferences.completedKey) private var hasCompletedRecurringSetupTutorial = false
     @State private var editorRequest: TransactionEditorRequest?
     @State private var savePresentation = RecurringSavePresentation()
     @State private var selectedList = 0
@@ -1203,7 +1730,16 @@ struct BudgetSettingsView: View {
     @State private var isPreparingRecurringBudgetBreakdown = false
     @State private var pendingRecurringBudgetBreakdownRequest: RecurringBudgetBreakdownRequest?
     @State private var recurringBudgetBreakdownRequest: RecurringBudgetBreakdownRequest?
+    @State private var activeRecurringSetupTutorialIndex: Int?
     private let showsListControls: Bool
+
+    private var recurringSetupTutorial: [TutorialStep] { SpendWiseTutorials.recurringSetup }
+    private var activeRecurringSetupTutorialStep: TutorialStep? {
+        guard let activeRecurringSetupTutorialIndex,
+              recurringSetupTutorial.indices.contains(activeRecurringSetupTutorialIndex)
+        else { return nil }
+        return recurringSetupTutorial[activeRecurringSetupTutorialIndex]
+    }
 
     init(openingList: Int = 0, showsListControls: Bool = true) {
         _selectedList = State(initialValue: min(max(openingList, 0), 1))
@@ -1239,30 +1775,35 @@ struct BudgetSettingsView: View {
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
             VStack(spacing: 0) {
-                ScrollView {
-                    VStack(spacing: 12) {
-                        recurringHeroImage
+                ScrollViewReader { tutorialScrollProxy in
+                    ScrollView {
+                        VStack(spacing: 12) {
+                            recurringHeroImage
 
-                        recurringBudgetSummaryCard
+                            recurringBudgetSummaryCard
 
-                        if showsListControls {
-                            settingsListHeader
+                            if showsListControls {
+                                settingsListHeader
+                            }
+
+                            VStack(alignment: .leading, spacing: 12) {
+                                selectedSettingsList
+                                    .id(selectedList)
+                                    .transition(.opacity.combined(with: .move(edge: selectedList == 0 ? .leading : .trailing)))
+                                    .animation(.snappy, value: selectedList)
+                                    .frame(maxWidth: .infinity, minHeight: 360)
+                            }
+                            .padding(16)
+                            .frame(maxWidth: .infinity)
+                            .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 28))
                         }
-
-                        VStack(alignment: .leading, spacing: 12) {
-                            selectedSettingsList
-                                .id(selectedList)
-                                .transition(.opacity.combined(with: .move(edge: selectedList == 0 ? .leading : .trailing)))
-                                .animation(.snappy, value: selectedList)
-                                .frame(maxWidth: .infinity, minHeight: 360)
-                        }
-                        .padding(16)
-                        .frame(maxWidth: .infinity)
-                        .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 28))
+                        .padding(.horizontal)
+                        .padding(.top, 8)
+                        .padding(.bottom, 128)
                     }
-                    .padding(.horizontal)
-                    .padding(.top, 8)
-                    .padding(.bottom, 128)
+                    .onChange(of: activeRecurringSetupTutorialIndex) { _, _ in
+                        scrollToActiveRecurringSetupStep(using: tutorialScrollProxy)
+                    }
                 }
             }
 
@@ -1354,6 +1895,17 @@ struct BudgetSettingsView: View {
         } message: {
             Text(helpNotice?.message ?? "")
         }
+        .task {
+            await Task.yield()
+            startRecurringSetupTutorialIfNeeded()
+        }
+        .tutorialOverlay(
+            step: activeRecurringSetupTutorialStep,
+            stepNumber: (activeRecurringSetupTutorialIndex ?? 0) + 1,
+            totalSteps: recurringSetupTutorial.count,
+            onNext: advanceRecurringSetupTutorial,
+            onSkip: finishRecurringSetupTutorial
+        )
     }
 
     private func presentSaveNoticeAfterEditorCloses(_ notice: SaveResultNotice) {
@@ -1366,6 +1918,46 @@ struct BudgetSettingsView: View {
             editorRequest = nil
             try? await Task.sleep(for: .milliseconds(120))
             savePresentation.finish()
+        }
+    }
+
+    private func startRecurringSetupTutorialIfNeeded() {
+        guard showsListControls,
+              !hasCompletedRecurringSetupTutorial,
+              activeRecurringSetupTutorialIndex == nil
+        else { return }
+        activeRecurringSetupTutorialIndex = 0
+    }
+
+    private func handleRecurringSetupTargetActivated(_ target: TutorialTargetID) {
+        guard let step = activeRecurringSetupTutorialStep,
+              step.advanceMode == .targetTap,
+              step.target == target
+        else { return }
+        advanceRecurringSetupTutorial()
+    }
+
+    private func advanceRecurringSetupTutorial() {
+        guard let activeRecurringSetupTutorialIndex else { return }
+        let nextIndex = activeRecurringSetupTutorialIndex + 1
+        guard recurringSetupTutorial.indices.contains(nextIndex) else {
+            finishRecurringSetupTutorial()
+            return
+        }
+        self.activeRecurringSetupTutorialIndex = nextIndex
+    }
+
+    private func finishRecurringSetupTutorial() {
+        hasCompletedRecurringSetupTutorial = true
+        activeRecurringSetupTutorialIndex = nil
+    }
+
+    private func scrollToActiveRecurringSetupStep(using proxy: ScrollViewProxy) {
+        guard let target = activeRecurringSetupTutorialStep?.target,
+              target == .recurringSummary || target == .recurringListSwitcher
+        else { return }
+        withAnimation(.snappy) {
+            proxy.scrollTo(target, anchor: .center)
         }
     }
 
@@ -1392,11 +1984,11 @@ struct BudgetSettingsView: View {
         VStack(spacing: 10) {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Total mensal de despesas recorrentes")
+                    Text(AppStrings.localized(portuguese: "Total mensal de despesas recorrentes", english: "Monthly recurring expenses total"))
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(AppPalette.mutedText)
 
-                    Text("Soma das despesas recorrentes mensais")
+                    Text(AppStrings.localized(portuguese: "Soma das despesas recorrentes mensais", english: "Sum of monthly recurring expenses"))
                         .font(.caption)
                         .foregroundStyle(AppPalette.secondaryText)
                 }
@@ -1411,7 +2003,7 @@ struct BudgetSettingsView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Detalhe do orçamento por mês")
+                .accessibilityLabel(AppStrings.localized(portuguese: "Detalhe do orçamento por mês", english: "Monthly budget details"))
 
                 Spacer(minLength: 6)
 
@@ -1423,13 +2015,13 @@ struct BudgetSettingsView: View {
             }
 
             recurringSummaryRow(
-                title: "Rendimentos recorrentes mensais",
+                title: AppStrings.localized(portuguese: "Rendimentos recorrentes mensais", english: "Monthly recurring income"),
                 value: recurringIncomeTotal.currencyText,
                 color: AppPalette.income
             )
 
             recurringSummaryRow(
-                title: "Margem mensal disponível",
+                title: AppStrings.localized(portuguese: "Margem mensal disponível", english: "Available monthly margin"),
                 value: recurringRemainingAvailable.currencyText,
                 color: recurringRemainingAvailable >= 0 ? AppPalette.background : AppPalette.primary
             )
@@ -1439,6 +2031,8 @@ struct BudgetSettingsView: View {
         .frame(maxWidth: .infinity)
         .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 18))
         .shadow(color: AppPalette.background.opacity(0.06), radius: 14, y: 6)
+        .id(TutorialTargetID.recurringSummary)
+        .tutorialTarget(.recurringSummary)
     }
 
     private func recurringSummaryRow(title: String, value: String, color: Color) -> some View {
@@ -1557,6 +2151,8 @@ struct BudgetSettingsView: View {
                 index: 1
             )
         }
+        .id(TutorialTargetID.recurringListSwitcher)
+        .tutorialTarget(.recurringListSwitcher)
     }
 
     private func selectSettingsList(_ index: Int) {
@@ -1612,8 +2208,11 @@ struct BudgetSettingsView: View {
 
     private var recurringAddButton: some View {
         Button {
-            withAnimation(.snappy) {
+            withAnimation(.snappy, completionCriteria: .removed) {
                 showsRecurringActions.toggle()
+            } completion: {
+                guard showsRecurringActions else { return }
+                handleRecurringSetupTargetActivated(.recurringAddButton)
             }
         } label: {
             Image(systemName: showsRecurringActions ? "xmark" : "plus")
@@ -1624,6 +2223,7 @@ struct BudgetSettingsView: View {
                 .shadow(color: AppPalette.background.opacity(0.16), radius: 14, y: 8)
         }
         .buttonStyle(.plain)
+        .tutorialTarget(.recurringAddButton)
     }
 
     private var recurringActionsBar: some View {
@@ -1672,6 +2272,7 @@ struct BudgetSettingsView: View {
             editorRequest = TransactionEditorRequest(mode: .salary, month: Date().monthStart)
             showsRecurringActions = false
         }
+        .tutorialTarget(.recurringIncomeAction)
     }
 
     private var recurringExpenseActionButton: some View {
@@ -1683,6 +2284,7 @@ struct BudgetSettingsView: View {
             editorRequest = TransactionEditorRequest(mode: .monthlyExpense, month: Date().monthStart)
             showsRecurringActions = false
         }
+        .tutorialTarget(.recurringExpenseAction)
     }
 
     private func recurringActionButton(title: String, imageName: String, action: @escaping () -> Void) -> some View {
@@ -1803,7 +2405,7 @@ private struct RecurringBudgetBreakdownView: View {
                 .padding()
             }
             .background(AppPalette.appBackground)
-            .navigationTitle("Orçamento por mês")
+            .navigationTitle(AppStrings.localized(portuguese: "Orçamento por mês", english: "Budget by month"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -1818,11 +2420,17 @@ private struct RecurringBudgetBreakdownView: View {
 
     private var budgetBreakdownIntroCard: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Valores calculados com base nos recorrentes registados.")
+            Text(AppStrings.localized(
+                portuguese: "Valores calculados com base nos recorrentes registados.",
+                english: "Values calculated from the recurring items you have registered."
+            ))
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(AppPalette.background)
 
-            Text("A lista abaixo mostra a previsão por mês considerando apenas despesas e rendimentos recorrentes configurados na Gestão. Movimentos adicionados diretamente na Conta Corrente não estão refletidos nestes valores.")
+            Text(AppStrings.localized(
+                portuguese: "A lista abaixo mostra a previsão por mês considerando apenas despesas e rendimentos recorrentes configurados na Gestão. Movimentos adicionados diretamente na Conta Corrente não estão refletidos nestes valores.",
+                english: "The list below shows the monthly forecast using only recurring expenses and income configured in Management. Movements added directly to the Current Account are not included in these values."
+            ))
                 .font(.footnote)
                 .foregroundStyle(AppPalette.mutedText)
                 .fixedSize(horizontal: false, vertical: true)

@@ -18,6 +18,7 @@ final class MoneyControlUITests: XCTestCase {
             "-hasSeenOnboarding", "YES",
             "-hasCompletedInitialSetup", "YES",
             "-appLockEnabled", "NO",
+            "-tutorial.firstSteps.completed", "YES",
             "-AppleLanguages", "(en)",
             "-AppleLocale", "en_US"
         ]

@@ -25,7 +25,13 @@ O teste `MoneyControlUITests/testLaunchPerformance()` passou. O resultado comple
 
 ## Inventário estático associado
 
-Na inspeção Xcode da árvore atual foram observados: 16 modelos `@Model`, 147 ocorrências de `@Query`, 8 ocorrências de `FetchDescriptor`, e 203 ocorrências de padrões de mutação/contexto reportadas pelo levantamento inicial. Estes números são indicadores de superfície arquitetural, não substituem uma medição de tempo de consulta.
+Na inspeção Xcode da árvore atual foram observados: 15 modelos SwiftData persistidos (a 16.ª ocorrência textual é o `@ModelActor` `MoneyCalculationWorker`), 147 ocorrências de `@Query`, 8 ocorrências de `FetchDescriptor`, e 203 ocorrências de padrões de mutação/contexto reportadas pelo levantamento inicial. Estes números são indicadores de superfície arquitetural, não substituem uma medição de tempo de consulta.
+
+## Tentativa de benchmark controlado
+
+Foi criado o harness reutilizável `MoneyControl/MoneyControlTests/DatabaseV1PerformanceBenchmarks.swift`, com stores SwiftData temporários em memória, fixtures determinísticas e cenários de 1.000, 10.000, 50.000 e 100.000 movimentos. O ficheiro compila em `BuildProject(buildForTesting: true)` e não toca na store financeira real.
+
+A execução conjunta dos quatro cenários ficou ativa no runner do Xcode sem produzir resultados parciais dentro de um intervalo razoável, devido ao custo da geração/inserção da massa e dos relacionamentos da V1. A execução foi interrompida a pedido do utilizador. Não foram inventadas métricas: não há resultados válidos de consulta, memória, MainActor, pagamentos ou análises para estes volumes.
 
 ## Limitações e próximos benchmarks
 
@@ -33,5 +39,4 @@ Na inspeção Xcode da árvore atual foram observados: 16 modelos `@Model`, 147 
 - O teste de performance de arranque não expõe no resultado resumido o custo isolado de cada `@Query`.
 - A ferramenta DEBUG existente gera 5.000, 10.000 ou 20.000 movimentos; não suporta 1.000, 50.000 ou 100.000 sem alteração de código, que não foi autorizada nesta fase.
 - Não foram medidos ainda mudança de mês, consulta da conta corrente, filtros, registo de pagamento, análises, memória ou bloqueio do MainActor com datasets controlados.
-- A baseline V1 completa deve ser repetida no mesmo dispositivo/simulador, com store limpo e datasets versionados de 1k/10k/50k/100k, pelo menos 10 repetições, mediana, p95, desvio, memória e tempo de MainActor. A geração destes datasets e harness deve ser autorizada como trabalho posterior da Fase 0 ou Fase 1, sem misturar alterações de modelo.
-
+- A baseline V1 completa fica registada como limitada. O harness permanece disponível para comparação posterior, mas não bloqueia a transição para a V2; as métricas que não foram obtidas devem ser repetidas após a implementação, com o mesmo dispositivo/simulador e configuração.

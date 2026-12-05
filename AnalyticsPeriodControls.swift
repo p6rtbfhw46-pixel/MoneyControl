@@ -10,6 +10,7 @@ struct AnalyticsPeriodControls: View {
     var body: some View {
         VStack(spacing: 10) {
             AnalyticsPeriodPicker(selection: $period)
+                .tutorialTarget(.analyticsMonthYearPeriod)
 
             if period == .month {
                 HStack(spacing: 12) {
@@ -174,6 +175,7 @@ struct AnalyticsMonthYearExpenseCard<Content: View>: View {
                     selectedMonth: selectedMonth
                 )
                 AnalyticsExpenseTabPicker(selection: $selectedExpenseTab)
+                    .tutorialTarget(.analyticsMonthYearBreakdown)
                 content
             }
         }

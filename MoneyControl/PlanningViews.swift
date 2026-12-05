@@ -80,11 +80,22 @@ struct PlanningManagementView: View {
     @Query private var planningMovements: [PlanningMovement]
     @Query private var accountMovements: [AccountMovement]
     @Query private var savingMovements: [SavingMovement]
+    @AppStorage(PlanningTutorialPreferences.overviewCompletedKey) private var hasCompletedPlanningOverviewTutorial = false
 
     @State private var editorRequest: PlanningEditorRequest?
     @State private var planningToDelete: Planning?
     @State private var showsDeleteConfirmation = false
     @State private var saveNotice: SaveResultNotice?
+    @State private var activePlanningOverviewTutorialIndex: Int?
+    @State private var addButtonGlobalFrame: CGRect = .zero
+
+    private var planningOverviewTutorial: [TutorialStep] { SpendWiseTutorials.planningOverview }
+    private var activePlanningOverviewTutorialStep: TutorialStep? {
+        guard let activePlanningOverviewTutorialIndex,
+              planningOverviewTutorial.indices.contains(activePlanningOverviewTutorialIndex)
+        else { return nil }
+        return planningOverviewTutorial[activePlanningOverviewTutorialIndex]
+    }
 
     private var orderedPlannings: [Planning] {
         plannings.sorted { first, second in
@@ -141,6 +152,11 @@ struct PlanningManagementView: View {
                         .font(.headline)
                 }
                 .accessibilityLabel(planningText("Novo planeamento", "New planning"))
+                .onGeometryChange(for: CGRect.self) { proxy in
+                    proxy.frame(in: .global)
+                } action: { frame in
+                    addButtonGlobalFrame = frame
+                }
             }
         }
         .sheet(item: $editorRequest) { request in
@@ -149,6 +165,19 @@ struct PlanningManagementView: View {
             }
         }
         .saveResultAlert($saveNotice)
+        .task {
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !hasCompletedPlanningOverviewTutorial else { return }
+            activePlanningOverviewTutorialIndex = 0
+        }
+        .tutorialOverlay(
+            step: activePlanningOverviewTutorialStep,
+            stepNumber: (activePlanningOverviewTutorialIndex ?? 0) + 1,
+            totalSteps: planningOverviewTutorial.count,
+            globalTargetFrame: addButtonGlobalFrame,
+            onNext: finishPlanningOverviewTutorial,
+            onSkip: finishPlanningOverviewTutorial
+        )
         .alert(planningText("Eliminar planeamento?", "Delete planning?"), isPresented: $showsDeleteConfirmation) {
             Button(AppStrings.text(.cancel), role: .cancel) {
                 planningToDelete = nil
@@ -165,6 +194,11 @@ struct PlanningManagementView: View {
                 "This deletes the planning, its items, and the associated account or savings movements."
             ))
         }
+    }
+
+    private func finishPlanningOverviewTutorial() {
+        hasCompletedPlanningOverviewTutorial = true
+        activePlanningOverviewTutorialIndex = nil
     }
 
     private func savePlanning(_ draft: PlanningDraft) {
@@ -464,6 +498,7 @@ struct PlanningDetailView: View {
     @Query private var accountMovements: [AccountMovement]
     @Query private var savingAccounts: [SavingAccount]
     @Query private var savingMovements: [SavingMovement]
+    @AppStorage(PlanningTutorialPreferences.detailCompletedKey) private var hasCompletedPlanningDetailTutorial = false
 
     let planning: Planning
 
@@ -478,6 +513,15 @@ struct PlanningDetailView: View {
     @State private var showsDeleteItemTypeConfirmation = false
     @State private var showsDeleteItemConfirmation = false
     @State private var saveNotice: SaveResultNotice?
+    @State private var activePlanningDetailTutorialIndex: Int?
+
+    private var planningDetailTutorial: [TutorialStep] { SpendWiseTutorials.planningDetail }
+    private var activePlanningDetailTutorialStep: TutorialStep? {
+        guard let activePlanningDetailTutorialIndex,
+              planningDetailTutorial.indices.contains(activePlanningDetailTutorialIndex)
+        else { return nil }
+        return planningDetailTutorial[activePlanningDetailTutorialIndex]
+    }
 
     private var itemTypes: [PlanningItemType] {
         allItemTypes
@@ -556,6 +600,7 @@ struct PlanningDetailView: View {
                         moveItem(sourceID: sourceID, destinationID: destinationID)
                     }
                 )
+                .tutorialTarget(.planningItems)
             }
             .padding(16)
         }
@@ -624,6 +669,18 @@ struct PlanningDetailView: View {
             }
         }
         .saveResultAlert($saveNotice)
+        .task {
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !hasCompletedPlanningDetailTutorial else { return }
+            activePlanningDetailTutorialIndex = 0
+        }
+        .tutorialOverlay(
+            step: activePlanningDetailTutorialStep,
+            stepNumber: (activePlanningDetailTutorialIndex ?? 0) + 1,
+            totalSteps: planningDetailTutorial.count,
+            onNext: advancePlanningDetailTutorial,
+            onSkip: finishPlanningDetailTutorial
+        )
         .alert(planningText("Eliminar planeamento?", "Delete planning?"), isPresented: $showsDeletePlanningConfirmation) {
             Button(AppStrings.text(.cancel), role: .cancel) {}
             Button(AppStrings.text(.delete), role: .destructive) {
@@ -669,6 +726,21 @@ struct PlanningDetailView: View {
         }
         .onAppear(perform: ensureItemsForItemTypes)
         .onAppear(perform: normalizeItemSortOrderIfNeeded)
+    }
+
+    private func advancePlanningDetailTutorial() {
+        guard let activePlanningDetailTutorialIndex else { return }
+        let nextIndex = activePlanningDetailTutorialIndex + 1
+        guard planningDetailTutorial.indices.contains(nextIndex) else {
+            finishPlanningDetailTutorial()
+            return
+        }
+        self.activePlanningDetailTutorialIndex = nextIndex
+    }
+
+    private func finishPlanningDetailTutorial() {
+        hasCompletedPlanningDetailTutorial = true
+        activePlanningDetailTutorialIndex = nil
     }
 
     private func saveItemType(_ draft: PlanningItemTypeDraft) {
@@ -2186,6 +2258,7 @@ struct PlanningMovementDraft {
 
 struct PlanningMovementEditorView: View {
     @Environment(\.dismiss) private var dismiss
+    @AppStorage(PlanningTutorialPreferences.movementCompletedKey) private var hasCompletedPlanningMovementTutorial = false
 
     let request: PlanningMovementEditorRequest
     let onContinue: (PlanningMovementDraft) -> Void
@@ -2197,6 +2270,15 @@ struct PlanningMovementEditorView: View {
     @State private var affectMode: PlanningMovementAffectMode = .planningOnly
     @State private var selectedAccountID: UUID?
     @State private var selectedSavingID: UUID?
+    @State private var activePlanningMovementTutorialIndex: Int?
+
+    private var planningMovementTutorial: [TutorialStep] { SpendWiseTutorials.planningMovement }
+    private var activePlanningMovementTutorialStep: TutorialStep? {
+        guard let activePlanningMovementTutorialIndex,
+              planningMovementTutorial.indices.contains(activePlanningMovementTutorialIndex)
+        else { return nil }
+        return planningMovementTutorial[activePlanningMovementTutorialIndex]
+    }
 
     private var locksSpendWiseAffectMode: Bool {
         request.movement?.affectMode != .planningOnly && request.movement != nil
@@ -2223,15 +2305,19 @@ struct PlanningMovementEditorView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+            ScrollViewReader { tutorialScrollProxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
                     PlanningMovementContextCard(item: request.item, planning: request.planning)
 
                     MoneyAmountPicker(
                         title: planningText("Valor", "Amount"),
                         amount: $amount,
-                        maximumAmount: 999_999
+                        maximumAmount: 999_999,
+                        onConfirm: submit
                     )
+                    .tutorialTarget(.planningMovementDetails)
+                    .id(TutorialTargetID.planningMovementDetails)
 
                     VStack(alignment: .leading, spacing: 12) {
                         DatePicker(planningText("Data", "Date"), selection: $date, displayedComponents: .date)
@@ -2292,10 +2378,19 @@ struct PlanningMovementEditorView: View {
                     }
                     .padding(16)
                     .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 22))
+                    .tutorialTarget(.planningMovementAffectMode)
+                    .id(TutorialTargetID.planningMovementAffectMode)
+                    }
+                    .padding(16)
                 }
-                .padding(16)
+                .background(AppPalette.appBackground)
+                .onChange(of: activePlanningMovementTutorialIndex) { _, _ in
+                    guard activePlanningMovementTutorialStep?.target == .planningMovementAffectMode else { return }
+                    withAnimation(.snappy) {
+                        tutorialScrollProxy.scrollTo(TutorialTargetID.planningMovementAffectMode, anchor: .top)
+                    }
+                }
             }
-            .background(AppPalette.appBackground)
             .navigationTitle(request.movement == nil ? planningText("Novo movimento", "New movement") : planningText("Editar movimento", "Edit movement"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -2303,25 +2398,62 @@ struct PlanningMovementEditorView: View {
                     Button(AppStrings.text(.cancel)) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(affectMode == .planningOnly || locksSpendWiseAffectMode ? AppStrings.text(.save) : planningText("Continuar", "Continue")) {
-                        onContinue(PlanningMovementDraft(
-                            item: request.item,
-                            planning: request.planning,
-                            movement: request.movement,
-                            title: title.trimmingCharacters(in: .whitespacesAndNewlines),
-                            amount: amount,
-                            date: date,
-                            note: note.trimmingCharacters(in: .whitespacesAndNewlines),
-                            affectMode: affectMode,
-                            accountID: affectMode == .account ? selectedAccountID : nil,
-                            savingID: affectMode == .saving ? selectedSavingID : nil
-                        ))
-                        dismiss()
-                    }
+                    Button(
+                        affectMode == .planningOnly || locksSpendWiseAffectMode
+                            ? AppStrings.text(.save)
+                            : planningText("Continuar", "Continue"),
+                        action: submit
+                    )
                     .disabled(!canContinue)
                 }
             }
+            .task {
+                await Task.yield()
+                guard request.movement == nil,
+                      !hasCompletedPlanningMovementTutorial else { return }
+                activePlanningMovementTutorialIndex = 0
+            }
+            .tutorialOverlay(
+                step: activePlanningMovementTutorialStep,
+                stepNumber: (activePlanningMovementTutorialIndex ?? 0) + 1,
+                totalSteps: planningMovementTutorial.count,
+                onNext: advancePlanningMovementTutorial,
+                onSkip: finishPlanningMovementTutorial
+            )
         }
+    }
+
+    private func submit() {
+        guard canContinue else { return }
+
+        onContinue(PlanningMovementDraft(
+            item: request.item,
+            planning: request.planning,
+            movement: request.movement,
+            title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+            amount: amount,
+            date: date,
+            note: note.trimmingCharacters(in: .whitespacesAndNewlines),
+            affectMode: affectMode,
+            accountID: affectMode == .account ? selectedAccountID : nil,
+            savingID: affectMode == .saving ? selectedSavingID : nil
+        ))
+        dismiss()
+    }
+
+    private func advancePlanningMovementTutorial() {
+        guard let activePlanningMovementTutorialIndex else { return }
+        let nextIndex = activePlanningMovementTutorialIndex + 1
+        guard planningMovementTutorial.indices.contains(nextIndex) else {
+            finishPlanningMovementTutorial()
+            return
+        }
+        self.activePlanningMovementTutorialIndex = nextIndex
+    }
+
+    private func finishPlanningMovementTutorial() {
+        hasCompletedPlanningMovementTutorial = true
+        activePlanningMovementTutorialIndex = nil
     }
 }
 
@@ -2837,7 +2969,7 @@ struct PlanningEditorView: View {
     }
 
     private var canSave: Bool {
-        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && totalBudget >= 0
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && totalBudget > 0
     }
 
     init(request: PlanningEditorRequest, onSave: @escaping (PlanningDraft) -> Void) {
@@ -2911,7 +3043,8 @@ struct PlanningEditorView: View {
                     MoneyAmountPicker(
                         title: planningText("Orçamento total", "Total budget"),
                         amount: $totalBudget,
-                        maximumAmount: 999_999
+                        maximumAmount: 999_999,
+                        onConfirm: save
                     )
 
                     VStack(alignment: .leading, spacing: 12) {
@@ -2980,6 +3113,8 @@ struct PlanningEditorView: View {
     }
 
     private func save() {
+        guard canSave else { return }
+
         onSave(PlanningDraft(
             planning: request.planning,
             name: name.trimmingCharacters(in: .whitespacesAndNewlines),

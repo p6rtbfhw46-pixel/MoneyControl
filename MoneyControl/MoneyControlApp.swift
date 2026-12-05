@@ -21,30 +21,10 @@ private enum ModelContainerLoadState {
     case failed(String)
 }
 
-@main
-struct MoneyControlApp: App {
-#if os(iOS)
-    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-#endif
-
-    @AppStorage("hasSeenOnboarding") private var hasSeenOnboarding = false
-    @AppStorage("hasCompletedInitialSetup") private var hasCompletedInitialSetup = false
-    @AppStorage(AppPreferences.appLockEnabledKey) private var appLockEnabled = false
-    @Environment(\.scenePhase) private var scenePhase
-    @State private var isShowingLaunchLoading = true
-    @State private var isAppUnlocked = false
-    @State private var appInactiveSince: Date?
-
-    private let appLockGracePeriod: TimeInterval = 30
-
-    @State private var modelContainerState = MoneyControlApp.makeModelContainerState()
-
-    private var shouldRequireUnlock: Bool {
-        hasSeenOnboarding && hasCompletedInitialSetup && appLockEnabled && AppLockService.hasPIN && !isAppUnlocked
-    }
-
-    private static func makeModelContainerState() -> ModelContainerLoadState {
-        let schema = Schema([
+enum SpendWiseSchemaV1: VersionedSchema {
+    static let versionIdentifier = Schema.Version(1, 0, 0)
+    static var models: [any PersistentModel.Type] {
+        [
             MoneyTransaction.self,
             ExpensePayment.self,
             PaymentHistoryEntry.self,
@@ -60,7 +40,47 @@ struct MoneyControlApp: App {
             PlanningItemType.self,
             PlanningItem.self,
             PlanningMovement.self,
-        ])
+        ]
+    }
+}
+
+enum SpendWiseMigrationPlan: SchemaMigrationPlan {
+    static var schemas: [any VersionedSchema.Type] {
+        [SpendWiseSchemaV1.self]
+    }
+
+    static var stages: [MigrationStage] {
+        []
+    }
+}
+
+@main
+struct MoneyControlApp: App {
+#if os(iOS)
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+#endif
+
+    @AppStorage("hasSeenOnboarding") private var hasSeenOnboarding = false
+    @AppStorage("hasCompletedInitialSetup") private var hasCompletedInitialSetup = false
+    @AppStorage(AppPreferences.appLockEnabledKey) private var appLockEnabled = false
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var isShowingLaunchLoading = true
+    @State private var isAppUnlocked = false
+    @State private var appInactiveSince: Date?
+#if DEBUG
+    @State private var didFinishPerformanceRecovery = false
+#endif
+
+    private let appLockGracePeriod: TimeInterval = 30
+
+    @State private var modelContainerState = MoneyControlApp.makeModelContainerState()
+
+    private var shouldRequireUnlock: Bool {
+        hasSeenOnboarding && hasCompletedInitialSetup && appLockEnabled && AppLockService.hasPIN && !isAppUnlocked
+    }
+
+    private static func makeModelContainerState() -> ModelContainerLoadState {
+        let schema = Schema(versionedSchema: SpendWiseSchemaV1.self)
         let modelConfiguration = ModelConfiguration(
             schema: schema,
             isStoredInMemoryOnly: false,
@@ -68,7 +88,11 @@ struct MoneyControlApp: App {
         )
 
         do {
-            let container = try ModelContainer(for: schema, configurations: [modelConfiguration])
+            let container = try ModelContainer(
+                for: schema,
+                migrationPlan: SpendWiseMigrationPlan.self,
+                configurations: [modelConfiguration]
+            )
             return .loaded(container)
         } catch {
             return .failed(String(describing: error))
@@ -94,16 +118,28 @@ struct MoneyControlApp: App {
     private var appRoot: some View {
         ZStack {
             Group {
-                if hasSeenOnboarding && hasCompletedInitialSetup {
-                    authenticatedAppContent
-                } else {
-                    OnboardingView {
-                        hasSeenOnboarding = true
-                        hasCompletedInitialSetup = true
+#if DEBUG
+                if CommandLine.arguments.contains("--performance-probe-shell") {
+                    PerformanceStartupShellView()
+                        .onAppear(perform: markLaunchContentReady)
+                } else if CommandLine.arguments.contains("--performance-probe-transactions") {
+                    PerformanceStartupTransactionsProbeView()
+                        .onAppear(perform: markLaunchContentReady)
+                } else if CommandLine.arguments.contains("--performance-probe-all-queries") {
+                    PerformanceStartupAllQueriesProbeView()
+                        .onAppear(perform: markLaunchContentReady)
+                } else if CommandLine.arguments.contains("--performance-test-recovery"),
+                   !didFinishPerformanceRecovery {
+                    PerformanceTestRecoveryView {
+                        didFinishPerformanceRecovery = true
                     }
-                    .transition(.opacity)
                     .onAppear(perform: markLaunchContentReady)
+                } else {
+                    regularAppRootContent
                 }
+#else
+                regularAppRootContent
+#endif
             }
 
             if isShowingLaunchLoading && !shouldRequireUnlock {
@@ -132,6 +168,20 @@ struct MoneyControlApp: App {
         }
         .tint(AppPalette.primary)
         .preferredColorScheme(.light)
+    }
+
+    @ViewBuilder
+    private var regularAppRootContent: some View {
+        if hasSeenOnboarding && hasCompletedInitialSetup {
+            authenticatedAppContent
+        } else {
+            OnboardingView {
+                hasSeenOnboarding = true
+                hasCompletedInitialSetup = true
+            }
+            .transition(.opacity)
+            .onAppear(perform: markLaunchContentReady)
+        }
     }
 
     private var authenticatedAppContent: some View {

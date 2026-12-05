@@ -489,6 +489,12 @@ struct CurrentAccountCalendarDayPopover: View {
     let onEdit: (CurrentAccountCalendarDayItem) -> Void
     let onDelete: (CurrentAccountCalendarDayItem) -> Void
 
+    private var recordCountLabel: String {
+        items.count == 1
+            ? AppStrings.localized(portuguese: "registo", english: "record")
+            : AppStrings.localized(portuguese: "registos", english: "records")
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
@@ -496,7 +502,7 @@ struct CurrentAccountCalendarDayPopover: View {
                     .font(.headline.bold())
                     .foregroundStyle(AppPalette.background)
 
-                Text("\(items.count) \(items.count == 1 ? "registo" : "registos")")
+                Text("\(items.count) \(recordCountLabel)")
                     .font(.caption)
                     .foregroundStyle(AppPalette.mutedText)
             }

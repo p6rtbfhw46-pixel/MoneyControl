@@ -112,7 +112,7 @@ struct BrandIconPickerSection: View {
                     if isSearching {
                         HStack(spacing: 8) {
                             ProgressView()
-                            Text("A procurar marcas…")
+                            Text(AppStrings.localized(portuguese: "A procurar marcas…", english: "Searching for brands…"))
                         }
                         .font(.subheadline)
                         .foregroundStyle(AppPalette.mutedText)
@@ -130,7 +130,7 @@ struct BrandIconPickerSection: View {
                 }
                 .padding(.top, 10)
             } label: {
-                Label("Personalizar ícone", systemImage: "photo.badge.plus")
+                Label(AppStrings.localized(portuguese: "Personalizar ícone", english: "Customize icon"), systemImage: "photo.badge.plus")
                     .font(.headline)
                     .foregroundStyle(AppPalette.background)
             }
@@ -166,9 +166,11 @@ struct BrandIconPickerSection: View {
             }
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(selectedBrandName ?? "Ícone automático")
+                Text(selectedBrandName ?? AppStrings.localized(portuguese: "Ícone automático", english: "Automatic icon"))
                     .font(.subheadline.weight(.semibold))
-                Text(selectedBrandDomain == nil ? "Será utilizado o ícone definido pela aplicação." : "Esta marca ficará associada ao registo.")
+                Text(selectedBrandDomain == nil
+                    ? AppStrings.localized(portuguese: "Será utilizado o ícone definido pela aplicação.", english: "The icon defined by the app will be used.")
+                    : AppStrings.localized(portuguese: "Esta marca ficará associada ao registo.", english: "This brand will be linked to the record."))
                     .font(.caption)
                     .foregroundStyle(AppPalette.mutedText)
             }
@@ -176,7 +178,7 @@ struct BrandIconPickerSection: View {
             Spacer(minLength: 0)
 
             if selectedBrandDomain != nil {
-                Button("Automático") {
+                Button(AppStrings.localized(portuguese: "Automático", english: "Automatic")) {
                     selectedBrandName = nil
                     selectedBrandDomain = nil
                     selectedBrandIconURL = nil
@@ -188,7 +190,7 @@ struct BrandIconPickerSection: View {
 
     private var searchControls: some View {
         HStack(spacing: 8) {
-            TextField("Escreva o nome da marca ou site", text: $searchText)
+            TextField(AppStrings.localized(portuguese: "Escreva o nome da marca ou site", english: "Enter the brand or website name"), text: $searchText)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .onSubmit { search() }
@@ -231,13 +233,13 @@ struct BrandIconPickerSection: View {
                 guard !Task.isCancelled else { return }
                 results = Array(matches.prefix(8))
                 if results.isEmpty {
-                    errorMessage = "Não foram encontradas marcas para esta pesquisa."
+                    errorMessage = AppStrings.localized(portuguese: "Não foram encontradas marcas para esta pesquisa.", english: "No brands were found for this search.")
                 }
             } catch is CancellationError {
                 return
             } catch {
                 guard !Task.isCancelled else { return }
-                errorMessage = "Não foi possível procurar marcas. Verifique a ligação e tente novamente."
+                errorMessage = AppStrings.localized(portuguese: "Não foi possível procurar marcas. Verifique a ligação e tente novamente.", english: "Unable to search for brands. Check your connection and try again.")
             }
             isSearching = false
         }

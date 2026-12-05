@@ -717,7 +717,7 @@ enum AppStrings {
             .no: "Não",
             .fillValue: "Preenche o valor.",
             .selectExpenseType: "Seleciona a categoria da despesa 50/30/20.",
-            .selectExpenseName: "Seleciona o tipo de despesa.",
+            .selectExpenseName: "Seleciona a Classificação.",
             .fillName: "Preenche o nome.",
             .fillFreeText: "Preencha o Nome da Despesa.",
             .newPrefix: "Novo",
@@ -1263,7 +1263,7 @@ enum AppStrings {
             .no: "No",
             .fillValue: "Fill in the value.",
             .selectExpenseType: "Select the 50/30/20 expense category.",
-            .selectExpenseName: "Select the expense type.",
+            .selectExpenseName: "Select the Classification.",
             .fillName: "Fill in the name.",
             .fillFreeText: "Fill in the free text.",
             .newPrefix: "New",
@@ -1802,6 +1802,10 @@ enum AppStrings {
 
     static func text(_ key: AppTextKey) -> String {
         textValues[currentLanguage]?[key] ?? textValues[.portuguese]?[key] ?? key.rawValue
+    }
+
+    static func localized(portuguese: String, english: String) -> String {
+        currentLanguage == .portuguese ? portuguese : english
     }
 
     static func expenseNames(for category: ExpenseCategory) -> [String] {

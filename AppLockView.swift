@@ -37,7 +37,7 @@ enum AppLockService {
         case .opticID:
             return "Optic ID"
         default:
-            return "biometria"
+            return AppStrings.localized(portuguese: "biometria", english: "biometrics")
         }
     }
 
@@ -127,20 +127,26 @@ struct AppLockView: View {
     private var title: String {
         switch mode {
         case .setup:
-            isConfirmingPIN ? "Confirmar código" : "Criar código"
+            isConfirmingPIN
+                ? AppStrings.localized(portuguese: "Confirmar código", english: "Confirm passcode")
+                : AppStrings.localized(portuguese: "Criar código", english: "Create passcode")
         case .unlock:
-            showsPINEntry ? "SpendWise bloqueada" : "A desbloquear"
+            showsPINEntry
+                ? AppStrings.localized(portuguese: "SpendWise bloqueada", english: "SpendWise locked")
+                : AppStrings.localized(portuguese: "A desbloquear", english: "Unlocking")
         }
     }
 
     private var subtitle: String {
         switch mode {
         case .setup:
-            isConfirmingPIN ? "Volte a introduzir o código para confirmar." : "Escolha um código de 4 dígitos para proteger a app."
+            isConfirmingPIN
+                ? AppStrings.localized(portuguese: "Volte a introduzir o código para confirmar.", english: "Enter the passcode again to confirm.")
+                : AppStrings.localized(portuguese: "Escolha um código de 4 dígitos para proteger a app.", english: "Choose a 4-digit passcode to protect the app.")
         case .unlock:
             showsPINEntry
-                ? "Introduza o código ou use \(AppLockService.biometricTypeName)."
-                : "A tentar usar \(AppLockService.biometricTypeName)."
+                ? AppStrings.localized(portuguese: "Introduza o código ou use \(AppLockService.biometricTypeName).", english: "Enter the passcode or use \(AppLockService.biometricTypeName).")
+                : AppStrings.localized(portuguese: "A tentar usar \(AppLockService.biometricTypeName).", english: "Trying to use \(AppLockService.biometricTypeName).")
         }
     }
 
@@ -162,12 +168,12 @@ struct AppLockView: View {
                     .shadow(color: AppPalette.background.opacity(0.14), radius: 18, y: 10)
 
                 VStack(spacing: 8) {
-                    Text(isCompletingUnlock ? "A abrir" : title)
+                    Text(isCompletingUnlock ? AppStrings.localized(portuguese: "A abrir", english: "Opening") : title)
                         .font(.largeTitle.bold())
                         .foregroundStyle(AppPalette.background)
                         .multilineTextAlignment(.center)
 
-                    Text(isCompletingUnlock ? "A preparar a Conta Corrente." : subtitle)
+                    Text(isCompletingUnlock ? AppStrings.localized(portuguese: "A preparar a Conta Corrente.", english: "Preparing the Current Account.") : subtitle)
                         .font(.body)
                         .foregroundStyle(AppPalette.bodyText)
                         .multilineTextAlignment(.center)
@@ -196,7 +202,10 @@ struct AppLockView: View {
                         Button {
                             authenticateWithBiometrics()
                         } label: {
-                            Label("Usar \(AppLockService.biometricTypeName)", systemImage: biometricIconName)
+                            Label(
+                                AppStrings.localized(portuguese: "Usar", english: "Use") + " \(AppLockService.biometricTypeName)",
+                                systemImage: biometricIconName
+                            )
                                 .font(.headline)
                                 .foregroundStyle(AppPalette.surface)
                                 .frame(maxWidth: .infinity, minHeight: 50)
@@ -310,7 +319,7 @@ struct AppLockView: View {
 
     private func completeSetupIfPossible() {
         guard confirmationPIN == pin else {
-            message = "Os códigos não coincidem. Tente novamente."
+            message = AppStrings.localized(portuguese: "Os códigos não coincidem. Tente novamente.", english: "The passcodes do not match. Try again.")
             pin = ""
             confirmationPIN = ""
             isConfirmingPIN = false
@@ -318,7 +327,7 @@ struct AppLockView: View {
         }
 
         guard AppLockService.save(pin: pin) else {
-            message = "Não foi possível guardar o código. Tente novamente."
+            message = AppStrings.localized(portuguese: "Não foi possível guardar o código. Tente novamente.", english: "The passcode could not be saved. Try again.")
             pin = ""
             confirmationPIN = ""
             isConfirmingPIN = false
@@ -332,7 +341,7 @@ struct AppLockView: View {
         if AppLockService.validate(pin: pin) {
             completeUnlock()
         } else {
-            message = "Código incorreto."
+            message = AppStrings.localized(portuguese: "Código incorreto.", english: "Incorrect passcode.")
             pin = ""
         }
     }
@@ -341,14 +350,17 @@ struct AppLockView: View {
         guard !isAuthenticating else { return }
         isAuthenticating = true
         Task {
-            let success = await AppLockService.authenticateWithBiometrics(reason: "Desbloquear a SpendWise")
+            let success = await AppLockService.authenticateWithBiometrics(reason: AppStrings.localized(portuguese: "Desbloquear a SpendWise", english: "Unlock SpendWise"))
             await MainActor.run {
                 isAuthenticating = false
                 if success {
                     completeUnlock()
                 } else {
                     didFinishInitialBiometricAttempt = true
-                    message = "Não foi possível usar \(AppLockService.biometricTypeName). Introduza o código."
+                    message = AppStrings.localized(
+                        portuguese: "Não foi possível usar \(AppLockService.biometricTypeName). Introduza o código.",
+                        english: "\(AppLockService.biometricTypeName) could not be used. Enter the passcode."
+                    )
                 }
             }
         }

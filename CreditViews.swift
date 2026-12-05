@@ -176,7 +176,7 @@ struct CreditEditorRequest: Identifiable {
     }
 }
 
-private struct CreditEditor: View {
+struct CreditEditor: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @Query private var allMovements: [CreditMovement]
@@ -186,6 +186,7 @@ private struct CreditEditor: View {
     @Query private var savingMovements: [SavingMovement]
     @Query private var creditAccounts: [CreditAccount]
     @Query private var transactions: [MoneyTransaction]
+    @AppStorage(CreditEditorTutorialPreferences.completedKey) private var hasCompletedNewCreditTutorial = false
 
     let request: CreditEditorRequest
     var onDelete: (() -> Void)? = nil
@@ -200,8 +201,16 @@ private struct CreditEditor: View {
     @State private var showsDeleteConfirmation = false
     @State private var isCreditLimitExpanded = false
     @State private var saveNotice: SaveResultNotice?
+    @State private var activeNewCreditTutorialIndex: Int?
 
     private var isEditing: Bool { request.credit != nil }
+    private var newCreditTutorial: [TutorialStep] { SpendWiseTutorials.newCredit }
+    private var activeNewCreditTutorialStep: TutorialStep? {
+        guard let activeNewCreditTutorialIndex,
+              newCreditTutorial.indices.contains(activeNewCreditTutorialIndex)
+        else { return nil }
+        return newCreditTutorial[activeNewCreditTutorialIndex]
+    }
     private var auditBalance: Double {
         AuditSnapshot.totalBalance(
             spendAccounts: spendAccounts,
@@ -234,6 +243,7 @@ private struct CreditEditor: View {
 
                 Section {
                     creditTypePicker
+                        .tutorialTarget(.newCreditType)
 
                     if type == .other {
                         TextField(CreditStrings.text(.creditName), text: $name)
@@ -258,7 +268,9 @@ private struct CreditEditor: View {
                 Section {
                     if !isEditing {
                         MoneyAmountPicker(title: CreditStrings.text(.currentDebt), amount: $currentDebt, maximumAmount: 1_000_000, onConfirm: save)
+                            .tutorialTarget(.newCreditDebt)
                         MoneyAmountPicker(title: "\(CreditStrings.text(.creditLimit)) · \(CreditStrings.text(.optionalLimit))", amount: $creditLimit, maximumAmount: 1_000_000, onConfirm: save)
+                            .tutorialTarget(.newCreditLimit)
                     } else {
                         creditLimitDisclosure
                     }
@@ -294,6 +306,10 @@ private struct CreditEditor: View {
                 }
             }
             .onAppear(perform: loadInitialValues)
+            .task {
+                await Task.yield()
+                startNewCreditTutorialIfNeeded()
+            }
             .alert(CreditStrings.text(.deleteCreditTitle), isPresented: $showsDeleteConfirmation) {
                 Button(AppStrings.text(.cancel), role: .cancel) {}
                 Button(AppStrings.text(.delete), role: .destructive, action: deleteCredit)
@@ -301,7 +317,34 @@ private struct CreditEditor: View {
                 Text(CreditStrings.text(.deleteCreditMessage))
             }
             .saveResultAlert($saveNotice, onDismiss: dismiss.callAsFunction)
+            .tutorialOverlay(
+                step: activeNewCreditTutorialStep,
+                stepNumber: (activeNewCreditTutorialIndex ?? 0) + 1,
+                totalSteps: newCreditTutorial.count,
+                onNext: advanceNewCreditTutorial,
+                onSkip: finishNewCreditTutorial
+            )
         }
+    }
+
+    private func startNewCreditTutorialIfNeeded() {
+        guard !isEditing, !hasCompletedNewCreditTutorial, activeNewCreditTutorialIndex == nil else { return }
+        activeNewCreditTutorialIndex = 0
+    }
+
+    private func advanceNewCreditTutorial() {
+        guard let activeNewCreditTutorialIndex else { return }
+        let nextIndex = activeNewCreditTutorialIndex + 1
+        guard newCreditTutorial.indices.contains(nextIndex) else {
+            finishNewCreditTutorial()
+            return
+        }
+        self.activeNewCreditTutorialIndex = nextIndex
+    }
+
+    private func finishNewCreditTutorial() {
+        hasCompletedNewCreditTutorial = true
+        activeNewCreditTutorialIndex = nil
     }
 
     private var creditTypePicker: some View {

@@ -13,8 +13,6 @@ struct AccountsSettingsView: View {
 
     @State private var showsAccountEditor = false
     @State private var showsTransferEditor = false
-    @State private var showsQuickActions = false
-    @State private var showsIncomeEditor = false
     @State private var selectedAccount: SpendAccount?
 
     private var orderedAccounts: [SpendAccount] {
@@ -98,12 +96,6 @@ struct AccountsSettingsView: View {
                 }
             }
             .padding()
-            .padding(.bottom, 96)
-        }
-        .overlay(alignment: .bottomTrailing) {
-            accountsFloatingAddButton
-                .padding(.trailing, 16)
-                .padding(.bottom, 18)
         }
         .background(AppPalette.appBackground)
         .navigationTitle(AppStrings.text(.accounts))
@@ -113,70 +105,6 @@ struct AccountsSettingsView: View {
         }
         .sheet(isPresented: $showsTransferEditor) {
             AccountTransferEditorView()
-        }
-        .sheet(isPresented: $showsIncomeEditor) {
-            TransactionEditor(
-                request: TransactionEditorRequest(mode: .income, month: Date().monthStart),
-                onSaved: presentSaveNoticeAfterEditorCloses
-            )
-        }
-    }
-
-    private func presentSaveNoticeAfterEditorCloses(_ notice: SaveResultNotice) {
-        SaveResultNoticeCenter.shared.show(notice)
-        showsIncomeEditor = false
-    }
-
-    private var accountsFloatingAddButton: some View {
-        VStack(alignment: .trailing, spacing: 10) {
-            if showsQuickActions {
-                Button {
-                    showsIncomeEditor = true
-                    withAnimation(.snappy) {
-                        showsQuickActions = false
-                    }
-                } label: {
-                    HStack(spacing: 8) {
-                        Text(AppStrings.text(.income))
-                            .font(.subheadline.weight(.bold))
-                            .foregroundStyle(AppPalette.background)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
-                            .frame(width: 124, height: 34)
-                            .background(AppPalette.surface.opacity(0.98), in: Capsule())
-                            .shadow(color: AppPalette.background.opacity(0.12), radius: 8, y: 4)
-
-                        Image("QuickActionReceita")
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: 58, height: 58)
-                            .shadow(color: AppPalette.background.opacity(0.18), radius: 12, y: 7)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(AppStrings.text(.income))
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-
-            Button {
-                withAnimation(.snappy) {
-                    showsQuickActions.toggle()
-                }
-            } label: {
-                Image(systemName: showsQuickActions ? "xmark" : "plus")
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(AppPalette.background)
-                    .frame(width: 50, height: 50)
-                    .background(AppPalette.surface.opacity(0.98), in: Circle())
-                    .overlay {
-                        Circle()
-                            .strokeBorder(AppPalette.separator.opacity(0.85), lineWidth: 1)
-                    }
-                    .shadow(color: AppPalette.background.opacity(0.14), radius: 12, y: 6)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(AppStrings.text(.add))
         }
     }
 
@@ -762,7 +690,12 @@ private struct AccountTransferEditorView: View {
                             selectedAccountID: normalizedToAccountID
                         )
                     }
-                    MoneyAmountPicker(title: AppStrings.text(.value), amount: $amount, maximumAmount: 999_999_999)
+                    MoneyAmountPicker(
+                        title: AppStrings.text(.value),
+                        amount: $amount,
+                        maximumAmount: 999_999_999,
+                        onConfirm: save
+                    )
                     TextField(AppStrings.text(.note), text: $note)
                 }
 
@@ -777,7 +710,7 @@ private struct AccountTransferEditorView: View {
                     Button(AppStrings.text(.cancel)) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(AppStrings.text(.ok)) { save() }
+                    Button(AppStrings.text(.save)) { save() }
                 }
             }
             .onAppear {
@@ -875,6 +808,7 @@ private struct AccountBalanceAdjustmentView: View {
 
     @State private var newBalance = 0.0
     @State private var note = ""
+    @State private var validationMessage: String?
     @State private var saveNotice: SaveResultNotice?
 
     private var totalBalance: Double {
@@ -886,8 +820,18 @@ private struct AccountBalanceAdjustmentView: View {
             Form {
                 Section(AppStrings.text(.adjustBalance)) {
                     Text("\(AppStrings.text(.currentBalance)): \(currentBalance.currencyText)")
-                    MoneyAmountPicker(title: AppStrings.text(.newBalance), amount: $newBalance, maximumAmount: 999_999_999)
+                    MoneyAmountPicker(
+                        title: AppStrings.text(.newBalance),
+                        amount: $newBalance,
+                        maximumAmount: 999_999_999,
+                        onConfirm: save
+                    )
                     TextField(AppStrings.text(.note), text: $note)
+                }
+
+                if let validationMessage {
+                    Text(validationMessage)
+                        .foregroundStyle(AppPalette.primary)
                 }
             }
             .navigationTitle(AppStrings.text(.adjustBalance))
@@ -896,7 +840,7 @@ private struct AccountBalanceAdjustmentView: View {
                     Button(AppStrings.text(.cancel)) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(AppStrings.text(.ok)) { save() }
+                    Button(AppStrings.text(.save)) { save() }
                 }
             }
             .onAppear {
@@ -907,6 +851,12 @@ private struct AccountBalanceAdjustmentView: View {
     }
 
     private func save() {
+        validationMessage = nil
+        guard newBalance > 0 else {
+            validationMessage = AppStrings.text(.fillValue)
+            return
+        }
+
         let difference = newBalance - currentBalance
         guard abs(difference) > 0.005 else {
             dismiss()

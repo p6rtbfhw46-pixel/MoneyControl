@@ -209,6 +209,7 @@ private struct PhoneCurrentAccountActionsOverlay: View {
     let onReceipt: () -> Void
     let onFilters: () -> Void
     let onPlanning: (Planning) -> Void
+    let onTutorialTargetActivated: (TutorialTargetID) -> Void
 
     @State private var showsQuickActions = false
 
@@ -245,7 +246,11 @@ private struct PhoneCurrentAccountActionsOverlay: View {
                         withAnimation(.snappy) {
                             showsQuickActions.toggle()
                         }
+                        if showsQuickActions {
+                            onTutorialTargetActivated(.currentAccountAddButton)
+                        }
                     }
+                    .tutorialTarget(.currentAccountAddButton)
 
                     bottomActionButton(
                         systemImage: "line.3.horizontal.decrease",
@@ -272,8 +277,12 @@ private struct PhoneCurrentAccountActionsOverlay: View {
             quickActionButton(
                 title: AppStrings.text(.expense),
                 imageName: "QuickActionDespesa",
-                action: closeAndRun(onExpense)
+                action: closeAndRun {
+                    onTutorialTargetActivated(.currentAccountExpenseButton)
+                    onExpense()
+                }
             )
+            .tutorialTarget(.currentAccountExpenseButton)
 
             quickActionButton(
                 title: AppStrings.text(.income),
@@ -533,6 +542,7 @@ struct ContentView: View {
     @Query private var accountMovements: [AccountMovement]
     @Query private var auditLogEntries: [AuditLogEntry]
     @Query private var plannings: [Planning]
+    @Query private var planningItems: [PlanningItem]
     @Query private var planningMovements: [PlanningMovement]
 
     @AppStorage(AppPreferences.selectedCurrencyCodeKey) private var selectedCurrencyCode = ""
@@ -542,6 +552,22 @@ struct ContentView: View {
     @AppStorage(AppPreferences.overdueExpenseNoticeSuppressedAtKey) private var overdueExpenseNoticeSuppressedAt = 0.0
     @AppStorage(AppPreferences.showsCurrentAccountBalanceCardKey) private var showsCurrentAccountBalanceCard = true
     @AppStorage(AppPreferences.showsCurrentAccountPlanningCardsKey) private var showsCurrentAccountPlanningCards = true
+    @AppStorage(TutorialPreferences.firstStepsCompletedKey) private var hasCompletedFirstStepsTutorial = false
+    @AppStorage(TutorialPreferences.firstStepsReplayRequestKey) private var firstStepsReplayRequest = 0
+    @AppStorage(TutorialPreferences.multipleAccountsCompletedKey) private var hasCompletedMultipleAccountsTutorial = false
+    @AppStorage(TutorialPreferences.multipleAccountsReplayRequestKey) private var multipleAccountsReplayRequest = 0
+    @AppStorage(ExpenseEditorTutorialPreferences.replayRequestKey) private var newExpenseTutorialReplayRequest = 0
+    @AppStorage(RecurringSetupTutorialPreferences.replayRequestKey) private var recurringSetupTutorialReplayRequest = 0
+    @AppStorage(PaymentTutorialPreferences.replayRequestKey) private var paymentTutorialReplayRequest = 0
+    @AppStorage(SavingEditorTutorialPreferences.replayRequestKey) private var newSavingTutorialReplayRequest = 0
+    @AppStorage(CreditEditorTutorialPreferences.replayRequestKey) private var newCreditTutorialReplayRequest = 0
+    @AppStorage(AnalyticsTutorialPreferences.monthYearReplayRequestKey) private var analyticsMonthYearTutorialReplayRequest = 0
+    @AppStorage(AnalyticsTutorialPreferences.insightsReplayRequestKey) private var analyticsInsightsTutorialReplayRequest = 0
+    @AppStorage(PlanningTutorialPreferences.overviewReplayRequestKey) private var planningOverviewTutorialReplayRequest = 0
+    @AppStorage(PlanningTutorialPreferences.detailReplayRequestKey) private var planningDetailTutorialReplayRequest = 0
+    @AppStorage(PlanningTutorialPreferences.movementReplayRequestKey) private var planningMovementTutorialReplayRequest = 0
+    @AppStorage(AnalyticsTutorialPreferences.monthYearCompletedKey) private var hasCompletedAnalyticsMonthYearTutorial = false
+    @AppStorage(AnalyticsTutorialPreferences.insightsCompletedKey) private var hasCompletedAnalyticsInsightsTutorial = false
     @AppStorage("currentAccountPaymentFilter") private var storedPaymentFilter = CurrentAccountPaymentFilter.all.rawValue
     @AppStorage("currentAccountIncomeFilter") private var storedIncomeFilter = CurrentAccountIncomeFilter.all.rawValue
     @AppStorage("currentAccountFilteredCategories") private var storedFilteredCategories = ""
@@ -592,6 +618,12 @@ struct ContentView: View {
     @State private var calendarDayRequest: CalendarDayRequest?
     @State private var calendarDayExpandedTransactionID: UUID?
     @State private var showsSettings = false
+    @State private var showsRecurringTutorialReplay = false
+    @State private var savingTutorialReplayRequest: SavingEditorRequest?
+    @State private var creditTutorialReplayRequest: CreditEditorRequest?
+    @State private var showsPlanningOverviewTutorialReplay = false
+    @State private var planningDetailTutorialReplayPlanning: Planning?
+    @State private var planningMovementTutorialReplayItem: PlanningItem?
     @State private var settingsInitialTab: SettingsTab = .budget
     @State private var showsQuickActions = false
     @State private var showsRecurringQuickActions = false
@@ -615,6 +647,10 @@ struct ContentView: View {
     @State private var didCheckOverdueExpenses = false
     @State private var didRunStartupMaintenance = false
     @State private var didFinishStartupMaintenance = false
+    @State private var activeFirstStepsTutorialIndex: Int?
+    @State private var activeMultipleAccountsTutorialIndex: Int?
+    @State private var activeAnalyticsMonthYearTutorialIndex: Int?
+    @State private var activeAnalyticsInsightsTutorialIndex: Int?
 
     private let monthOffsets = Array(-12...12)
     private var selectedMonth: Date { Calendar.current.date(byAdding: .month, value: selectedMonthOffset, to: Date().monthStart) ?? Date().monthStart }
@@ -721,6 +757,15 @@ struct ContentView: View {
         }
 
         return hasher.finalize()
+    }
+
+    private var effectiveNotificationScheduleSignature: Int {
+#if DEBUG
+        if CommandLine.arguments.contains("--performance-probe-content-no-notifications") {
+            return 0
+        }
+#endif
+        return notificationScheduleSignature
     }
 
     private var currentAccountBalanceOnlySignature: Int {
@@ -1749,17 +1794,75 @@ struct ContentView: View {
         freeTextFilter = ""
     }
 
+    private var firstStepsTutorial: [TutorialStep] {
+        SpendWiseTutorials.firstSteps
+    }
+
+    private var activeFirstStepsTutorialStep: TutorialStep? {
+        guard let activeFirstStepsTutorialIndex,
+              firstStepsTutorial.indices.contains(activeFirstStepsTutorialIndex) else {
+            return nil
+        }
+        return firstStepsTutorial[activeFirstStepsTutorialIndex]
+    }
+
+    private var multipleAccountsTutorial: [TutorialStep] {
+        SpendWiseTutorials.multipleAccounts
+    }
+
+    private var activeMultipleAccountsTutorialStep: TutorialStep? {
+        guard let activeMultipleAccountsTutorialIndex,
+              multipleAccountsTutorial.indices.contains(activeMultipleAccountsTutorialIndex) else {
+            return nil
+        }
+        return multipleAccountsTutorial[activeMultipleAccountsTutorialIndex]
+    }
+
+    private var analyticsMonthYearTutorial: [TutorialStep] {
+        SpendWiseTutorials.analyticsMonthYear
+    }
+
+    private var activeAnalyticsMonthYearTutorialStep: TutorialStep? {
+        guard let activeAnalyticsMonthYearTutorialIndex,
+              analyticsMonthYearTutorial.indices.contains(activeAnalyticsMonthYearTutorialIndex)
+        else { return nil }
+        return analyticsMonthYearTutorial[activeAnalyticsMonthYearTutorialIndex]
+    }
+
+    private var analyticsInsightsTutorial: [TutorialStep] {
+        SpendWiseTutorials.analyticsInsights
+    }
+
+    private var activeAnalyticsInsightsTutorialStep: TutorialStep? {
+        guard let activeAnalyticsInsightsTutorialIndex,
+              analyticsInsightsTutorial.indices.contains(activeAnalyticsInsightsTutorialIndex)
+        else { return nil }
+        return analyticsInsightsTutorial[activeAnalyticsInsightsTutorialIndex]
+    }
+
     var body: some View {
         let _ = selectedColorPalette
 
         Group {
+#if DEBUG
+            if CommandLine.arguments.contains("--performance-probe-content-placeholder") {
+                Text("Content placeholder ready")
+                    .accessibilityIdentifier("performanceStartupProbeResult")
+            } else if usesSidebarNavigation {
+                sidebarNavigation
+            } else {
+                phoneNavigation
+            }
+#else
             if usesSidebarNavigation {
                 sidebarNavigation
             } else {
                 phoneNavigation
             }
+#endif
         }
         .accessibilityIdentifier("app.main")
+        .eraseRootViewType()
         .sheet(item: $editorRequest) { request in
             TransactionEditor(request: request, onSaved: showSaveToast)
         }
@@ -1819,6 +1922,66 @@ struct ContentView: View {
         .sheet(isPresented: $showsSettings) {
             SettingsEditor(openingTab: settingsInitialTab)
         }
+        .sheet(isPresented: $showsRecurringTutorialReplay) {
+            NavigationStack {
+                BudgetSettingsView()
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button {
+                                showsRecurringTutorialReplay = false
+                            } label: {
+                                Label(
+                                    AppStrings.currentLanguage == .portuguese ? "Voltar" : "Back",
+                                    systemImage: "chevron.left"
+                                )
+                            }
+                        }
+                    }
+            }
+        }
+        .eraseRootViewType()
+        .sheet(item: $savingTutorialReplayRequest) { request in
+            SavingEditor(request: request)
+        }
+        .sheet(item: $creditTutorialReplayRequest) { request in
+            CreditEditor(request: request)
+        }
+        .sheet(isPresented: $showsPlanningOverviewTutorialReplay) {
+            NavigationStack {
+                PlanningManagementView()
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button(AppStrings.currentLanguage == .portuguese ? "Voltar" : "Back") {
+                                showsPlanningOverviewTutorialReplay = false
+                            }
+                        }
+                    }
+            }
+        }
+        .sheet(item: $planningDetailTutorialReplayPlanning) { planning in
+            NavigationStack {
+                PlanningDetailView(planning: planning)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button(AppStrings.currentLanguage == .portuguese ? "Voltar" : "Back") {
+                                planningDetailTutorialReplayPlanning = nil
+                            }
+                        }
+                    }
+            }
+        }
+        .sheet(item: $planningMovementTutorialReplayItem) { item in
+            NavigationStack {
+                PlanningItemDetailView(item: item)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button(AppStrings.currentLanguage == .portuguese ? "Voltar" : "Back") {
+                                planningMovementTutorialReplayItem = nil
+                            }
+                        }
+                    }
+            }
+        }
         .sheet(isPresented: $showsFilters) {
             CurrentAccountFilterView(
                 paymentFilter: $paymentFilter,
@@ -1845,6 +2008,7 @@ struct ContentView: View {
                 calculation: request.calculation
             )
         }
+        .eraseRootViewType()
         .sheet(isPresented: $showsReceiptScanner) {
             receiptScannerSheet
         }
@@ -1881,9 +2045,17 @@ struct ContentView: View {
             )
         }
         .task {
+#if DEBUG
+            guard !CommandLine.arguments.contains("--performance-probe-content-no-maintenance"),
+                  !CommandLine.arguments.contains("--performance-probe-content-no-startup-maintenance")
+            else { return }
+#endif
             await handleStartupMaintenance()
         }
         .task {
+#if DEBUG
+            guard !CommandLine.arguments.contains("--performance-probe-content-no-maintenance") else { return }
+#endif
             await monitorCalendarDayChanges()
         }
         .onChange(of: scenePhase) { _, newPhase in
@@ -1892,9 +2064,13 @@ struct ContentView: View {
                 await refreshDueAutomaticMovements()
             }
         }
-        .task(id: notificationScheduleSignature) {
+        .task(id: effectiveNotificationScheduleSignature) {
+#if DEBUG
+            guard !CommandLine.arguments.contains("--performance-probe-content-no-maintenance") else { return }
+#endif
             await refreshExpensePaymentNotifications()
         }
+        .eraseRootViewType()
         .onChange(of: paymentFilter) { _, _ in persistCurrentAccountFilters() }
         .onChange(of: incomeFilter) { _, _ in persistCurrentAccountFilters() }
         .onChange(of: filteredCategories) { _, _ in persistCurrentAccountFilters() }
@@ -1926,8 +2102,345 @@ struct ContentView: View {
                 .zIndex(3000)
             }
         }
+        .eraseRootViewType()
+        .tutorialOverlay(
+            step: activeFirstStepsTutorialStep,
+            stepNumber: (activeFirstStepsTutorialIndex ?? 0) + 1,
+            totalSteps: firstStepsTutorial.count,
+            onNext: advanceFirstStepsTutorial,
+            onSkip: finishFirstStepsTutorial
+        )
+        .tutorialOverlay(
+            step: activeMultipleAccountsTutorialStep,
+            stepNumber: (activeMultipleAccountsTutorialIndex ?? 0) + 1,
+            totalSteps: multipleAccountsTutorial.count,
+            onNext: advanceMultipleAccountsTutorial,
+            onSkip: finishMultipleAccountsTutorial
+        )
+        .tutorialOverlay(
+            step: activeAnalyticsMonthYearTutorialStep,
+            stepNumber: (activeAnalyticsMonthYearTutorialIndex ?? 0) + 1,
+            totalSteps: analyticsMonthYearTutorial.count,
+            onNext: advanceAnalyticsMonthYearTutorial,
+            onSkip: finishAnalyticsMonthYearTutorial
+        )
+        .tutorialOverlay(
+            step: activeAnalyticsInsightsTutorialStep,
+            stepNumber: (activeAnalyticsInsightsTutorialIndex ?? 0) + 1,
+            totalSteps: analyticsInsightsTutorial.count,
+            onNext: advanceAnalyticsInsightsTutorial,
+            onSkip: finishAnalyticsInsightsTutorial
+        )
+        .eraseRootViewType()
+        .task {
+            startFirstStepsTutorialIfNeeded()
+            startMultipleAccountsTutorialIfNeeded()
+        }
+        .onChange(of: firstStepsReplayRequest) { _, _ in
+            startFirstStepsTutorial(force: true)
+        }
+        .onChange(of: multipleAccountsReplayRequest) { _, _ in
+            startMultipleAccountsTutorial(force: true)
+        }
+        .onChange(of: newExpenseTutorialReplayRequest) { _, _ in
+            replayNewExpenseTutorial()
+        }
+        .onChange(of: recurringSetupTutorialReplayRequest) { _, _ in
+            replayRecurringSetupTutorial()
+        }
+        .onChange(of: paymentTutorialReplayRequest) { _, _ in
+            replayPaymentTutorial()
+        }
+        .onChange(of: newSavingTutorialReplayRequest) { _, _ in
+            replayNewSavingTutorial()
+        }
+        .onChange(of: newCreditTutorialReplayRequest) { _, _ in
+            replayNewCreditTutorial()
+        }
+        .onChange(of: analyticsMonthYearTutorialReplayRequest) { _, _ in
+            replayAnalyticsMonthYearTutorial()
+        }
+        .onChange(of: analyticsInsightsTutorialReplayRequest) { _, _ in
+            replayAnalyticsInsightsTutorial()
+        }
+        .eraseRootViewType()
+        .onChange(of: planningOverviewTutorialReplayRequest) { _, _ in
+            replayPlanningOverviewTutorial()
+        }
+        .onChange(of: planningDetailTutorialReplayRequest) { _, _ in
+            replayPlanningDetailTutorial()
+        }
+        .onChange(of: planningMovementTutorialReplayRequest) { _, _ in
+            replayPlanningMovementTutorial()
+        }
+        .onChange(of: selectedAnalyticsSidebarTab) { _, newTab in
+            startAnalyticsTutorialIfNeeded(for: newTab)
+        }
         .allowsHitTesting(!isProcessingPaymentChange)
         .id(selectedCurrencyCode)
+    }
+
+    private func startFirstStepsTutorialIfNeeded() {
+        guard !hasCompletedFirstStepsTutorial else { return }
+        startFirstStepsTutorial(force: false)
+    }
+
+    private func startFirstStepsTutorial(force: Bool) {
+        guard !usesSidebarNavigation else { return }
+        guard force || !hasCompletedFirstStepsTutorial else { return }
+        selectedPhoneTab = .currentAccount
+        selectMainTab(.currentAccount)
+        currentAccountScrollState.isHidden = false
+        showsQuickActions = false
+        activeFirstStepsTutorialIndex = 0
+    }
+
+    private func handleTutorialTargetActivated(_ target: TutorialTargetID) {
+        guard let step = activeFirstStepsTutorialStep,
+              step.advanceMode == .targetTap,
+              step.target == target else { return }
+        advanceFirstStepsTutorial()
+    }
+
+    private func advanceFirstStepsTutorial() {
+        guard let activeFirstStepsTutorialIndex else { return }
+        let nextIndex = activeFirstStepsTutorialIndex + 1
+        guard firstStepsTutorial.indices.contains(nextIndex) else {
+            finishFirstStepsTutorial()
+            return
+        }
+        self.activeFirstStepsTutorialIndex = nextIndex
+    }
+
+    private func finishFirstStepsTutorial() {
+        hasCompletedFirstStepsTutorial = true
+        activeFirstStepsTutorialIndex = nil
+    }
+
+    private func startMultipleAccountsTutorialIfNeeded() {
+        startMultipleAccountsTutorial(force: false)
+    }
+
+    private func startMultipleAccountsTutorial(force: Bool) {
+        guard !usesSidebarNavigation else { return }
+        guard hasMultipleSpendAccounts else {
+            if force {
+                expenseNotice = ExpenseNotice(
+                    title: AppStrings.currentLanguage == .portuguese ? "São necessárias duas contas" : "Two accounts are required",
+                    message: AppStrings.currentLanguage == .portuguese
+                        ? "Crie pelo menos duas contas para poder consultar este tutorial."
+                        : "Create at least two accounts to view this tutorial."
+                )
+            }
+            return
+        }
+        guard force || !hasCompletedMultipleAccountsTutorial else { return }
+        guard activeFirstStepsTutorialIndex == nil,
+              activeAnalyticsMonthYearTutorialIndex == nil,
+              activeAnalyticsInsightsTutorialIndex == nil else { return }
+        selectedPhoneTab = .currentAccount
+        selectMainTab(.currentAccount)
+        currentAccountScrollState.isHidden = false
+        showsCurrentAccountBalanceCard = true
+        showsCurrentAccountPlanningCards = true
+        activeMultipleAccountsTutorialIndex = 0
+    }
+
+    private func advanceMultipleAccountsTutorial() {
+        guard let activeMultipleAccountsTutorialIndex else { return }
+        let nextIndex = activeMultipleAccountsTutorialIndex + 1
+        guard multipleAccountsTutorial.indices.contains(nextIndex) else {
+            finishMultipleAccountsTutorial()
+            return
+        }
+        self.activeMultipleAccountsTutorialIndex = nextIndex
+    }
+
+    private func finishMultipleAccountsTutorial() {
+        hasCompletedMultipleAccountsTutorial = true
+        activeMultipleAccountsTutorialIndex = nil
+    }
+
+    private func startAnalyticsTutorialIfNeeded(for tab: AnalyticsSidebarTab) {
+        guard activeFirstStepsTutorialIndex == nil else { return }
+        switch tab {
+        case .monthYear:
+            guard !hasCompletedAnalyticsMonthYearTutorial,
+                  activeAnalyticsMonthYearTutorialIndex == nil else { return }
+            activeAnalyticsInsightsTutorialIndex = nil
+            activeAnalyticsMonthYearTutorialIndex = 0
+        case .summaries:
+            guard !hasCompletedAnalyticsInsightsTutorial,
+                  activeAnalyticsInsightsTutorialIndex == nil else { return }
+            activeAnalyticsMonthYearTutorialIndex = nil
+            activeAnalyticsInsightsTutorialIndex = 0
+        default:
+            break
+        }
+    }
+
+    private func advanceAnalyticsMonthYearTutorial() {
+        guard let activeAnalyticsMonthYearTutorialIndex else { return }
+        let nextIndex = activeAnalyticsMonthYearTutorialIndex + 1
+        guard analyticsMonthYearTutorial.indices.contains(nextIndex) else {
+            finishAnalyticsMonthYearTutorial()
+            return
+        }
+        self.activeAnalyticsMonthYearTutorialIndex = nextIndex
+    }
+
+    private func finishAnalyticsMonthYearTutorial() {
+        hasCompletedAnalyticsMonthYearTutorial = true
+        activeAnalyticsMonthYearTutorialIndex = nil
+    }
+
+    private func advanceAnalyticsInsightsTutorial() {
+        guard let activeAnalyticsInsightsTutorialIndex else { return }
+        let nextIndex = activeAnalyticsInsightsTutorialIndex + 1
+        guard analyticsInsightsTutorial.indices.contains(nextIndex) else {
+            finishAnalyticsInsightsTutorial()
+            return
+        }
+        self.activeAnalyticsInsightsTutorialIndex = nextIndex
+    }
+
+    private func finishAnalyticsInsightsTutorial() {
+        hasCompletedAnalyticsInsightsTutorial = true
+        activeAnalyticsInsightsTutorialIndex = nil
+    }
+
+    private func replayNewExpenseTutorial() {
+        selectedPhoneTab = .currentAccount
+        selectMainTab(.currentAccount)
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(400))
+            editorRequest = TransactionEditorRequest(mode: .expense, month: selectedMonth)
+        }
+    }
+
+    private func replayRecurringSetupTutorial() {
+        selectedPhoneTab = .management
+        selectMainTab(.management)
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(400))
+            showsRecurringTutorialReplay = true
+        }
+    }
+
+    private func replayPaymentTutorial() {
+        selectedPhoneTab = .currentAccount
+        selectMainTab(.currentAccount)
+
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard let request = firstPendingPaymentTutorialRequest() else {
+                expenseNotice = ExpenseNotice(
+                    title: AppStrings.currentLanguage == .portuguese
+                        ? "Sem despesas por pagar"
+                        : "No unpaid expenses",
+                    message: AppStrings.currentLanguage == .portuguese
+                        ? "Para repetir este tutorial, crie ou selecione uma despesa ainda por pagar. O tutorial será apresentado quando abrir Pagar."
+                        : "To replay this tutorial, create or select an unpaid expense. The tutorial will appear when you open Pay."
+                )
+                return
+            }
+            paymentEditorRequest = request
+        }
+    }
+
+    private func replayNewSavingTutorial() {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(350))
+            savingTutorialReplayRequest = SavingEditorRequest()
+        }
+    }
+
+    private func replayNewCreditTutorial() {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(350))
+            creditTutorialReplayRequest = CreditEditorRequest()
+        }
+    }
+
+    private func replayAnalyticsMonthYearTutorial() {
+        openAnalyticsTab(.monthYear)
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(350))
+            activeAnalyticsInsightsTutorialIndex = nil
+            activeAnalyticsMonthYearTutorialIndex = 0
+        }
+    }
+
+    private func replayAnalyticsInsightsTutorial() {
+        openAnalyticsTab(.summaries)
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(350))
+            activeAnalyticsMonthYearTutorialIndex = nil
+            activeAnalyticsInsightsTutorialIndex = 0
+        }
+    }
+
+    private func replayPlanningOverviewTutorial() {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(350))
+            showsPlanningOverviewTutorialReplay = true
+        }
+    }
+
+    private func replayPlanningDetailTutorial() {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(350))
+            guard let planning = plannings.sorted(by: { $0.createdAt > $1.createdAt }).first else {
+                expenseNotice = ExpenseNotice(
+                    title: AppStrings.currentLanguage == .portuguese ? "Sem planeamentos" : "No plannings",
+                    message: AppStrings.currentLanguage == .portuguese
+                        ? "Crie primeiro um planeamento para poder repetir este tutorial."
+                        : "Create a planning first to replay this tutorial."
+                )
+                return
+            }
+            planningDetailTutorialReplayPlanning = planning
+        }
+    }
+
+    private func replayPlanningMovementTutorial() {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(350))
+            guard let item = planningItems.sorted(by: { $0.createdAt < $1.createdAt }).first else {
+                expenseNotice = ExpenseNotice(
+                    title: AppStrings.currentLanguage == .portuguese ? "Sem itens de planeamento" : "No planning items",
+                    message: AppStrings.currentLanguage == .portuguese
+                        ? "Crie primeiro um planeamento com pelo menos um item para poder repetir este tutorial."
+                        : "Create a planning with at least one item first to replay this tutorial."
+                )
+                return
+            }
+            planningMovementTutorialReplayItem = item
+        }
+    }
+
+    private func firstPendingPaymentTutorialRequest() -> PaymentEditorRequest? {
+        for transaction in selectedTransactions where transaction.kind == TransactionKind.expense.rawValue {
+            let occurrenceDays = transaction.occurrenceDays(in: selectedMonth, exclusions: exclusions)
+            let candidateDays: [Int?] = transaction.isWholeMonthExpense
+                ? [nil]
+                : occurrenceDays.map(Optional.some)
+
+            for candidateDay in candidateDays {
+                let occurrenceDay = transaction.recurrence == .weekly ? candidateDay : nil
+                let amountPaid = paidAmount(for: transaction, in: selectedMonth, occurrenceDay: occurrenceDay)
+                let scheduledAmount = transaction.scheduledAmount(in: selectedMonth, occurrenceDay: occurrenceDay)
+                if amountPaid < scheduledAmount {
+                    return PaymentEditorRequest(
+                        transaction: transaction,
+                        month: selectedMonth,
+                        occurrenceDay: occurrenceDay,
+                        initialAmount: amountPaid
+                    )
+                }
+            }
+        }
+        return nil
     }
 
     private func performPaymentChange(_ change: @escaping @MainActor () -> Void) {
@@ -2017,7 +2530,8 @@ struct ContentView: View {
                     },
                     onPlanning: { planning in
                         selectedPlanningShortcut = planning
-                    }
+                    },
+                    onTutorialTargetActivated: handleTutorialTargetActivated
                 )
             }
         }
@@ -2070,6 +2584,9 @@ struct ContentView: View {
                 managementNavigationResetID = UUID()
             }
             selectMainTab(mainTab)
+            if tab == .currentAccount {
+                startMultipleAccountsTutorialIfNeeded()
+            }
         } else {
             guard selectedTab == .currentAccount else {
                 selectedPhoneTab = phoneTab(for: selectedTab)
@@ -2607,6 +3124,7 @@ struct ContentView: View {
                     ? (AppStrings.currentLanguage == .portuguese ? "Ocultar cartões da conta corrente" : "Hide current account cards")
                     : (AppStrings.currentLanguage == .portuguese ? "Mostrar cartões da conta corrente" : "Show current account cards")
             )
+            .tutorialTarget(.currentAccountCardsVisibility)
             .padding(.top, usesSidebarNavigation ? 20 : 16)
             .padding(.trailing, usesSidebarNavigation ? 28 : 24)
         }
@@ -4005,6 +4523,7 @@ struct ContentView: View {
         .sheet(isPresented: $showsSavingsPotentialDetails) {
             savingsPotentialDetailsSheet
         }
+        .tutorialTarget(.analyticsInsightsPotential)
     }
 
     private var savingsPotentialDetailsSheet: some View {
@@ -4185,6 +4704,7 @@ struct ContentView: View {
                 presentMonthRemainingBreakdown(calculation)
             }
         )
+        .tutorialTarget(.currentAccountSummary)
     }
 
     private var quickActionsBar: some View {
@@ -4397,7 +4917,7 @@ struct ContentView: View {
             modelContext.insert(primaryAccount)
             transactions.forEach { $0.accountID = primaryAccount.id }
             paymentHistory.forEach { $0.accountID = primaryAccount.id }
-            try? modelContext.save()
+            saveAutomaticChanges()
             return
         }
 
@@ -4430,7 +4950,7 @@ struct ContentView: View {
             }
 
         if didChangeAccounts {
-            try? modelContext.save()
+            saveAutomaticChanges()
         }
     }
 
@@ -4511,11 +5031,31 @@ struct ContentView: View {
             }
 
         if didCreateMovement {
-            try? modelContext.save()
+            saveAutomaticChanges()
+        }
+    }
+
+    private func saveAutomaticChanges() {
+        do {
+            try modelContext.save()
+        } catch {
+            modelContext.rollback()
+            guard expenseNotice == nil else { return }
+
+            let isPortuguese = AppStrings.currentLanguage == .portuguese
+            expenseNotice = ExpenseNotice(
+                title: isPortuguese ? "Não foi possível guardar" : "Unable to save",
+                message: isPortuguese
+                    ? "Não foi possível guardar uma atualização automática. Tente novamente."
+                    : "An automatic update could not be saved. Please try again."
+            )
         }
     }
 
     private func autoMarkDueRecurringExpensesAsPaid(now: Date = Date()) {
+#if DEBUG
+        guard !CommandLine.arguments.contains("--performance-probe-skip-auto-pay") else { return }
+#endif
         let transactionSnapshot = Array(transactions)
         let paymentSnapshot = Array(payments)
         let exclusionSnapshot = Array(exclusions)
@@ -5423,6 +5963,14 @@ struct ContentView: View {
         }
 
         modelContext.insert(RecurrenceExclusion(transactionID: transaction.id, monthStart: month.monthStart, occurrenceDay: occurrenceDay))
+    }
+}
+
+private extension View {
+    /// Breaks the very large root modifier chain into smaller runtime types.
+    /// This avoids long Swift metadata instantiation before the first frame.
+    func eraseRootViewType() -> AnyView {
+        AnyView(self)
     }
 }
 

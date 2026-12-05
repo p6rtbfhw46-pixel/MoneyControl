@@ -63,11 +63,13 @@ private struct SavingProgressCurtain: View {
                     .controlSize(.large)
                     .tint(AppPalette.background)
 
-                Text("A guardar…")
+                Text(AppStrings.localized(portuguese: "A guardar…", english: "Saving…"))
                     .font(.headline)
                     .foregroundStyle(AppPalette.background)
 
-                Text(updatesRecurringPlanning ? "A atualizar os planeamentos recorrentes." : "A concluir a gravação.")
+                Text(updatesRecurringPlanning
+                    ? AppStrings.localized(portuguese: "A atualizar os planeamentos recorrentes.", english: "Updating recurring plannings.")
+                    : AppStrings.localized(portuguese: "A concluir a gravação.", english: "Finishing the save."))
                     .font(.subheadline)
                     .foregroundStyle(AppPalette.mutedText)
                     .multilineTextAlignment(.center)
@@ -97,6 +99,7 @@ struct TransactionEditor: View {
     @Query private var spendAccounts: [SpendAccount]
     @Query private var accountMovements: [AccountMovement]
     @AppStorage(AppPreferences.selectedCurrencyCodeKey) private var selectedCurrencyCode = ""
+    @AppStorage(ExpenseEditorTutorialPreferences.completedKey) private var hasCompletedNewExpenseTutorial = false
 
     let request: TransactionEditorRequest
     let onSaved: (SaveResultNotice) -> Void
@@ -142,6 +145,8 @@ struct TransactionEditor: View {
     @State private var customIconBrandDomain: String?
     @State private var customIconURL: String?
     @State private var isSaving = false
+    @State private var activeNewExpenseTutorialIndex: Int?
+    @FocusState private var isTitleFieldFocused: Bool
 
     init(
         request: TransactionEditorRequest,
@@ -153,6 +158,18 @@ struct TransactionEditor: View {
 
     private var mode: TransactionEditorMode { request.mode }
     private var editedTransaction: MoneyTransaction? { request.transaction }
+    private var newExpenseTutorial: [TutorialStep] { SpendWiseTutorials.newExpense }
+    private var activeNewExpenseTutorialStep: TutorialStep? {
+        guard let activeNewExpenseTutorialIndex,
+              newExpenseTutorial.indices.contains(activeNewExpenseTutorialIndex)
+        else { return nil }
+        return newExpenseTutorial[activeNewExpenseTutorialIndex]
+    }
+    private var canPresentNewExpenseTutorial: Bool {
+        mode == .expense
+            && editedTransaction == nil
+            && request.initialExpenseCategory == nil
+    }
     private var pickerMonth: Date { Date.monthStart(forMonthNumber: recurrenceMonth) }
     private var endYearRange: [Int] {
         let currentYear = Calendar.current.component(.year, from: Date())
@@ -425,7 +442,12 @@ struct TransactionEditor: View {
     }
 
     private var incomeDescriptionField: some View {
-        TextField("Descrição", text: $incomeDescription, prompt: Text("Descrição").foregroundStyle(AppPalette.background.opacity(0.65)))
+        TextField(
+            AppStrings.localized(portuguese: "Descrição", english: "Description"),
+            text: $incomeDescription,
+            prompt: Text(AppStrings.localized(portuguese: "Descrição", english: "Description"))
+                .foregroundStyle(AppPalette.background.opacity(0.65))
+        )
             .foregroundStyle(AppPalette.background)
             .tint(AppPalette.primary)
             .textInputAutocapitalization(.sentences)
@@ -445,10 +467,11 @@ struct TransactionEditor: View {
                             systemImage: recurrenceIconName(for: recurrence),
                             isSelected: selectedRecurrenceType == recurrence
                         ) {
-                            selectedRecurrenceType = recurrence
-                            if recurrence == .weekly {
-                                hasSelectedDay = true
+                            if editedTransaction == nil,
+                               (selectedRecurrenceType == .weekly || recurrence == .weekly) {
+                                hasSelectedDay = false
                             }
+                            selectedRecurrenceType = recurrence
                         }
                     }
                 }
@@ -488,9 +511,10 @@ struct TransactionEditor: View {
                         selectorCard(
                             title: weekdayName(for: weekday),
                             systemImage: "calendar",
-                            isSelected: selectedIncomeWeekday == weekday
+                            isSelected: hasSelectedDay && selectedIncomeWeekday == weekday
                         ) {
                             selectedIncomeWeekday = weekday
+                            hasSelectedDay = true
                         }
                     }
                 }
@@ -554,7 +578,7 @@ struct TransactionEditor: View {
                 selectorCard(
                     title: "Hoje",
                     systemImage: "calendar",
-                    isSelected: day == currentMonthDay,
+                    isSelected: hasSelectedDay && day == currentMonthDay,
                     fixedWidth: false,
                     iconText: "\(currentMonthDay)"
                 ) {
@@ -566,9 +590,9 @@ struct TransactionEditor: View {
                 selectorCard(
                     title: "Outro dia",
                     systemImage: "calendar.badge.plus",
-                    isSelected: day > 0 && day != currentMonthDay,
+                    isSelected: hasSelectedDay && day > 0 && day != currentMonthDay,
                     fixedWidth: false,
-                    iconText: day > 0 && day != currentMonthDay ? "\(day)" : nil
+                    iconText: hasSelectedDay && day > 0 && day != currentMonthDay ? "\(day)" : nil
                 ) {
                     withAnimation(.snappy) {
                         showsInlineDayPicker.toggle()
@@ -598,8 +622,8 @@ struct TransactionEditor: View {
                     Text("\(pickerDay)")
                         .font(.subheadline.bold())
                         .frame(maxWidth: .infinity, minHeight: 38)
-                        .foregroundStyle(day == pickerDay ? AppPalette.surface : AppPalette.background)
-                        .background(day == pickerDay ? AppPalette.background : AppPalette.surface, in: RoundedRectangle(cornerRadius: 8))
+                        .foregroundStyle(hasSelectedDay && day == pickerDay ? AppPalette.surface : AppPalette.background)
+                        .background(hasSelectedDay && day == pickerDay ? AppPalette.background : AppPalette.surface, in: RoundedRectangle(cornerRadius: 8))
                         .overlay {
                             RoundedRectangle(cornerRadius: 8)
                                 .stroke(AppPalette.background.opacity(0.16), lineWidth: 1)
@@ -618,7 +642,7 @@ struct TransactionEditor: View {
 
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 2), spacing: 10) {
                 selectorCard(
-                    title: "Mês atual",
+                    title: AppStrings.localized(portuguese: "Mês atual", english: "Current month"),
                     systemImage: "calendar",
                     isSelected: budgetAllocation == .currentMonth,
                     fixedWidth: false
@@ -627,7 +651,7 @@ struct TransactionEditor: View {
                 }
 
                 selectorCard(
-                    title: "Próximo mês",
+                    title: AppStrings.localized(portuguese: "Próximo mês", english: "Next month"),
                     systemImage: "calendar.badge.plus",
                     isSelected: budgetAllocation == .nextMonth,
                     fixedWidth: false
@@ -748,7 +772,7 @@ struct TransactionEditor: View {
 
         var parts = [selectedRecurrenceType.title]
 
-        if selectedRecurrenceType == .weekly {
+        if selectedRecurrenceType == .weekly, hasSelectedDay {
             parts.append(weekdayName(for: selectedIncomeWeekday))
         } else if shouldShowRecurrenceMonthHint {
             parts.append(Date.monthName(forMonthNumber: recurrenceMonth))
@@ -947,7 +971,10 @@ struct TransactionEditor: View {
                 .buttonStyle(.plain)
                 .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
             } footer: {
-                Text("\(paidAmountForEditedMonth.currencyText) já pagos de \(amountValue.currencyText).")
+                Text(AppStrings.localized(
+                    portuguese: "\(paidAmountForEditedMonth.currencyText) já pagos de \(amountValue.currencyText).",
+                    english: "\(paidAmountForEditedMonth.currencyText) already paid out of \(amountValue.currencyText)."
+                ))
             }
             .listRowBackground(Color.clear)
         }
@@ -1025,6 +1052,8 @@ struct TransactionEditor: View {
                 }
             }
             .listRowBackground(AppPalette.surface)
+            .id(TutorialTargetID.newExpenseClassification)
+            .tutorialTarget(.newExpenseClassification)
         }
     }
 
@@ -1089,6 +1118,8 @@ struct TransactionEditor: View {
                     .padding(.horizontal, 2)
                 }
             }
+            .id(TutorialTargetID.newExpenseAccount)
+            .tutorialTarget(.newExpenseAccount)
         }
     }
 
@@ -1202,6 +1233,8 @@ struct TransactionEditor: View {
             maximumAmount: 1_000_000,
             onConfirm: save
         )
+        .id(TutorialTargetID.newExpenseAmount)
+        .tutorialTarget(.newExpenseAmount)
 
         if mode == .salary {
             recurrenceNavigationRow
@@ -1209,6 +1242,8 @@ struct TransactionEditor: View {
 
         if usesExpenseDayCardPicker {
             dayCardPicker
+                .id(TutorialTargetID.newExpenseDate)
+                .tutorialTarget(.newExpenseDate)
         } else if mode != .monthlyExpense && mode != .salary {
             Button {
                 showsDayPicker = true
@@ -1222,7 +1257,6 @@ struct TransactionEditor: View {
             }
             .foregroundStyle(AppPalette.background)
         }
-
         if mode != .monthlyExpense && shouldShowAutoMarkPaidToggle {
             Toggle(AppStrings.text(.autoMarkPaidOnDay), isOn: $autoMarkPaidOnDay)
                 .tint(AppPalette.primary)
@@ -1256,6 +1290,11 @@ struct TransactionEditor: View {
             )
             .foregroundStyle(AppPalette.background)
             .tint(AppPalette.primary)
+            .focused($isTitleFieldFocused)
+            .submitLabel(.done)
+            .onSubmit {
+                isTitleFieldFocused = false
+            }
             .padding(12)
             .background(AppPalette.appBackground, in: RoundedRectangle(cornerRadius: 12))
             .overlay {
@@ -1263,6 +1302,8 @@ struct TransactionEditor: View {
                     .stroke(AppPalette.separator, lineWidth: 1)
             }
         }
+        .id(TutorialTargetID.newExpenseName)
+        .tutorialTarget(.newExpenseName)
     }
 
     @ViewBuilder
@@ -1284,6 +1325,8 @@ struct TransactionEditor: View {
                     message: AppStrings.text(.paidToggleHelpMessage)
                 )
             }
+            .id(TutorialTargetID.newExpensePaymentStatus)
+            .tutorialTarget(.newExpensePaymentStatus)
         }
     }
 
@@ -1306,11 +1349,16 @@ struct TransactionEditor: View {
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
 
-                Form {
-                    editorFormContent
+                ScrollViewReader { tutorialScrollProxy in
+                    Form {
+                        editorFormContent
+                    }
+                    .scrollContentBackground(.hidden)
+                    .background(AppPalette.appBackground)
+                    .onChange(of: activeNewExpenseTutorialIndex) { _, _ in
+                        scrollToActiveNewExpenseTutorialStep(using: tutorialScrollProxy)
+                    }
                 }
-                .scrollContentBackground(.hidden)
-                .background(AppPalette.appBackground)
             }
             .animation(.snappy, value: validationMessage)
             .foregroundStyle(AppPalette.background)
@@ -1325,6 +1373,14 @@ struct TransactionEditor: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(AppStrings.text(.save), action: save)
+                }
+                if isTitleFieldFocused {
+                    ToolbarItemGroup(placement: .keyboard) {
+                        Spacer()
+                        Button(AppStrings.text(.ok)) {
+                            isTitleFieldFocused = false
+                        }
+                    }
                 }
             }
             .sheet(isPresented: $showsDayPicker) {
@@ -1359,7 +1415,7 @@ struct TransactionEditor: View {
             }
             .confirmationNotice(
                 isPresented: $showsSingleMonthRecurringEditInfo,
-                title: "Editar apenas este mês",
+                title: AppStrings.localized(portuguese: "Editar apenas este mês", english: "Edit this month only"),
                 message: singleMonthRecurringEditMessage
             ) {
                 hasConfirmedSingleMonthRecurringEditInfo = true
@@ -1367,7 +1423,7 @@ struct TransactionEditor: View {
             }
             .confirmationNotice(
                 isPresented: $showsCloseBudgetConfirmation,
-                title: "Fechar orçamento?",
+                title: AppStrings.localized(portuguese: "Fechar orçamento?", english: "Close budget?"),
                 message: closeBudgetConfirmationMessage,
                 onConfirm: closeBudgetWithConsumedValue
             )
@@ -1400,7 +1456,48 @@ struct TransactionEditor: View {
                 }
             }
             .onAppear(perform: loadInitialValues)
+            .task {
+                await Task.yield()
+                startNewExpenseTutorialIfNeeded()
+            }
+            .tutorialOverlay(
+                step: activeNewExpenseTutorialStep,
+                stepNumber: (activeNewExpenseTutorialIndex ?? 0) + 1,
+                totalSteps: newExpenseTutorial.count,
+                onNext: advanceNewExpenseTutorial,
+                onSkip: finishNewExpenseTutorial
+            )
             .id(selectedCurrencyCode)
+        }
+    }
+
+    private func startNewExpenseTutorialIfNeeded() {
+        guard canPresentNewExpenseTutorial,
+              !hasCompletedNewExpenseTutorial,
+              activeNewExpenseTutorialIndex == nil
+        else { return }
+        activeNewExpenseTutorialIndex = 0
+    }
+
+    private func advanceNewExpenseTutorial() {
+        guard let activeNewExpenseTutorialIndex else { return }
+        let nextIndex = activeNewExpenseTutorialIndex + 1
+        guard newExpenseTutorial.indices.contains(nextIndex) else {
+            finishNewExpenseTutorial()
+            return
+        }
+        self.activeNewExpenseTutorialIndex = nextIndex
+    }
+
+    private func finishNewExpenseTutorial() {
+        hasCompletedNewExpenseTutorial = true
+        activeNewExpenseTutorialIndex = nil
+    }
+
+    private func scrollToActiveNewExpenseTutorialStep(using proxy: ScrollViewProxy) {
+        guard let target = activeNewExpenseTutorialStep?.target else { return }
+        withAnimation(.snappy) {
+            proxy.scrollTo(target, anchor: .center)
         }
     }
 
@@ -1427,21 +1524,47 @@ struct TransactionEditor: View {
     }
 
     private var requiresExplicitDaySelection: Bool {
-        guard mode.needsExpenseClassification else { return false }
-        if mode == .monthlyExpense || mode == .periodicExpense {
+        if editedTransaction == nil,
+           mode == .monthlyExpense || mode == .periodicExpense || mode == .salary {
             return true
         }
+        guard mode.needsExpenseClassification else { return false }
         return editedTransaction == nil && !isRequestMonthCurrent
     }
 
     private var explicitDayValidationMessage: String {
+        let isPortuguese = AppStrings.currentLanguage == .portuguese
+        let isRecurringSchedule = mode == .monthlyExpense || mode == .periodicExpense || mode == .salary
+
+        if isRecurringSchedule {
+            if selectedRecurrenceType == .weekly {
+                return isPortuguese
+                    ? "Selecione o dia da semana da recorrência."
+                    : "Select the weekday for the recurrence."
+            }
+
+            let isAnnualRecurrence = mode == .periodicExpense
+                || selectedRecurrenceType == .annual
+                || selectedRecurrenceType == .yearlyMonth
+            if isAnnualRecurrence {
+                let monthName = Date.monthName(forMonthNumber: recurrenceMonth)
+                return isPortuguese
+                    ? "Selecione o dia da recorrência anual no mês de \(monthName)."
+                    : "Select the day for the annual recurrence in \(monthName)."
+            }
+
+            return isPortuguese
+                ? "Selecione o dia da recorrência."
+                : "Select the day for the recurrence."
+        }
+
         let month = request.month.formatted(
             .dateTime
                 .locale(Locale(identifier: AppStrings.currentLocaleIdentifier))
                 .month(.wide)
                 .year()
         )
-        if AppStrings.currentLanguage == .portuguese {
+        if isPortuguese {
             return "Selecione o dia do agendamento para \(month)."
         }
         return "Select the schedule day for \(month)."
@@ -1496,12 +1619,12 @@ struct TransactionEditor: View {
         didLoad = true
 
         guard let transaction = editedTransaction else {
-            isClassificationSectionExpanded = true
+            isClassificationSectionExpanded = false
             selectedAccountID = defaultSpendAccountID
             recurrenceMonth = Calendar.current.component(.month, from: request.month)
             if requiresExplicitDaySelection {
                 day = currentMonthDay
-                hasSelectedDay = isRequestMonthCurrent
+                hasSelectedDay = false
             } else {
                 day = min(Calendar.current.component(.day, from: Date()), request.month.daysInMonth)
                 hasSelectedDay = true
@@ -1582,6 +1705,12 @@ struct TransactionEditor: View {
         validationMessage = nil
 
         if mode.needsExpenseClassification {
+            guard let expenseCategory, !expenseName.isEmpty else {
+                isClassificationSectionExpanded = true
+                showValidation(AppStrings.text(.selectExpenseName))
+                return
+            }
+
             let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmedTitle.isEmpty else {
                 showValidation(AppStrings.text(.fillFreeText))
@@ -1595,16 +1724,6 @@ struct TransactionEditor: View {
 
             guard !requiresExplicitDaySelection || hasSelectedDay else {
                 showValidation(explicitDayValidationMessage)
-                return
-            }
-
-            guard let expenseCategory else {
-                showValidation(AppStrings.text(.selectExpenseType))
-                return
-            }
-
-            guard !expenseName.isEmpty else {
-                showValidation(AppStrings.text(.selectExpenseName))
                 return
             }
 
@@ -1640,6 +1759,11 @@ struct TransactionEditor: View {
 
             guard let parsedValue else {
                 showValidation(AppStrings.text(.fillValue))
+                return
+            }
+
+            guard !requiresExplicitDaySelection || hasSelectedDay else {
+                showValidation(explicitDayValidationMessage)
                 return
             }
 
