@@ -90,6 +90,9 @@ final class RecurrenceGenerationServiceV2 {
                         occurrenceToken: occurrence.token
                     )
 
+                    guard try exclusion(occurrenceIdentity: occurrenceIdentity) == nil else {
+                        continue
+                    }
                     guard try transaction(occurrenceIdentity: occurrenceIdentity) == nil else {
                         continue
                     }
@@ -180,6 +183,14 @@ final class RecurrenceGenerationServiceV2 {
     private func transaction(occurrenceIdentity: String) throws -> MonthlyTransactionV2? {
         var descriptor = FetchDescriptor<MonthlyTransactionV2>(
             predicate: #Predicate { $0.occurrenceIdentity == occurrenceIdentity }
+        )
+        descriptor.fetchLimit = 1
+        return try context.fetch(descriptor).first
+    }
+
+    private func exclusion(occurrenceIdentity: String) throws -> RecurrenceExclusionV2? {
+        var descriptor = FetchDescriptor<RecurrenceExclusionV2>(
+            predicate: #Predicate { $0.exclusionIdentity == occurrenceIdentity }
         )
         descriptor.fetchLimit = 1
         return try context.fetch(descriptor).first

@@ -11,8 +11,9 @@ final class MonthlySummaryServiceV2 {
 
     func rebuildSummary(
         periodKey: Int,
-        openingBalanceMinorUnits: Int64 = 0,
-        updatedAt: Date = .now
+        openingBalanceMinorUnits: Int64? = nil,
+        updatedAt: Date = .now,
+        persist: Bool = true
     ) throws {
         var transactionDescriptor = FetchDescriptor<MonthlyTransactionV2>(
             predicate: #Predicate { $0.periodKey == periodKey }
@@ -24,7 +25,9 @@ final class MonthlySummaryServiceV2 {
         }
 
         let summary = try summary(periodKey: periodKey, periodID: period.id)
-        summary.openingBalanceMinorUnits = openingBalanceMinorUnits
+        if let openingBalanceMinorUnits {
+            summary.openingBalanceMinorUnits = openingBalanceMinorUnits
+        }
         summary.projectedIncomeMinorUnits = transactions
             .filter { $0.kind.lowercased() == "income" }
             .reduce(0) { $0 + $1.scheduledAmountMinorUnits }
@@ -56,7 +59,9 @@ final class MonthlySummaryServiceV2 {
         summary.isDirty = false
         summary.lastUpdatedAt = updatedAt
 
-        try context.save()
+        if persist {
+            try context.save()
+        }
     }
 
     private func total(

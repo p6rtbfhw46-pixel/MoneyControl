@@ -39,6 +39,16 @@ final class AssetMovementServiceV2 {
             kind: kind,
             occurredAt: occurredAt
         ))
+        try AuditLogServiceV2(context: context).append(
+            eventIdentity: "credit::\(effectID)",
+            date: occurredAt,
+            action: kind,
+            title: "Credit movement",
+            amountMinorUnits: amountMinorUnits,
+            balanceAfterMinorUnits: account.currentBalanceMinorUnits,
+            creditID: accountID,
+            operationID: operationID
+        )
         try saveOrRollback()
     }
 
@@ -72,6 +82,16 @@ final class AssetMovementServiceV2 {
             kind: kind,
             occurredAt: occurredAt
         ))
+        try AuditLogServiceV2(context: context).append(
+            eventIdentity: "saving::\(effectID)",
+            date: occurredAt,
+            action: kind,
+            title: "Saving movement",
+            amountMinorUnits: amountMinorUnits,
+            balanceAfterMinorUnits: account.currentBalanceMinorUnits,
+            savingID: accountID,
+            operationID: operationID
+        )
         try saveOrRollback()
     }
 

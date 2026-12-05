@@ -21,6 +21,7 @@ struct DatabaseV2SchemaTests {
         #expect(periods.count == 1)
         #expect(summaries.count == 1)
         #expect(summaries.first?.periodKey == period.periodKey)
+        #expect(SpendWiseSchemaV2Preview.models.count == 17)
     }
 
     @Test

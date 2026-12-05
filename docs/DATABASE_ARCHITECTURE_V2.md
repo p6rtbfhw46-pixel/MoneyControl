@@ -73,6 +73,8 @@ O princípio é: **calcular quando se altera informação; consultar quando se a
 
 ### Entidades centrais
 
+Estado efetivo do preview implementado: o `SpendWiseSchemaV2Preview` regista atualmente 17 modelos SwiftData V2 — os 14 modelos base (`MonthlyPeriodV2`, `RecurringTransactionV2`, `MonthlyTransactionV2`, `MonthlySummaryV2`, `RecurrenceGenerationMarkerV2`, `SpendAccountV2`, `AccountMovementV2`, `CreditAccountV2`, `SavingAccountV2`, `CreditMovementV2`, `SavingMovementV2`, `PlanningV2`, `PlanningItemV2` e `PlanningMovementV2`) mais `PaymentHistoryEntryV2`, `RecurrenceExclusionV2` e `AuditLogEntryV2`. Os três modelos adicionais tornam explícitos os históricos e tombstones que antes estavam apenas parcialmente representados na ocorrência e nos drafts de conversão. A V2 continua isolada e ainda não substitui a arquitetura ativa.
+
 ```mermaid
 erDiagram
     MonthlyPeriod ||--o{ MonthlyTransaction : contains
@@ -147,7 +149,7 @@ Uma operação que altere saldo cria/atualiza o respetivo `AccountMovement`; tra
 
 ## 5. Serviços e consultas
 
-Durante a Fase 1, os modelos V2 são mantidos num preview schema isolado (`SpendWiseSchemaV2Preview`) e num container em memória usado apenas por testes. Este schema não é registado no `MoneyControlApp`, não abre a store de produção e não constitui ainda a migração V1→V2. O registo no container ativo só ocorrerá com stages de migração, backup, rollback e equivalência funcional validados.
+Durante a consolidação, os modelos V2 usam o preview schema isolado (`SpendWiseSchemaV2Preview`). Existe agora também um container persistente V2 de desenvolvimento, criado com `SpendWiseV2PreviewContainer.makePersistent(at:)`, que recebe explicitamente uma URL própria e `cloudKitDatabase: .none`. A store persistente é usada apenas pelo ambiente/testes V2, não é registada no `MoneyControlApp`, não abre a store V1 e não executa migração automática. O registo no container ativo só ocorrerá quando a integração funcional, backup, rollback e equivalência estiverem validados.
 
 Camadas recomendadas:
 
@@ -200,3 +202,13 @@ Referências Apple consultadas: [SchemaMigrationPlan](https://developer.apple.co
 7. Usar resumos mensais persistidos nas análises anuais e consultas específicas para detalhes.
 8. Não incluir uma migração automática V1→V2 na produção: a preservação do dispositivo de desenvolvimento será feita uma única vez por backup convertido, validado e importado.
 9. Antes da primeira publicação, remover do target de produção os modelos, serviços, consultas e conversores exclusivos da V1; manter apenas backup/importação, reconciliação e infraestrutura para futuras versões públicas.
+### Repositórios por área funcional
+
+O contexto `DatabaseV2RepositoryContext` agrega repositórios independentes para períodos, movimentos mensais, resumos, contas de despesa, crédito, poupança e planeamentos. As consultas de movimentos de crédito, poupança e planeamento recebem o identificador da entidade-pai, ordenam por data/identidade estável e aplicam `fetchLimit`. Esta fronteira impede que uma view de uma área carregue o histórico de outra.
+
+Os repositórios são usados pela camada V2 e não constituem ainda a substituição dos editores V1. A integração das views deve reutilizar o mesmo contexto e os serviços transacionais, mantendo a regra de que alterações financeiras passam por um serviço comum.
+### Estado da integração da aplicação
+
+O arranque normal utiliza agora um store persistente V2 isolado em `Application Support/SpendWise/V2/SpendWiseV2.sqlite` e a raiz funcional normal é `SpendWiseV2RootView`. O ContentView/PlanningViews V1 não participam no fluxo normal da aplicação.
+
+O restore é uma operação explícita e separada: o formato nativo V2 é validado e importado diretamente no schema V2; o envelope JSON V1 existente é detetado e convertido para entidades V2 através de `SpendWiseV2BackupService.importLegacyData`. A base antiga não é aberta nem apagada pelo arranque V2.

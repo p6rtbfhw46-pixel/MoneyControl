@@ -57,6 +57,14 @@ final class PlanningServiceV2 {
             occurredAt: occurredAt,
             kind: kind
         ))
+        try AuditLogServiceV2(context: context).append(
+            eventIdentity: "planning::\(effectID)",
+            date: occurredAt,
+            action: kind,
+            title: "Planning movement",
+            amountMinorUnits: amountMinorUnits,
+            operationID: operationID
+        )
         try saveOrRollback()
     }
 
@@ -66,6 +74,13 @@ final class PlanningServiceV2 {
         }
         planning.status = "closed"
         planning.updatedAt = updatedAt
+        try AuditLogServiceV2(context: context).append(
+            eventIdentity: "planning::closed::\(id)",
+            date: updatedAt,
+            action: "planningClosed",
+            title: "Planning closed",
+            operationID: "planning::\(id)"
+        )
         try saveOrRollback()
     }
 

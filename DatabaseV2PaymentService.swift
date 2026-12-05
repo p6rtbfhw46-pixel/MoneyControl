@@ -50,6 +50,32 @@ final class PaymentServiceV2 {
         account.balanceVersion += 1
         account.balanceUpdatedAt = occurredAt
 
+        let paymentHistory = PaymentHistoryEntryV2(
+            transactionID: transactionID,
+            periodKey: transaction.periodKey,
+            amountMinorUnits: amountMinorUnits,
+            currencyCode: account.currencyCode,
+            paidAt: occurredAt,
+            accountID: accountID,
+            operationID: operationID,
+            effectID: effectID,
+            now: occurredAt
+        )
+        context.insert(paymentHistory)
+
+        try AuditLogServiceV2(context: context).append(
+            eventIdentity: "payment::\(effectID)",
+            date: occurredAt,
+            action: isIncome ? "incomeReceived" : "expensePaid",
+            title: isIncome ? "Income received" : "Expense paid",
+            amountMinorUnits: amountMinorUnits,
+            balanceAfterMinorUnits: account.currentBalanceMinorUnits,
+            accountID: accountID,
+            transactionID: transactionID,
+            paymentHistoryID: paymentHistory.id,
+            operationID: operationID
+        )
+
         let movement = AccountMovementV2(
             effectID: effectID,
             operationID: operationID,
@@ -62,6 +88,13 @@ final class PaymentServiceV2 {
             kind: isIncome ? "incomeReceived" : "expensePaid"
         )
         context.insert(movement)
+
+        let summaryService = MonthlySummaryServiceV2(context: context)
+        try summaryService.rebuildSummary(
+            periodKey: transaction.periodKey,
+            updatedAt: occurredAt,
+            persist: false
+        )
 
         do {
             try context.save()

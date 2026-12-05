@@ -40,6 +40,14 @@
                BlueprintName = "MoneyControlTests"
                ReferencedContainer = "container:MoneyControl.xcodeproj">
             </BuildableReference>
+            <SkippedTest
+               testIdentifier = "DatabaseV1PerformanceBenchmarks/benchmark1000()"/>
+            <SkippedTest
+               testIdentifier = "DatabaseV1PerformanceBenchmarks/benchmark10000()"/>
+            <SkippedTest
+               testIdentifier = "DatabaseV1PerformanceBenchmarks/benchmark50000()"/>
+            <SkippedTest
+               testIdentifier = "DatabaseV1PerformanceBenchmarks/benchmark100000()"/>
          </TestableReference>
          <TestableReference
             skipped = "NO"

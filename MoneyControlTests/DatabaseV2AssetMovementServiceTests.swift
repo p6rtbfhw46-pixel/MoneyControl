@@ -40,9 +40,12 @@ struct DatabaseV2AssetMovementServiceTests {
 
         let creditMovements = try context.fetch(FetchDescriptor<CreditMovementV2>())
         let savingMovements = try context.fetch(FetchDescriptor<SavingMovementV2>())
+        let auditEntries = try context.fetch(FetchDescriptor<AuditLogEntryV2>())
         #expect(credit.currentBalanceMinorUnits == 500)
         #expect(saving.currentBalanceMinorUnits == 800)
         #expect(creditMovements.count == 1)
         #expect(savingMovements.count == 1)
+        #expect(auditEntries.count == 2)
+        #expect(Set(auditEntries.map(\.eventIdentity)) == ["credit::credit-effect", "saving::saving-effect"])
     }
 }

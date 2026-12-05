@@ -1,22 +1,23 @@
 # SpendWise — Plano de migração da base de dados V2
 
-Este plano está aprovado. A V2 será a primeira arquitetura publicada; a migração V1→V2 existe apenas para converter uma cópia dos dados do dispositivo pessoal de desenvolvimento. A Fase 1 em preview isolado está autorizada; alterações ao container ativo e às views de produção continuam dependentes da respetiva autorização. A ordem privilegia compatibilidade, equivalência funcional, reversibilidade e uma produção sem dependências V1.
+Este plano está aprovado. A V2 será a primeira arquitetura publicada; a conversão V1→V2 existe apenas para uma cópia dos dados do dispositivo pessoal de desenvolvimento. A prioridade passa a ser consolidar uma aplicação V2 funcional antes de concluir a conversão pessoal. A ordem privilegia compatibilidade, equivalência funcional, reversibilidade e uma produção sem dependências V1.
+
+Estado dos pontos 1–4: a consolidação dos contratos e serviços V2, o ambiente persistente isolado e a raiz funcional V2 estão implementados. A conta corrente V2 já está ligada a consultas por período e suporta filtros, ordenação, edição, eliminação, pagamentos e reversão. Contas, créditos e poupanças já expõem criação, transferências e movimentos V2; os detalhes/históricos completos e o fecho de planeamentos continuam a ser completados incrementalmente.
 
 ## Fases
 
 | Fase | Objetivo | Ficheiros/áreas | Dependências |
 | --- | --- | --- | --- |
 | 0 | Baseline e inventário | `MoneyControlApp.swift`, `Item.swift`, `MoneyDomain.swift`, testes, scripts de medição, dados de referência | Aprovação da arquitetura; autorizada |
-| 1 | Contratos financeiros e dinheiro | novo domínio/DTOs, `MoneyCalculationService.swift`, testes | Decisão `Int64`/`Decimal` |
-| 2 | Modelos V2 paralelos | `Item.swift` ou ficheiros de Models dedicados, schema V2 | Fase 1 |
-| 3 | Repositories e serviços | novos repositories/services; sem remover views antigas | Fase 2 |
-| 4 | Materialização incremental | `RecurrenceGenerationService`, `MoneyControlApp.swift`, lifecycle | Fases 2–3 |
-| 5 | Saldos e resumos | `BalanceService`, `MonthlySummaryService`, `PaymentService` | Fase 4 |
-| 6 | Conversão única do backup de desenvolvimento | ferramenta/target temporário, `DatabaseV2MigrationDrafts.swift`, backup adapters, relatório | Fases 2–5 |
-| 7 | Leitura da conta corrente | `ContentView.swift`, `CurrentAccountSummaryViews.swift`, componentes de calendário | Migração validada |
-| 8 | Escritas e restantes áreas | `TransactionEditor.swift`, `AccountsViews.swift`, `CreditViews.swift`, `SavingsViews.swift`, `PlanningViews.swift`, `SettingsEditor.swift` | Fase 7 |
-| 9 | Reconciliação e recuperação | `DataIntegrityService`, UI de manutenção, logs | Fases 6–8 |
-| 10 | Limpeza pré-publicação e remoção do legado | target de produção, schema/modelos, queries e serviços antigos | Fases 7–9 e critérios A–F |
+| 1 | Consolidar modelos, contratos e serviços V2 | modelos V2, schema, dinheiro, repositories, serviços financeiros, testes | Fase 0 e decisões `Int64`/`Decimal` |
+| 2 | Criar ambiente V2 persistente e isolado | container V2 em disco, configuração DEBUG/testes, store isolada | Fase 1 |
+| 3 | Integrar a leitura da conta corrente | `CurrentAccountV2Repository`, `ContentView.swift`, componentes de calendário | Fases 1–2 |
+| 4 | Integrar escritas e restantes áreas | transações, contas, créditos, poupanças, planeamentos, auditoria, definições | Fase 3 |
+| 5 | Exportação/importação nativas V2 | formato V2 versionado, checksum, importação segura, reconciliação | Fases 1–4 |
+| 6 | Conversão temporária V1 → V2 | target/ferramenta isolada, drafts existentes, adaptadores, relatório | Fases 1 e 5; suspensa até V2 funcional |
+| 7 | Validação dos dados pessoais convertidos | cópia validada, importação em instalação V2 limpa, equivalência financeira | Fases 5–6 |
+| 8 | Regressão, integridade e performance | testes direcionados, suite normal, stores temporárias, benchmarks separados | Fases 3–7 |
+| 9 | Limpeza pré-publicação e remoção do legado | target de produção, schema/modelos, queries e serviços antigos | Fases 4–8 e critérios A–F |
 
 ### Estratégia específica para o dispositivo de desenvolvimento
 
@@ -32,7 +33,7 @@ A Fase 6 não é uma migração automática do store e não deve ser executada n
 
 O backup V1 original permanece recuperável durante todo o processo. Uma falha não pode apagar a store original nem substituir silenciosamente uma importação parcial. Depois da validação, o conversor fica arquivado fora do target de produção.
 
-### Fase 10 — limpeza antes da primeira publicação
+### Fase 9 — limpeza antes da primeira publicação
 
 Depois de A–F estarem aprovados, remover do build de produção os modelos V1, stages V1→V2, serviços de cálculo substituídos, queries globais antigas, adaptadores exclusivos do conversor e verificações de migração do ambiente de desenvolvimento. Manter apenas o schema V2, backups/importação versionados, reconciliação, recuperação e infraestrutura necessária para futuras migrações entre versões públicas. Confirmar por inspeção do grafo de compilação e por um build limpo que uma instalação nova não instancia entidades V1 nem executa conversão no arranque.
 
@@ -76,3 +77,13 @@ Para a conversão única do dispositivo de desenvolvimento, a aceitação é sep
 5. Repetir a conversão a partir do mesmo backup deve produzir IDs e efeitos idempotentes, sem duplicados.
 6. Após sucesso, importar numa instalação V2 limpa, executar reconciliação e gerar relatório antes da limpeza do legado.
 7. Nunca apagar a store ou o backup V1 como “correção” automática.
+### Integração das áreas V2 — estado atual
+
+Como parte da Fase 4, o contexto de repositórios V2 passou a expor consultas limitadas para contas correntes, contas de crédito, contas de poupança e planeamentos. Os repositórios de crédito, poupança e planeamento filtram sempre pelo identificador da área e aplicam limites explícitos; os movimentos não são carregados globalmente para apresentar uma área.
+
+Esta etapa já substitui o fluxo normal por views V2. A integração visual/funcional que falta está limitada a operações avançadas, detalhes e históricos; os editores V1 continuam compilados apenas até a validação funcional e a remoção prevista na Fase 9.
+### Integração V2 executada
+
+O arranque normal foi alterado para criar diretamente o store V2 isolado e a navegação principal passou para `SpendWiseV2RootView`, com conta corrente, contas, créditos, poupanças, planeamentos e backup/restore. As operações de criação, pagamento, saldo, recorrência e movimentos utilizam os serviços V2.
+
+O restore aceita o envelope nativo V2 e tenta converter o envelope V1 já existente. A conversão ocorre apenas após seleção explícita do ficheiro; não existe migração automática do store V1 durante o arranque.

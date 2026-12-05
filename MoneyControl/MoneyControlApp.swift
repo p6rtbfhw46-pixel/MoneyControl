@@ -80,24 +80,49 @@ struct MoneyControlApp: App {
     }
 
     private static func makeModelContainerState() -> ModelContainerLoadState {
-        let schema = Schema(versionedSchema: SpendWiseSchemaV1.self)
-        let modelConfiguration = ModelConfiguration(
-            schema: schema,
-            isStoredInMemoryOnly: false,
-            cloudKitDatabase: .none
-        )
+#if DEBUG
+        if CommandLine.arguments.contains("--v2-development") {
+            return makeV2DevelopmentContainerState()
+        }
+#endif
+        return makeV2ProductionContainerState()
+    }
+
+    private static func makeV2ProductionContainerState() -> ModelContainerLoadState {
+        let fileManager = FileManager.default
+        let baseURL = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? fileManager.temporaryDirectory
+        let directoryURL = baseURL
+            .appendingPathComponent("SpendWise", isDirectory: true)
+            .appendingPathComponent("V2", isDirectory: true)
 
         do {
-            let container = try ModelContainer(
-                for: schema,
-                migrationPlan: SpendWiseMigrationPlan.self,
-                configurations: [modelConfiguration]
-            )
-            return .loaded(container)
+            try fileManager.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+            let storeURL = directoryURL.appendingPathComponent("SpendWiseV2.sqlite")
+            return .loaded(try SpendWiseV2PreviewContainer.makePersistent(at: storeURL))
         } catch {
             return .failed(String(describing: error))
         }
     }
+
+#if DEBUG
+    private static func makeV2DevelopmentContainerState() -> ModelContainerLoadState {
+        let fileManager = FileManager.default
+        let baseURL = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? fileManager.temporaryDirectory
+        let directoryURL = baseURL
+            .appendingPathComponent("SpendWise", isDirectory: true)
+            .appendingPathComponent("V2Development", isDirectory: true)
+
+        do {
+            try fileManager.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+            let storeURL = directoryURL.appendingPathComponent("SpendWiseV2.sqlite")
+            return .loaded(try SpendWiseV2PreviewContainer.makePersistent(at: storeURL))
+        } catch {
+            return .failed(String(describing: error))
+        }
+    }
+#endif
 
     var body: some Scene {
         WindowGroup {
@@ -119,7 +144,10 @@ struct MoneyControlApp: App {
         ZStack {
             Group {
 #if DEBUG
-                if CommandLine.arguments.contains("--performance-probe-shell") {
+                if CommandLine.arguments.contains("--v2-development") {
+                    V2DevelopmentRootView()
+                        .onAppear(perform: markLaunchContentReady)
+                } else if CommandLine.arguments.contains("--performance-probe-shell") {
                     PerformanceStartupShellView()
                         .onAppear(perform: markLaunchContentReady)
                 } else if CommandLine.arguments.contains("--performance-probe-transactions") {
@@ -195,7 +223,7 @@ struct MoneyControlApp: App {
                 .onAppear(perform: markLaunchContentReady)
                 .zIndex(1)
             } else {
-                ContentView()
+                SpendWiseV2RootView()
                     .onAppear(perform: markLaunchContentReady)
             }
         }

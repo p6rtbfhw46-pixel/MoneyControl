@@ -57,10 +57,21 @@ struct DatabaseV2PaymentServiceTests {
         )
 
         let movements = try context.fetch(FetchDescriptor<AccountMovementV2>())
+        let paymentHistory = try context.fetch(FetchDescriptor<PaymentHistoryEntryV2>())
+        let auditEntries = try context.fetch(FetchDescriptor<AuditLogEntryV2>())
+        let summaries = try context.fetch(FetchDescriptor<MonthlySummaryV2>())
         #expect(transaction.paidOrReceivedAmountMinorUnits == 1000)
         #expect(transaction.status == "paid")
         #expect(account.currentBalanceMinorUnits == -1000)
         #expect(movements.count == 2)
         #expect(movements.map(\.operationID).sorted() == ["operation-1", "operation-2"])
+        #expect(paymentHistory.count == 2)
+        #expect(paymentHistory.map(\.effectID).sorted() == ["effect-1", "effect-2"])
+        #expect(paymentHistory.map(\.amountMinorUnits).sorted() == [400, 600])
+        #expect(auditEntries.count == 2)
+        #expect(Set(auditEntries.map(\.eventIdentity)) == ["payment::effect-1", "payment::effect-2"])
+        #expect(summaries.count == 1)
+        #expect(summaries.first?.paidExpensesMinorUnits == 1000)
+        #expect(summaries.first?.unpaidExpensesMinorUnits == 0)
     }
 }

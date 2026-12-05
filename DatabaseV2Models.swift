@@ -239,6 +239,7 @@ final class AccountMovementV2 {
     var operationID: String
     var effectRole: String
     var accountID: UUID
+    var relatedAccountID: UUID?
     var transactionID: UUID?
     var amountMinorUnits: Int64
     var currencyCode: String
@@ -251,6 +252,7 @@ final class AccountMovementV2 {
         operationID: String,
         effectRole: String,
         accountID: UUID,
+        relatedAccountID: UUID? = nil,
         transactionID: UUID? = nil,
         amountMinorUnits: Int64,
         currencyCode: String,
@@ -262,6 +264,7 @@ final class AccountMovementV2 {
         self.operationID = operationID
         self.effectRole = effectRole
         self.accountID = accountID
+        self.relatedAccountID = relatedAccountID
         self.transactionID = transactionID
         self.amountMinorUnits = amountMinorUnits
         self.currencyCode = currencyCode
@@ -451,6 +454,137 @@ final class RecurrenceGenerationMarkerV2 {
         self.scopeKey = scopeKey
         self.lastCompletedPeriodKey = lastCompletedPeriodKey
         self.updatedAt = now
+    }
+}
+
+@Model
+final class PaymentHistoryEntryV2 {
+    @Attribute(.unique) var id: UUID
+    var transactionID: UUID
+    var periodKey: Int
+    var amountMinorUnits: Int64
+    var currencyCode: String
+    var paidAt: Date
+    var note: String?
+    var accountID: UUID?
+    var operationID: String
+    var effectID: String
+    var createdAt: Date
+
+    init(
+        transactionID: UUID,
+        periodKey: Int,
+        amountMinorUnits: Int64,
+        currencyCode: String,
+        paidAt: Date,
+        note: String? = nil,
+        accountID: UUID? = nil,
+        operationID: String,
+        effectID: String,
+        now: Date = .now
+    ) {
+        self.id = UUID()
+        self.transactionID = transactionID
+        self.periodKey = periodKey
+        self.amountMinorUnits = amountMinorUnits
+        self.currencyCode = currencyCode
+        self.paidAt = paidAt
+        self.note = note
+        self.accountID = accountID
+        self.operationID = operationID
+        self.effectID = effectID
+        self.createdAt = now
+    }
+}
+
+@Model
+final class RecurrenceExclusionV2 {
+    @Attribute(.unique) var exclusionIdentity: String
+    var id: UUID
+    var recurringTransactionID: UUID?
+    var transactionID: UUID?
+    var periodKey: Int
+    var occurrenceKey: String
+    var reason: String?
+    var status: String
+    var createdAt: Date
+    var updatedAt: Date
+
+    init(
+        exclusionIdentity: String,
+        periodKey: Int,
+        occurrenceKey: String,
+        recurringTransactionID: UUID? = nil,
+        transactionID: UUID? = nil,
+        reason: String? = nil,
+        status: String = "excluded",
+        now: Date = .now
+    ) {
+        self.exclusionIdentity = exclusionIdentity
+        self.id = UUID()
+        self.recurringTransactionID = recurringTransactionID
+        self.transactionID = transactionID
+        self.periodKey = periodKey
+        self.occurrenceKey = occurrenceKey
+        self.reason = reason
+        self.status = status
+        self.createdAt = now
+        self.updatedAt = now
+    }
+}
+
+@Model
+final class AuditLogEntryV2 {
+    @Attribute(.unique) var eventIdentity: String
+    @Attribute(.unique) var id: UUID
+    var date: Date
+    var action: String
+    var title: String
+    var details: String?
+    var note: String?
+    var amountMinorUnits: Int64?
+    var balanceAfterMinorUnits: Int64?
+    var accountID: UUID?
+    var relatedAccountID: UUID?
+    var transactionID: UUID?
+    var paymentHistoryID: UUID?
+    var creditID: UUID?
+    var savingID: UUID?
+    var operationID: String?
+
+    init(
+        eventIdentity: String,
+        date: Date,
+        action: String,
+        title: String,
+        details: String? = nil,
+        note: String? = nil,
+        amountMinorUnits: Int64? = nil,
+        balanceAfterMinorUnits: Int64? = nil,
+        accountID: UUID? = nil,
+        relatedAccountID: UUID? = nil,
+        transactionID: UUID? = nil,
+        paymentHistoryID: UUID? = nil,
+        creditID: UUID? = nil,
+        savingID: UUID? = nil,
+        operationID: String? = nil
+    ) {
+        self.eventIdentity = eventIdentity
+        self.id = UUID()
+        self.date = date
+        self.action = action
+        self.title = title
+        self.details = details
+        self.note = note
+        self.amountMinorUnits = amountMinorUnits
+        self.balanceAfterMinorUnits = balanceAfterMinorUnits
+        self.accountID = accountID
+        self.relatedAccountID = relatedAccountID
+        self.transactionID = transactionID
+        self.paymentHistoryID = paymentHistoryID
+        self.creditID = creditID
+        self.savingID = savingID
+        self.operationID = operationID
     }
 }
 

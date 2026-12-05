@@ -1,3 +1,4 @@
+import Foundation
 import SwiftData
 
 /// Isolated V2 schema used for contract and repository tests.
@@ -20,7 +21,10 @@ enum SpendWiseSchemaV2Preview: VersionedSchema {
             SavingMovementV2.self,
             PlanningV2.self,
             PlanningItemV2.self,
-            PlanningMovementV2.self
+            PlanningMovementV2.self,
+            PaymentHistoryEntryV2.self,
+            RecurrenceExclusionV2.self,
+            AuditLogEntryV2.self
         ]
     }
 }
@@ -31,6 +35,17 @@ enum SpendWiseV2PreviewContainer {
         let configuration = ModelConfiguration(
             schema: schema,
             isStoredInMemoryOnly: true,
+            cloudKitDatabase: .none
+        )
+        return try ModelContainer(for: schema, configurations: [configuration])
+    }
+
+    /// Creates an isolated on-disk V2 store. It never references the active V1 container.
+    static func makePersistent(at url: URL) throws -> ModelContainer {
+        let schema = Schema(versionedSchema: SpendWiseSchemaV2Preview.self)
+        let configuration = ModelConfiguration(
+            schema: schema,
+            url: url,
             cloudKitDatabase: .none
         )
         return try ModelContainer(for: schema, configurations: [configuration])
