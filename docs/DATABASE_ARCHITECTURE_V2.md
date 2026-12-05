@@ -1,12 +1,12 @@
 # SpendWise — Arquitetura de persistência V2
 
-Estado: proposta baseada na implementação observada em 2026-12-05. Esta tarefa é documental; nenhum modelo ou fluxo funcional foi alterado.
+Estado: arquitetura aprovada; Fase 0 autorizada. Baseada na implementação observada em 2026-12-05. Nenhum modelo ou fluxo funcional foi alterado nesta atualização.
 
 ## 1. Diagnóstico da arquitetura atual
 
 ### Persistência e container
 
-- `MoneyControl/Item.swift` declara 16 modelos SwiftData: `MoneyTransaction`, `RecurrenceExclusion`, `ExpensePayment`, `PaymentHistoryEntry`, `SpendAccount`, `AccountMovement`, `AuditLogEntry`, `CreditAccount`, `CreditMovement`, `SavingAccount`, `SavingMovement`, `Planning`, `PlanningItemType`, `PlanningItem` e `PlanningMovement`.
+- `MoneyControl/Item.swift` declara exatamente 16 modelos SwiftData: `MoneyTransaction`, `RecurrenceExclusion`, `ExpensePayment`, `PaymentHistoryEntry`, `SpendAccount`, `AccountMovement`, `AuditLogEntry`, `CreditAccount`, `CreditMovement`, `SavingAccount`, `SavingMovement`, `Planning`, `PlanningItemType`, `PlanningItem` e `PlanningMovement`. `MoneyCalculationWorker` é um `@ModelActor`, não um modelo persistido adicional.
 - `MoneyControl/MoneyControlApp.swift` expõe apenas `SpendWiseSchemaV1`; o `SpendWiseMigrationPlan` existe, mas tem `stages` vazio. Não existe ainda uma V2 nem uma migração de dados.
 - O armazenamento é local (`isStoredInMemoryOnly: false`) e explicitamente sem CloudKit (`cloudKitDatabase: .none`). O ficheiro de entitlements não demonstra sincronização CloudKit.
 - A app tem deployment target iOS 26.0; os targets de testes estão em iOS 26.5. O código usa APIs condicionais de iOS 26.
@@ -112,19 +112,40 @@ Os campos projetados e reais são distintos. O resumo é atualizado pelo serviç
 
 ### Contas e restantes entidades
 
-`SpendAccount` mantém `initialBalance` e acrescenta `currentBalance`, `balanceUpdatedAt` e, opcionalmente, `balanceVersion`. `AccountMovement` continua a ser o livro de reconciliação, com uma chave de idempotência/operação lógica para transferências e pagamentos.
+`SpendAccount` mantém `initialBalance` e acrescenta `currentBalance`, `balanceUpdatedAt` e `balanceVersion`. `CreditAccount` acrescenta `currentBalance`, `balanceUpdatedAt` e `balanceVersion`; `SavingAccount` acrescenta os mesmos campos. A consulta normal lê estes valores persistidos sem carregar os históricos. `AccountMovement`, `CreditMovement` e `SavingMovement` continuam a ser os livros históricos reconciliáveis.
 
 Créditos, poupanças e planeamentos mantêm os modelos atuais durante a transição. Os movimentos concretos devem referenciar `MonthlyTransaction` por identificador estável, sem criar um segundo efeito na conta quando já existe um movimento de conta associado. Relações SwiftData explícitas podem ser introduzidas gradualmente, mas a migração deve preservar os UUIDs atuais.
 
-## 3. Índices, integridade e dinheiro
+## 3. Dinheiro, arredondamento e identidade
 
-Índices propostos: `MonthlyPeriod.periodKey`; `MonthlyTransaction.(periodKey, scheduledDate)`, `periodID`, `recurringTransactionID`, `accountID`, `status`; pagamentos por `(transactionID, periodKey, occurrenceDay)`; movimentos de conta por `(accountID, date)` e chaves de operação; resumo por `periodKey`.
+Valores monetários persistidos devem usar preferencialmente `Int64` em unidades mínimas da moeda, com a escala (`minorUnitScale`) e o código da moeda definidos explicitamente. Não se assume que todas as moedas têm duas casas decimais. Cálculos intermédios, percentagens e juros usam `Decimal` quando necessário.
 
-Usar uma representação monetária definida antes da implementação: preferencialmente `Int64` em unidades mínimas da moeda com moeda explícita por store, ou `Decimal` se a compatibilidade do modelo e dos cálculos for validada. A conversão deve ser centralizada; não misturar `Double` persistido com arredondamentos dispersos.
+Conversões `Double`→`Int64`, `Int64`↔`Decimal`, formatação e arredondamento ficam num componente monetário único. A migração deve aplicar uma política documentada de arredondamento, produzir relatório de valores alterados e permitir comparar soma antes/depois. Não misturar `Double` persistido com arredondamentos dispersos.
 
-Regras: período único, ocorrência única, referências válidas, pagamento não negativo e limitado ao previsto, débito/crédito com sinal explícito, uma operação de transferência com duas pernas, e `currentBalance` igual ao saldo inicial mais efeitos líquidos do livro. A validação deve ser executável sem depender de views.
+A identidade da ocorrência recorrente é composta por um identificador estável da configuração, uma revisão lógica e um token de ocorrência canónico: `occurrenceKey = namespace + recurringIdentity + occurrenceToken`. O token representa o período e a posição da ocorrência (dia efetivo ou ocorrência semanal), não o título, valor ou data editável. Assim, alterar individualmente data, descrição ou valor conserva a identidade e não cria uma segunda ocorrência. Ao alterar “esta e seguintes”, a versão anterior fica fechada/tombstoned para os períodos abrangidos e a nova configuração recebe uma nova revisão; os tokens já materializados mantêm-se. Esta regra cobre semanal, mensal, trimestral, semestral e anual, incluindo meses curtos e dias inexistentes.
 
-## 4. Serviços e consultas
+## 4. Integridade relacional
+
+Índices propostos: `MonthlyPeriod.periodKey`; `MonthlyTransaction.(periodKey, scheduledDate)`, `periodID`, `recurringTransactionID`, `accountID`, `status`; pagamentos por `(transactionID, periodKey, occurrenceDay)`; movimentos de conta por `(accountID, date)` e `operationID`; resumos por `periodKey`; créditos e poupanças por `(accountID, date)`/entidade e `operationID`.
+
+| Relação | Cardinalidade | Obrigatoriedade e regra |
+| --- | --- | --- |
+| `MonthlyPeriod` → `MonthlyTransaction` | 1:N | `periodID` obrigatório; apagar período é proibido se houver ocorrências |
+| `MonthlyPeriod` → `MonthlySummary` | 1:1 | resumo obrigatório para período materializado; `periodKey` único |
+| `RecurringTransaction` → `MonthlyTransaction` | 1:N | configuração opcional em movimento avulso; ocorrências recorrentes têm identidade e revisão obrigatórias |
+| `SpendAccount` → `AccountMovement` | 1:N | movimento de conta obrigatório para qualquer alteração efetiva do saldo |
+| `MonthlyTransaction` → `PaymentHistoryEntry` | 1:N | pagamento deve referenciar ocorrência existente; histórico não é apagado automaticamente |
+| `CreditAccount` → `CreditMovement` | 1:N | `creditID` obrigatório; apagar exige encerramento ou migração explícita |
+| `SavingAccount` → `SavingMovement` | 1:N | `savingID` obrigatório; apagar exige encerramento ou migração explícita |
+| `Planning` → `PlanningItem` → `PlanningMovement` | 1:N:N | itens/movimentos não podem ficar órfãos |
+
+Campos de identidade e período são obrigatórios. Datas de fim, conta associada a um movimento puramente orçamental, `recurringTransactionID` em avulsos, referências de domínio e `budgetPeriodKey` são opcionais conforme o tipo. `periodID` e `periodKey` devem ser escritos juntos e validados contra `MonthlyPeriod`; `budgetPeriodKey` pode diferir do período da ocorrência, mas deve apontar para um período existente. Restrições de unicidade: `periodKey`; `occurrenceKey`; `operationID`; e, quando aplicável, IDs naturais de domínio. Preferir relações SwiftData explícitas quando permitirem cascata/validação sem tornar a migração ou futura sincronização incompatível.
+
+Referências órfãs são rejeitadas na escrita e detetadas pela reconciliação. Eliminações financeiras usam cancelamento/tombstone; apagar fisicamente só é permitido para dados nunca referenciados ou numa operação de manutenção com backup. Uma operação financeira tem `operationID` único, idempotente e comum a todos os seus efeitos.
+
+Uma operação que altere saldo cria/atualiza o respetivo `AccountMovement`; transferências criam duas pernas ligadas pelo mesmo `operationID`; pagamentos, créditos, poupanças e planeamentos que tenham efeito numa conta não podem também criar um efeito independente noutra camada. A unidade de persistência usa um único `ModelContext` isolado, valida pré-condições, aplica todos os efeitos e executa um único `save()`. Em falha, descarta o contexto/transação lógica, restaura o snapshot em memória e não publica nenhum saldo/resumo parcial. Recuperação interrompida usa backup, marcador de fase e reconciliação.
+
+## 5. Serviços e consultas
 
 Camadas recomendadas:
 
@@ -136,33 +157,36 @@ Camadas recomendadas:
 - Views: apenas apresentação e comandos.
 - Integrity: `DataIntegrityService` para diagnóstico/reconstrução.
 
-A conta corrente consulta: transações do `periodKey` selecionado, resumo desse período e contas relevantes. Os filtros de conta/categoria/estado devem ser predicates no `FetchDescriptor`; históricos de auditoria, créditos, poupanças e planeamentos não entram nessa consulta. Históricos devem ser paginados.
+A conta corrente consulta: transações do `periodKey` selecionado, resumo desse período e saldos atuais das contas relevantes. Os filtros de conta/categoria/estado devem ser predicates no `FetchDescriptor`; não carrega histórico integral de transações, pagamentos, movimentos de conta, crédito, poupança ou auditoria, nem calcula assinaturas globais. Históricos devem ser paginados. As análises anuais leem `MonthlySummary` por intervalo de `periodKey`; só fazem consultas detalhadas específicas por período/categoria/entidade quando o cartão exige detalhe.
 
 As operações de escrita passam por um ponto de controlo transacional lógico (`PaymentService`/`BalanceService`), que atualiza ocorrência, pagamento, histórico, movimento de conta, saldo e resumos afetados e só depois faz `save()`. SwiftData não é apresentado como uma transação multi-contexto; a unidade deve viver no mesmo `ModelContext` isolado.
 
 Operações pesadas usam um `ModelActor`/contexto dedicado e DTOs `Sendable`; não transportar instâncias SwiftData entre actors. A UI recebe resultados pequenos e específicos.
 
-## 5. Recorrências materializadas
+## 6. Recorrências materializadas
 
-`RecurrenceGenerationService` garante, de forma idempotente, o período atual e os 12 períodos seguintes. O limite é calculado sempre a partir do calendário atual, não de uma data fixa. Para cada recorrência elegível, cria as ocorrências ausentes, respeitando datas efetivas, dias inexistentes, fim, desativação, exclusões e cancelamentos.
+`RecurrenceGenerationService` garante, de forma idempotente, o período atual e os 12 períodos seguintes. O limite é calculado sempre a partir do calendário atual, não de uma data fixa. Se a app esteve inativa, recupera também todos os períodos em falta desde o último marcador conhecido, mesmo que já tenham passado, sem criar pagamentos, recebimentos ou `AccountMovement`. Para cada recorrência elegível, cria as ocorrências ausentes, respeitando datas efetivas, dias inexistentes, fim, desativação, exclusões e cancelamentos.
 
-O serviço é chamado na abertura, regresso a `.active` quando necessário, mudança de mês, criação/edição/desativação de recorrência, importação/recuperação e eventual sincronização. Um marcador de última janela tentada pode otimizar o caso normal, mas a unicidade da ocorrência é a proteção principal. O serviço não cria `PaymentHistoryEntry`, `AccountMovement` nem pagamentos: apenas ocorrência projetada.
+O serviço é chamado na abertura, regresso a `.active` quando necessário, mudança de mês, criação/edição/desativação de recorrência, importação/recuperação e eventual sincronização futura. Um marcador de última janela tentada permite saltar períodos já garantidos no caso normal; a consulta de existência por `occurrenceKey` é a proteção principal. O serviço não cria `PaymentHistoryEntry`, `AccountMovement` nem pagamentos: apenas ocorrências projetadas. A geração não corre durante a renderização, scroll ou alterações puramente visuais.
 
 Alterações de recorrência usam uma política explícita: esta ocorrência cria uma alteração individual; esta e seguintes fecha/versiona a configuração anterior e cria uma nova configuração a partir do período; seguintes aplica a nova configuração apenas a partir do período indicado. Ocorrências históricas pagas não são reescritas. Cancelamentos/exclusões são tombstones persistidos.
 
-## 6. Reconciliação, migração e compatibilidade
+## 7. Reconciliação, migração e compatibilidade
 
 `DataIntegrityService` deve validar IDs, duplicados, referências, somas por conta, pagamentos acima do previsto e resumos. Deve oferecer reconstrução de saldo, reconstrução de resumos e correção de projeções retroativas como operações de manutenção, com relatório e backup prévio.
 
 A V2 deve acrescentar `SpendWiseSchemaV2` e stages explícitos no `SchemaMigrationPlan`. A migração recomendada é expandir primeiro, copiar dados e só remover o legado depois da equivalência validada. O backup deve ter `formatVersion`, incluir as novas entidades e aceitar versões anteriores através de adaptadores.
 
-O container atual não usa CloudKit. Se sincronização for futuramente ativada, devem ser validados índices, constraints, relações opcionais e resolução de conflitos; a documentação Apple indica que CloudKit não suporta constraints únicas nem relações não opcionais da mesma forma que o store local. A V2 não deve introduzir dependência de CloudKit nesta fase.
+O container atual não usa CloudKit. CloudKit fica fora do âmbito desta implementação. Os IDs estáveis, `operationID`, tombstones, versões e ausência de dependência de APIs CloudKit deixam a arquitetura preparada para futura sincronização; nessa altura terão de ser validados índices, constraints, relações opcionais e resolução de conflitos. A V2 não introduz dependências ou funcionalidades CloudKit.
 
 Referências Apple consultadas: [SchemaMigrationPlan](https://developer.apple.com/documentation/swiftdata/schemamigrationplan), [Index](https://developer.apple.com/documentation/swiftdata/index(_:)-74ia2), [ModelContainer](https://developer.apple.com/documentation/swiftdata/modelcontainer), [Concurrency support](https://developer.apple.com/documentation/swiftdata/concurrencysupport) e [CloudKit-compatible schema](https://developer.apple.com/documentation/swiftdata/syncing-model-data-across-a-person-s-devices#Define-a-CloudKit-compatible-schema).
 
-## 7. Decisões pendentes antes de código
+## 8. Decisões definitivas
 
-1. Confirmar se a moeda mínima é sempre a unidade monetária local e escolher `Int64` ou `Decimal`.
-2. Confirmar se CloudKit continua fora do âmbito da V2.
-3. Definir o formato exato de `occurrenceKey` e a política de edição de “esta e seguintes”.
-4. Confirmar se movimentos de crédito/poupança/planeamento que afetam uma conta devem ser sempre materializados como `AccountMovement`.
+1. Persistir dinheiro preferencialmente como `Int64` em unidades mínimas, com escala/moeda explícitas; usar `Decimal` nos cálculos intermédios, percentagens e juros.
+2. Manter CloudKit fora desta implementação, sem impedir sincronização futura.
+3. Usar identidade determinística, estável e independente de atributos editáveis para ocorrências recorrentes.
+4. Materializar sempre o mês atual, os 12 meses seguintes e períodos em falta após inatividade.
+5. Centralizar operações financeiras com `operationID`, `AccountMovement` obrigatório para efeitos em conta e uma unidade de persistência claramente definida.
+6. Persistir também saldos atuais de `CreditAccount` e `SavingAccount`, mantendo os históricos reconciliáveis.
+7. Usar resumos mensais persistidos nas análises anuais e consultas específicas para detalhes.
