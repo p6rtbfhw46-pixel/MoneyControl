@@ -1,0 +1,53 @@
+import Foundation
+import SwiftData
+
+/// Isolated V2 schema used for contract and repository tests.
+/// The production container remains on SpendWiseSchemaV1 until migration stages exist.
+enum SpendWiseSchemaV2Preview: VersionedSchema {
+    static let versionIdentifier = Schema.Version(2, 0, 0)
+
+    static var models: [any PersistentModel.Type] {
+        [
+            MonthlyPeriodV2.self,
+            RecurringTransactionV2.self,
+            MonthlyTransactionV2.self,
+            MonthlySummaryV2.self,
+            RecurrenceGenerationMarkerV2.self,
+            SpendAccountV2.self,
+            AccountMovementV2.self,
+            CreditAccountV2.self,
+            SavingAccountV2.self,
+            CreditMovementV2.self,
+            SavingMovementV2.self,
+            PlanningV2.self,
+            PlanningItemV2.self,
+            PlanningMovementV2.self,
+            PaymentHistoryEntryV2.self,
+            RecurrenceExclusionV2.self,
+            AuditLogEntryV2.self
+        ]
+    }
+}
+
+enum SpendWiseV2PreviewContainer {
+    static func makeInMemory() throws -> ModelContainer {
+        let schema = Schema(versionedSchema: SpendWiseSchemaV2Preview.self)
+        let configuration = ModelConfiguration(
+            schema: schema,
+            isStoredInMemoryOnly: true,
+            cloudKitDatabase: .none
+        )
+        return try ModelContainer(for: schema, configurations: [configuration])
+    }
+
+    /// Creates an isolated on-disk V2 store. It never references the active V1 container.
+    static func makePersistent(at url: URL) throws -> ModelContainer {
+        let schema = Schema(versionedSchema: SpendWiseSchemaV2Preview.self)
+        let configuration = ModelConfiguration(
+            schema: schema,
+            url: url,
+            cloudKitDatabase: .none
+        )
+        return try ModelContainer(for: schema, configurations: [configuration])
+    }
+}
