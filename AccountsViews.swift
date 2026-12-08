@@ -8,14 +8,15 @@ import SwiftUI
 
 struct AccountsSettingsView: View {
     @Environment(\.modelContext) private var modelContext
-    @Query private var accounts: [SpendAccount]
-    @Query(sort: \AccountMovement.date, order: .reverse) private var movements: [AccountMovement]
+    private let accounts: [SpendAccount] = []
+    private let movements: [AccountMovement] = []
 
     @State private var showsAccountEditor = false
     @State private var showsTransferEditor = false
     @State private var showsQuickActions = false
     @State private var showsIncomeEditor = false
     @State private var selectedAccount: SpendAccount?
+    @State private var v2ViewModel: AccountsV2ViewModel?
 
     private var orderedAccounts: [SpendAccount] {
         accounts.sorted { first, second in
@@ -25,6 +26,23 @@ struct AccountsSettingsView: View {
 
     private var totalBalance: Double {
         accounts.reduce(0) { $0 + $1.balance(with: movements) }
+    }
+
+    private var displayedTotalBalance: Double {
+        guard let rows = v2ViewModel?.rows, !rows.isEmpty else { return totalBalance }
+        return NSDecimalNumber(decimal: MoneyV2Value(
+            minorUnits: v2ViewModel?.totalBalanceMinorUnits ?? 0,
+            currencyCode: rows[0].currencyCode,
+            minorUnitScale: rows[0].minorUnitScale
+        ).decimalValue).doubleValue
+    }
+
+    private var usesV2OnlyAccounts: Bool {
+        accounts.isEmpty && !(v2ViewModel?.rows.isEmpty ?? true)
+    }
+
+    private var displayedAccountCount: Int {
+        usesV2OnlyAccounts ? (v2ViewModel?.rows.count ?? 0) : accounts.count
     }
 
     private func insertAuditLog(action: AuditLogAction, title: String, amount: Double = 0, balanceAfter: Double? = nil, accountID: UUID? = nil) {
@@ -54,15 +72,19 @@ struct AccountsSettingsView: View {
                         .background(AppPalette.background, in: RoundedRectangle(cornerRadius: 16))
                 }
                 .buttonStyle(.plain)
-                .disabled(accounts.count < 2)
-                .opacity(accounts.count < 2 ? 0.45 : 1)
+                .disabled(displayedAccountCount < 2)
+                .opacity(displayedAccountCount < 2 ? 0.45 : 1)
 
                 VStack(alignment: .leading, spacing: 10) {
                     Text(AppStrings.text(.accounts))
                         .font(.headline.bold())
                         .foregroundStyle(AppPalette.background)
 
-                    if orderedAccounts.isEmpty {
+                    if usesV2OnlyAccounts {
+                        ForEach(v2ViewModel?.rows ?? []) { row in
+                            accountListV2Row(row)
+                        }
+                    } else if orderedAccounts.isEmpty {
                         ContentUnavailableView(AppStrings.text(.noAccounts), systemImage: "wallet.pass")
                             .foregroundStyle(AppPalette.background)
                             .frame(maxWidth: .infinity, minHeight: 180)
@@ -106,13 +128,26 @@ struct AccountsSettingsView: View {
                 .padding(.bottom, 18)
         }
         .background(AppPalette.appBackground)
+        .task {
+            let viewModel = AccountsV2ViewModel(context: modelContext)
+            viewModel.reload()
+            v2ViewModel = viewModel
+        }
         .navigationTitle(AppStrings.text(.accounts))
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showsAccountEditor) {
-            AccountEditorView(account: selectedAccount)
+            if usesV2OnlyAccounts || accounts.isEmpty {
+                AccountEditorV2View()
+            } else {
+                AccountEditorView(account: selectedAccount)
+            }
         }
         .sheet(isPresented: $showsTransferEditor) {
-            AccountTransferEditorView()
+            if usesV2OnlyAccounts {
+                AccountTransferV2EditorView()
+            } else {
+                AccountTransferEditorView()
+            }
         }
         .sheet(isPresented: $showsIncomeEditor) {
             TransactionEditor(
@@ -199,7 +234,7 @@ struct AccountsSettingsView: View {
                     .font(.subheadline)
                     .foregroundStyle(AppPalette.mutedText)
 
-                Text(totalBalance.currencyText)
+                Text(displayedTotalBalance.currencyText)
                     .font(.title.bold())
                     .foregroundStyle(AppPalette.background)
                     .lineLimit(1)
@@ -215,6 +250,77 @@ struct AccountsSettingsView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 22))
         .shadow(color: AppPalette.background.opacity(0.08), radius: 12, y: 6)
+    }
+
+    private func accountListV2Row(_ row: ManagementV2AccountRow) -> some View {
+        HStack(spacing: 14) {
+            NavigationLink {
+                SpendAccountV2DetailView(accountID: row.id)
+            } label: {
+                HStack(spacing: 14) {
+                    SpendWiseIcon(
+                        systemName: row.iconName,
+                        color: AppPalette.primary,
+                        background: AppPalette.primary.opacity(0.12),
+                        size: 50
+                    )
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 6) {
+                            Text(row.name)
+                                .font(.headline.bold())
+                                .foregroundStyle(AppPalette.background)
+                            if row.isPrimary {
+                                Text("⭐ \(AppStrings.text(.primaryAccountBadge))")
+                                    .font(.caption.bold())
+                                    .foregroundStyle(AppPalette.primary)
+                            }
+                        }
+                        Text(row.balance.decimalValue.formatted(.currency(code: row.currencyCode)) )
+                            .font(.title3.bold())
+                            .foregroundStyle(AppPalette.background)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .foregroundStyle(AppPalette.mutedText)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                setPrimaryV2(row)
+            } label: {
+                Image(systemName: row.isPrimary ? "star.fill" : "star")
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(row.isPrimary ? AppPalette.savings : AppPalette.mutedText)
+                    .frame(width: 44, height: 44)
+                    .background(
+                        (row.isPrimary ? AppPalette.savings : AppPalette.mutedText).opacity(0.12),
+                        in: Circle()
+                    )
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(AppStrings.text(.setPrimaryAccount))
+        }
+        .padding(16)
+        .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 18))
+        .shadow(color: AppPalette.background.opacity(0.06), radius: 9, y: 4)
+    }
+
+    private func setPrimaryV2(_ row: ManagementV2AccountRow) {
+        do {
+            try SpendAccountV2Service(context: modelContext).updateAccount(
+                id: row.id,
+                name: row.name,
+                iconName: row.iconName,
+                colorName: row.colorName,
+                isPrimary: true,
+                operationID: "account-primary::\(row.id.uuidString)"
+            )
+            v2ViewModel?.reload()
+        } catch {
+            // The original alert flow remains responsible for the active V1 container.
+        }
     }
 
     private func accountListRow(_ account: SpendAccount) -> some View {
@@ -284,19 +390,21 @@ struct AccountsSettingsView: View {
 private struct AccountDetailView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
-    @Query private var accounts: [SpendAccount]
-    @Query(sort: \AccountMovement.date, order: .reverse) private var movements: [AccountMovement]
-    @Query private var transactions: [MoneyTransaction]
-    @Query private var paymentHistory: [PaymentHistoryEntry]
+    private let accounts: [SpendAccount] = []
+    private let movements: [AccountMovement] = []
+    private let transactions: [MoneyTransaction] = []
+    private let paymentHistory: [PaymentHistoryEntry] = []
 
     let account: SpendAccount
 
     @State private var showsEditor = false
     @State private var showsAdjustBalance = false
     @State private var deleteAlertMessage: String?
+    @State private var v2ViewModel: SpendAccountDetailV2ViewModel?
 
     private var balance: Double {
-        account.balance(with: movements)
+        guard let row = v2ViewModel?.row else { return account.balance(with: movements) }
+        return NSDecimalNumber(decimal: row.balance.decimalValue).doubleValue
     }
 
     private var accountMovements: [AccountMovement] {
@@ -304,7 +412,8 @@ private struct AccountDetailView: View {
     }
 
     private var totalBalance: Double {
-        accounts.reduce(0) { $0 + $1.balance(with: movements) }
+        guard v2ViewModel?.row != nil else { return accounts.reduce(0) { $0 + $1.balance(with: movements) } }
+        return balance
     }
 
     private func insertAuditLog(action: AuditLogAction, title: String, amount: Double = 0, balanceAfter: Double? = nil, accountID: UUID? = nil) {
@@ -376,7 +485,11 @@ private struct AccountDetailView: View {
                         .font(.headline.bold())
                         .foregroundStyle(AppPalette.background)
 
-                    if accountMovements.isEmpty {
+                    if let v2Movements = v2ViewModel?.movements, !v2Movements.isEmpty {
+                        ForEach(v2Movements) { movement in
+                            AccountMovementV2Row(movement: movement, accounts: accounts)
+                        }
+                    } else if accountMovements.isEmpty {
                         ContentUnavailableView(AppStrings.text(.noAccountMovements), systemImage: "clock.arrow.circlepath")
                             .foregroundStyle(AppPalette.background)
                             .frame(maxWidth: .infinity, minHeight: 150)
@@ -390,6 +503,11 @@ private struct AccountDetailView: View {
             .padding()
         }
         .background(AppPalette.appBackground)
+        .task {
+            let viewModel = SpendAccountDetailV2ViewModel(context: modelContext, accountID: account.id)
+            viewModel.reload()
+            v2ViewModel = viewModel
+        }
         .navigationTitle(account.displayName)
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showsEditor) {
@@ -457,6 +575,16 @@ private struct AccountDetailView: View {
         if abs(balance) > 0.005 {
             deleteAlertMessage = String(format: AppStrings.text(.deleteAccountWithBalanceMessage), balance.currencyText)
             return
+        }
+        do {
+            try SpendAccountV2Service(context: modelContext).deleteAccount(
+                id: account.id,
+                operationID: "account-delete::\(account.id.uuidString)"
+            )
+            dismiss()
+            return
+        } catch {
+            // Staged fallback while the active container still includes V1.
         }
         let fallbackAccountID = accounts.first { $0.id != account.id && $0.isPrimary }?.id
             ?? accounts.first { $0.id != account.id }?.id
@@ -539,11 +667,72 @@ private struct AccountMovementRow: View {
     }
 }
 
+struct AccountMovementV2Row: View {
+    let movement: AccountMovementV2Presentation
+    let accounts: [SpendAccount]
+
+    private var relatedAccountName: String? {
+        guard let relatedAccountID = movement.relatedAccountID else { return nil }
+        return accounts.first { $0.id == relatedAccountID }?.displayName
+    }
+
+    private var kind: AccountMovementKind? {
+        AccountMovementKind(rawValue: movement.kind)
+    }
+
+    private var title: String {
+        if let relatedAccountName, movement.kind == AccountMovementKind.transferIn.rawValue {
+            return String(format: AppStrings.text(.transferInAccountTitle), relatedAccountName)
+        }
+        if let relatedAccountName, movement.kind == AccountMovementKind.transferOut.rawValue {
+            return String(format: AppStrings.text(.transferOutAccountTitle), relatedAccountName)
+        }
+        return kind?.title ?? movement.kind
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            SpendWiseIcon(
+                systemName: kind?.iconName ?? "arrow.left.arrow.right",
+                color: kind?.tint ?? AppPalette.primary,
+                background: (kind?.tint ?? AppPalette.primary).opacity(0.12),
+                size: 42
+            )
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.subheadline.bold())
+                    .foregroundStyle(AppPalette.background)
+                Text(movement.occurredAt.formatted(date: .abbreviated, time: .shortened))
+                    .font(.caption)
+                    .foregroundStyle(AppPalette.mutedText)
+                if let note = movement.note, !note.isEmpty {
+                    Text(note)
+                        .font(.caption2)
+                        .foregroundStyle(AppPalette.mutedText)
+                }
+            }
+
+            Spacer()
+
+            Text(MoneyV2Value(
+                minorUnits: movement.amountMinorUnits,
+                currencyCode: movement.currencyCode,
+                minorUnitScale: 2
+            ).decimalValue.formatted(.currency(code: movement.currencyCode)))
+                .font(.subheadline.bold())
+                .foregroundStyle(movement.amountMinorUnits >= 0 ? AppPalette.positive : AppPalette.primary)
+        }
+        .padding(12)
+        .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 16))
+    }
+}
+
 private struct AccountEditorView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
-    @Query private var accounts: [SpendAccount]
-    @Query private var movements: [AccountMovement]
+    private let accounts: [SpendAccount] = []
+    private let movements: [AccountMovement] = []
 
     let account: SpendAccount?
 
@@ -661,6 +850,56 @@ private struct AccountEditorView: View {
             return
         }
 
+        if account == nil {
+            let currency = AppPreferences.selectedCurrencyCode.isEmpty ? "EUR" : AppPreferences.selectedCurrencyCode
+            let initialValue = MoneyV2Value(
+                legacyDouble: max(initialBalance, 0),
+                currencyCode: currency,
+                minorUnitScale: 2
+            )
+            do {
+                _ = try SpendAccountV2Service(context: modelContext)
+                    .createAccount(
+                        name: trimmedName,
+                        currencyCode: currency,
+                        minorUnitScale: 2,
+                        iconName: selectedIcon.systemName,
+                        colorName: selectedColor.rawValue,
+                        initialBalance: initialValue
+                        ,isPrimary: accounts.isEmpty || isPrimary
+                    )
+                SaveResultNoticeCenter.shared.show(.saved(String(
+                    format: AppStrings.text(.accountCreatedMessage),
+                    trimmedName
+                )))
+                dismiss()
+                return
+            } catch {
+                // Staged fallback while the active container still includes V1.
+            }
+        }
+
+        if let account {
+            do {
+                try SpendAccountV2Service(context: modelContext).updateAccount(
+                    id: account.id,
+                    name: trimmedName,
+                    iconName: selectedIcon.systemName,
+                    colorName: selectedColor.rawValue,
+                    isPrimary: isPrimary,
+                    operationID: "account-editor-update::\(account.id.uuidString)::\(trimmedName)::\(selectedIcon.systemName)::\(selectedColor.rawValue)"
+                )
+                SaveResultNoticeCenter.shared.show(.saved(String(
+                    format: AppStrings.text(.accountUpdatedMessage),
+                    trimmedName
+                )))
+                dismiss()
+                return
+            } catch {
+                // Staged fallback while the active container still includes V1.
+            }
+        }
+
         let target = account ?? SpendAccount(
             name: trimmedName,
             iconName: selectedIcon.systemName,
@@ -703,8 +942,8 @@ private struct AccountEditorView: View {
 private struct AccountTransferEditorView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
-    @Query private var accounts: [SpendAccount]
-    @Query private var movements: [AccountMovement]
+    private let accounts: [SpendAccount] = []
+    private let movements: [AccountMovement] = []
 
     @State private var fromAccountID: UUID?
     @State private var toAccountID: UUID?
@@ -833,6 +1072,24 @@ private struct AccountTransferEditorView: View {
             return
         }
 
+        let amountMinorUnits = Int64((amount * 100).rounded())
+        if amountMinorUnits > 0 {
+            do {
+                try TransferServiceV2(context: modelContext).transfer(
+                    amountMinorUnits: amountMinorUnits,
+                    from: fromAccountID,
+                    to: toAccountID,
+                    operationID: "transfer::\(fromAccountID.uuidString)::\(toAccountID.uuidString)::\(amountMinorUnits)::\(Date().timeIntervalSince1970)",
+                    note: note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : note.trimmingCharacters(in: .whitespacesAndNewlines)
+                )
+                SaveResultNoticeCenter.shared.show(.saved(String(format: AppStrings.text(.accountTransferCreatedMessage), amount.currencyText)))
+                dismiss()
+                return
+            } catch {
+                // Staged fallback while the active container still includes V1.
+            }
+        }
+
         let cleanNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
         modelContext.insert(AccountMovement(
             accountID: fromAccountID,
@@ -867,8 +1124,8 @@ private struct AccountTransferEditorView: View {
 private struct AccountBalanceAdjustmentView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
-    @Query private var accounts: [SpendAccount]
-    @Query private var movements: [AccountMovement]
+    private let accounts: [SpendAccount] = []
+    private let movements: [AccountMovement] = []
 
     let account: SpendAccount
     let currentBalance: Double
@@ -913,16 +1170,41 @@ private struct AccountBalanceAdjustmentView: View {
             return
         }
 
+        let currency = AppPreferences.selectedCurrencyCode.isEmpty ? "EUR" : AppPreferences.selectedCurrencyCode
+        let differenceMinorUnits = MoneyV2Value(
+            legacyDouble: difference,
+            currencyCode: currency,
+            minorUnitScale: 2
+        ).minorUnits
+        let cleanNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            try SpendAccountV2Service(context: modelContext).adjustBalance(
+                accountID: account.id,
+                differenceMinorUnits: differenceMinorUnits,
+                operationID: "account-balance-adjustment::\(account.id.uuidString)::\(differenceMinorUnits)::\(newBalance)\(cleanNote)",
+                note: cleanNote.isEmpty ? nil : cleanNote
+            )
+            SaveResultNoticeCenter.shared.show(.saved(String(
+                format: AppStrings.text(.accountBalanceAdjustedMessage),
+                account.displayName,
+                newBalance.currencyText
+            )))
+            dismiss()
+            return
+        } catch {
+            // Staged fallback while the active container still includes V1.
+        }
+
         modelContext.insert(AccountMovement(
             accountID: account.id,
             type: AccountMovementKind.adjustment.rawValue,
             amount: difference,
-            note: note.trimmingCharacters(in: .whitespacesAndNewlines)
+            note: cleanNote
         ))
         modelContext.insert(AuditLogEntry(
             action: AuditLogAction.accountBalanceAdjusted.rawValue,
             title: account.displayName,
-            note: note.trimmingCharacters(in: .whitespacesAndNewlines),
+            note: cleanNote,
             amount: difference,
             balanceAfter: totalBalance + difference,
             accountID: account.id

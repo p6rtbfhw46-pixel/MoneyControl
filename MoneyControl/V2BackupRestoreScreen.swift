@@ -25,6 +25,7 @@ struct V2BackupRestoreScreen: View {
     @State private var isExporting = false
     @State private var isImporting = false
     @State private var notice: String?
+    @State private var detectedBackupKind: SpendWiseBackupKind?
 
     var body: some View {
         NavigationStack {
@@ -43,7 +44,7 @@ struct V2BackupRestoreScreen: View {
                     }
                 }
                 Section {
-                    Text("O arranque e as operações normais usam exclusivamente o store V2. O restore valida o formato antes de substituir os dados.")
+                    Text("O fluxo normal usa apenas o store V2. O restore aceita backups V1 e V2; um backup V1 é convertido para V2 antes de substituir os dados.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -61,8 +62,13 @@ struct V2BackupRestoreScreen: View {
                 do {
                     let url = try result.get()
                     let data = try Data(contentsOf: url)
-                    try SpendWiseV2BackupService(context: modelContext).importData(data)
-                    notice = "Backup V2 restaurado. Reabra a conta corrente para atualizar os dados."
+                    let service = SpendWiseV2BackupService(context: modelContext)
+                    let kind = try service.detectBackupKind(data)
+                    try service.importData(data)
+                    detectedBackupKind = kind
+                    notice = kind == .v1Legacy
+                        ? "Backup V1 convertido e restaurado no store V2. Reabra a conta corrente para atualizar os dados."
+                        : "Backup V2 restaurado. Reabra a conta corrente para atualizar os dados."
                 } catch {
                     notice = "Não foi possível restaurar este backup: \(error)"
                 }

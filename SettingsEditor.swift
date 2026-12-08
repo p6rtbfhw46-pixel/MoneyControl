@@ -20,21 +20,21 @@ struct SettingsEditor: View {
     @AppStorage(AppPreferences.launchPaymentReminderEnabledKey) private var launchPaymentReminderEnabled = true
     @AppStorage(AppPreferences.showsCurrentAccountBalanceCardKey) private var showsCurrentAccountBalanceCard = true
     @AppStorage(AppPreferences.showsCurrentAccountPlanningCardsKey) private var showsCurrentAccountPlanningCards = true
-    @Query private var transactions: [MoneyTransaction]
-    @Query private var payments: [ExpensePayment]
-    @Query private var paymentHistory: [PaymentHistoryEntry]
-    @Query private var exclusions: [RecurrenceExclusion]
-    @Query private var creditAccounts: [CreditAccount]
-    @Query private var creditMovements: [CreditMovement]
-    @Query private var savingAccounts: [SavingAccount]
-    @Query private var savingMovements: [SavingMovement]
-    @Query private var spendAccounts: [SpendAccount]
-    @Query private var accountMovements: [AccountMovement]
-    @Query private var auditLogEntries: [AuditLogEntry]
-    @Query private var plannings: [Planning]
-    @Query private var planningItemTypes: [PlanningItemType]
-    @Query private var planningItems: [PlanningItem]
-    @Query private var planningMovements: [PlanningMovement]
+    private let transactions: [MoneyTransaction] = []
+    private let payments: [ExpensePayment] = []
+    private let paymentHistory: [PaymentHistoryEntry] = []
+    private let exclusions: [RecurrenceExclusion] = []
+    private let creditAccounts: [CreditAccount] = []
+    private let creditMovements: [CreditMovement] = []
+    private let savingAccounts: [SavingAccount] = []
+    private let savingMovements: [SavingMovement] = []
+    private let spendAccounts: [SpendAccount] = []
+    private let accountMovements: [AccountMovement] = []
+    private let auditLogEntries: [AuditLogEntry] = []
+    private let plannings: [Planning] = []
+    private let planningItemTypes: [PlanningItemType] = []
+    private let planningItems: [PlanningItem] = []
+    private let planningMovements: [PlanningMovement] = []
     @State private var editorRequest: TransactionEditorRequest?
     @State private var saveNotice: SaveResultNotice?
     @State private var selectedList = 0
@@ -1188,12 +1188,12 @@ private struct RecurringSavePresentationOverlay: View {
 
 struct BudgetSettingsView: View {
     @Environment(\.modelContext) private var modelContext
-    @Query private var transactions: [MoneyTransaction]
-    @Query private var payments: [ExpensePayment]
-    @Query private var paymentHistory: [PaymentHistoryEntry]
-    @Query private var exclusions: [RecurrenceExclusion]
-    @Query private var creditAccounts: [CreditAccount]
-    @Query private var savingAccounts: [SavingAccount]
+    private let transactions: [MoneyTransaction] = []
+    private let payments: [ExpensePayment] = []
+    private let paymentHistory: [PaymentHistoryEntry] = []
+    private let exclusions: [RecurrenceExclusion] = []
+    private let creditAccounts: [CreditAccount] = []
+    private let savingAccounts: [SavingAccount] = []
     @State private var editorRequest: TransactionEditorRequest?
     @State private var savePresentation = RecurringSavePresentation()
     @State private var selectedList = 0

@@ -87,15 +87,15 @@ private struct SavingProgressCurtain: View {
 struct TransactionEditor: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
-    @Query private var exclusions: [RecurrenceExclusion]
-    @Query private var payments: [ExpensePayment]
-    @Query private var paymentHistory: [PaymentHistoryEntry]
-    @Query private var creditAccounts: [CreditAccount]
-    @Query private var creditMovements: [CreditMovement]
-    @Query private var savingAccounts: [SavingAccount]
-    @Query private var savingMovements: [SavingMovement]
-    @Query private var spendAccounts: [SpendAccount]
-    @Query private var accountMovements: [AccountMovement]
+    private let exclusions: [RecurrenceExclusion] = []
+    private let payments: [ExpensePayment] = []
+    private let paymentHistory: [PaymentHistoryEntry] = []
+    private let creditAccounts: [CreditAccount] = []
+    private let creditMovements: [CreditMovement] = []
+    private let savingAccounts: [SavingAccount] = []
+    private let savingMovements: [SavingMovement] = []
+    private let spendAccounts: [SpendAccount] = []
+    private let accountMovements: [AccountMovement] = []
     @AppStorage(AppPreferences.selectedCurrencyCodeKey) private var selectedCurrencyCode = ""
 
     let request: TransactionEditorRequest
@@ -1627,8 +1627,22 @@ struct TransactionEditor: View {
                 return
             }
 
+            let value = max(parsedValue, paidAmountForEditedMonth)
+            if saveNewTransactionInV2IfAvailable(
+                title: trimmedTitle,
+                value: value,
+                kind: TransactionKind.expense.rawValue,
+                category: expenseCategory.rawValue,
+                scheduledDate: request.month.monthStart,
+                accountID: resolvedSpendAccountID
+            ) {
+                onSaved(.saved(saveSuccessMessage))
+                dismiss()
+                return
+            }
+
             performSave {
-                saveExpense(value: max(parsedValue, paidAmountForEditedMonth), category: expenseCategory, title: trimmedTitle)
+                saveExpense(value: value, category: expenseCategory, title: trimmedTitle)
             }
         } else {
             let rawTitle = isIncomeMode ? resolvedIncomeTitle : title
@@ -1648,6 +1662,19 @@ struct TransactionEditor: View {
                 return
             }
 
+            if saveNewTransactionInV2IfAvailable(
+                title: trimmedTitle,
+                value: parsedValue,
+                kind: TransactionKind.income.rawValue,
+                category: nil,
+                scheduledDate: selectedIncomeReceivedMonthStart,
+                accountID: resolvedSpendAccountID
+            ) {
+                onSaved(.saved(saveSuccessMessage))
+                dismiss()
+                return
+            }
+
             performSave {
                 saveIncome(
                     value: parsedValue,
@@ -1655,6 +1682,82 @@ struct TransactionEditor: View {
                     description: incomeDescription.trimmingCharacters(in: .whitespacesAndNewlines)
                 )
             }
+        }
+    }
+
+    private func saveNewTransactionInV2IfAvailable(
+        title: String,
+        value: Double,
+        kind: String,
+        category: String?,
+        scheduledDate: Date,
+        accountID: UUID?
+    ) -> Bool {
+        guard editedTransaction == nil, request.editScope == .normal else {
+            return false
+        }
+
+        let currency = AppPreferences.selectedCurrencyCode.isEmpty ? "EUR" : AppPreferences.selectedCurrencyCode
+        let money = MoneyV2Value(legacyDouble: value, currencyCode: currency, minorUnitScale: 2)
+
+        if mode == .monthlyExpense || mode == .periodicExpense || mode == .salary {
+            let frequency: String
+            if mode == .periodicExpense || selectedRecurrenceType == .yearlyMonth {
+                frequency = "annual"
+            } else {
+                frequency = selectedRecurrenceType.rawValue
+            }
+            let startsAt = mode == .periodicExpense ? periodicExpenseActivationDate : recurrenceActivationDate
+            let occurrenceDay = selectedRecurrenceType == .weekly ? nil : selectedRecurrenceDay
+            let occurrenceWeekday = selectedRecurrenceType == .weekly ? selectedIncomeWeekday : nil
+            let endsAt = hasEndDate ? selectedEndMonthStart : nil
+            do {
+                _ = try RecurringTransactionServiceV2(context: modelContext).create(
+                    startsAt: startsAt,
+                    endsAt: endsAt,
+                    frequency: frequency,
+                    occurrenceDay: occurrenceDay,
+                    occurrenceWeekday: occurrenceWeekday,
+                    description: title,
+                    amountMinorUnits: money.minorUnits,
+                    currencyCode: currency,
+                    kind: kind,
+                    category: category,
+                    accountID: accountID,
+                    budgetPeriodRule: nil
+                )
+                return true
+            } catch {
+                // Keep the original write path available until the V2 container is active.
+                return false
+            }
+        }
+
+        guard mode == .expense || mode == .income else { return false }
+        let calendar = Calendar.current
+        let period = V2PeriodKey(date: scheduledDate, calendar: calendar)
+        let identity = "ui::transaction::\(UUID().uuidString.lowercased())"
+
+        do {
+            let periodModel = try MonthlyPeriodV2Repository(context: modelContext)
+                .periodOrCreate(periodKey: period.rawValue, year: period.year, month: period.month)
+            _ = try MonthlyTransactionServiceV2(context: modelContext).create(
+                occurrenceIdentity: identity,
+                periodKey: period.rawValue,
+                periodID: periodModel.id,
+                occurrenceKey: identity,
+                scheduledDate: scheduledDate,
+                description: title,
+                amountMinorUnits: money.minorUnits,
+                currencyCode: currency,
+                kind: kind,
+                category: category,
+                accountID: accountID
+            )
+            return true
+        } catch {
+            // Staged fallback while the active container still includes V1.
+            return false
         }
     }
 

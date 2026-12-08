@@ -743,7 +743,7 @@ enum ExpenseTypeIcon {
     }
 }
 
-enum TransactionEditorMode: String {
+enum TransactionEditorMode: String, Equatable {
     case expense
     case income
     case monthlyExpense
@@ -849,6 +849,10 @@ struct TransactionEditorRequest: Identifiable {
     let initialAmount: Double?
     let initialDate: Date?
     let startsMarkedAsPaid: Bool
+    /// Stable V2 occurrence identity for the migration path. The legacy
+    /// transaction remains optional so the original editor can be replaced
+    /// without resolving V2 rows through title/date heuristics.
+    let v2TransactionID: UUID?
 
     init(
         mode: TransactionEditorMode,
@@ -861,7 +865,8 @@ struct TransactionEditorRequest: Identifiable {
         initialTitle: String? = nil,
         initialAmount: Double? = nil,
         initialDate: Date? = nil,
-        startsMarkedAsPaid: Bool = false
+        startsMarkedAsPaid: Bool = false,
+        v2TransactionID: UUID? = nil
     ) {
         self.mode = mode
         self.month = month
@@ -874,6 +879,7 @@ struct TransactionEditorRequest: Identifiable {
         self.initialAmount = initialAmount
         self.initialDate = initialDate
         self.startsMarkedAsPaid = startsMarkedAsPaid
+        self.v2TransactionID = v2TransactionID
     }
 
     init(transaction: MoneyTransaction, month: Date, editScope: TransactionEditScope = .normal) {
@@ -888,6 +894,105 @@ struct TransactionEditorRequest: Identifiable {
         self.initialAmount = nil
         self.initialDate = nil
         self.startsMarkedAsPaid = false
+        self.v2TransactionID = nil
+    }
+}
+
+/// Request used by the V2-only editor path. It intentionally contains no
+/// legacy SwiftData entity, so it remains valid when the production schema no
+/// longer registers V1 models.
+struct V2TransactionEditorRequest: Identifiable, Equatable {
+    let id: UUID
+    let transactionID: UUID?
+    let recurringTransactionID: UUID?
+    let mode: TransactionEditorMode
+    let periodKey: Int
+    let title: String
+    let amountMinorUnits: Int64
+    let currencyCode: String
+    let minorUnitScale: Int
+    let kind: String
+    let category: String?
+    let scheduledDate: Date
+    let accountID: UUID?
+    let frequency: String
+    let occurrenceDay: Int?
+    let occurrenceWeekday: Int?
+    let endsAt: Date?
+
+    init(
+        transactionID: UUID? = nil,
+        recurringTransactionID: UUID? = nil,
+        mode: TransactionEditorMode,
+        periodKey: Int,
+        title: String,
+        amountMinorUnits: Int64,
+        currencyCode: String,
+        minorUnitScale: Int,
+        kind: String,
+        category: String? = nil,
+        scheduledDate: Date,
+        accountID: UUID? = nil
+        , frequency: String = "monthly",
+        occurrenceDay: Int? = nil,
+        occurrenceWeekday: Int? = nil,
+        endsAt: Date? = nil
+    ) {
+        self.id = transactionID ?? UUID()
+        self.transactionID = transactionID
+        self.recurringTransactionID = recurringTransactionID
+        self.mode = mode
+        self.periodKey = periodKey
+        self.title = title
+        self.amountMinorUnits = amountMinorUnits
+        self.currencyCode = currencyCode
+        self.minorUnitScale = minorUnitScale
+        self.kind = kind
+        self.category = category
+        self.scheduledDate = scheduledDate
+        self.accountID = accountID
+        self.frequency = frequency
+        self.occurrenceDay = occurrenceDay
+        self.occurrenceWeekday = occurrenceWeekday
+        self.endsAt = endsAt
+    }
+}
+
+struct V2PaymentEditorRequest: Identifiable, Equatable {
+    let id = UUID()
+    let transactionID: UUID
+    let accountID: UUID
+    let operationID: String
+    let effectID: String
+    let currencyCode: String
+    let minorUnitScale: Int
+    let remainingAmountMinorUnits: Int64
+    let initialAmountMinorUnits: Int64
+    let title: String
+    let latestEffectID: String?
+
+    init(
+        transactionID: UUID,
+        accountID: UUID,
+        operationID: String,
+        effectID: String,
+        currencyCode: String,
+        minorUnitScale: Int,
+        remainingAmountMinorUnits: Int64,
+        initialAmountMinorUnits: Int64 = 0,
+        title: String,
+        latestEffectID: String? = nil
+    ) {
+        self.transactionID = transactionID
+        self.accountID = accountID
+        self.operationID = operationID
+        self.effectID = effectID
+        self.currencyCode = currencyCode
+        self.minorUnitScale = minorUnitScale
+        self.remainingAmountMinorUnits = remainingAmountMinorUnits
+        self.initialAmountMinorUnits = initialAmountMinorUnits
+        self.title = title
+        self.latestEffectID = latestEffectID
     }
 }
 

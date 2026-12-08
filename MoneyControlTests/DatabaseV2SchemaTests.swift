@@ -25,6 +25,25 @@ struct DatabaseV2SchemaTests {
     }
 
     @Test
+    func productionSchemaUsesTheCanonicalV2ModelSet() throws {
+        let schema = MoneyControlApp.makeV2Schema()
+        let configuration = ModelConfiguration(
+            schema: schema,
+            isStoredInMemoryOnly: true,
+            cloudKitDatabase: .none
+        )
+        let container = try ModelContainer(for: schema, configurations: [configuration])
+        let context = ModelContext(container)
+        let period = MonthlyPeriodV2(periodKey: 202612, year: 2026, month: 12)
+
+        context.insert(period)
+        try context.save()
+
+        #expect(SpendWiseSchemaV2.models.count == 17)
+        #expect(try context.fetch(FetchDescriptor<MonthlyPeriodV2>()).count == 1)
+    }
+
+    @Test
     func occurrenceIdentityDoesNotDependOnEditableFields() {
         let first = V2OccurrenceIdentity.occurrenceIdentity(
             stableIdentity: "recurring-1",

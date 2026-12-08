@@ -37,30 +37,14 @@ struct MoneyControlApp: App {
 
     private let appLockGracePeriod: TimeInterval = 30
 
-    @State private var modelContainerState = MoneyControlApp.makeModelContainerState()
+    @State private var modelContainerState = MoneyControlApp.makeV2ModelContainerState()
 
     private var shouldRequireUnlock: Bool {
         hasSeenOnboarding && hasCompletedInitialSetup && appLockEnabled && AppLockService.hasPIN && !isAppUnlocked
     }
 
-    private static func makeModelContainerState() -> ModelContainerLoadState {
-        let schema = Schema([
-            MoneyTransaction.self,
-            ExpensePayment.self,
-            PaymentHistoryEntry.self,
-            RecurrenceExclusion.self,
-            CreditAccount.self,
-            CreditMovement.self,
-            SavingAccount.self,
-            SavingMovement.self,
-            SpendAccount.self,
-            AccountMovement.self,
-            AuditLogEntry.self,
-            Planning.self,
-            PlanningItemType.self,
-            PlanningItem.self,
-            PlanningMovement.self,
-        ])
+    private static func makeV2ModelContainerState() -> ModelContainerLoadState {
+        let schema = makeV2Schema()
         let modelConfiguration = ModelConfiguration(
             schema: schema,
             isStoredInMemoryOnly: false,
@@ -75,6 +59,10 @@ struct MoneyControlApp: App {
         }
     }
 
+    static func makeV2Schema() -> Schema {
+        Schema(versionedSchema: SpendWiseSchemaV2.self)
+    }
+
     var body: some Scene {
         WindowGroup {
             switch modelContainerState {
@@ -83,7 +71,7 @@ struct MoneyControlApp: App {
                     .modelContainer(container)
             case .failed(let errorMessage):
                 ModelContainerErrorView(errorMessage: errorMessage) {
-                    modelContainerState = MoneyControlApp.makeModelContainerState()
+                    modelContainerState = MoneyControlApp.makeV2ModelContainerState()
                 }
                 .tint(AppPalette.primary)
                 .preferredColorScheme(.light)

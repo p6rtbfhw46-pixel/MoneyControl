@@ -16,6 +16,11 @@ struct SpendWiseV2BackupRecord: Codable, Sendable {
     let fields: [String: String]
 }
 
+enum SpendWiseBackupKind: Sendable, Equatable {
+    case v1Legacy
+    case v2
+}
+
 @MainActor
 final class SpendWiseV2BackupService {
     private let context: ModelContext
@@ -84,27 +89,47 @@ final class SpendWiseV2BackupService {
         return try encoder.encode(envelope)
     }
 
+    func detectBackupKind(_ data: Data) throws -> SpendWiseBackupKind {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+
+        if let envelope = try? decoder.decode(SpendWiseV2BackupEnvelope.self, from: data) {
+            guard envelope.format == SpendWiseV2BackupEnvelope.formatIdentifier,
+                  envelope.version == SpendWiseV2BackupEnvelope.currentVersion
+            else {
+                throw SpendWiseV2BackupError.invalidFormat
+            }
+            return .v2
+        }
+
+        if (try? decoder.decode(SpendWiseBackup.self, from: data)) != nil {
+            return .v1Legacy
+        }
+
+        throw SpendWiseV2BackupError.invalidFormat
+    }
+
     func importData(_ data: Data) throws {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
 
-        if let envelope = try? decoder.decode(SpendWiseV2BackupEnvelope.self, from: data),
-           envelope.format == SpendWiseV2BackupEnvelope.formatIdentifier,
-           envelope.version == SpendWiseV2BackupEnvelope.currentVersion {
-            try deleteAll()
-            for item in envelope.records {
-                try importRecord(item)
+        do {
+            switch try detectBackupKind(data) {
+            case .v2:
+                let envelope = try decoder.decode(SpendWiseV2BackupEnvelope.self, from: data)
+                try deleteAll()
+                for item in envelope.records {
+                    try importRecord(item)
+                }
+                try context.save()
+            case .v1Legacy:
+                let legacy = try decoder.decode(SpendWiseBackup.self, from: data)
+                try importLegacyData(legacy)
             }
-            try context.save()
-            return
+        } catch {
+            context.rollback()
+            throw error
         }
-
-        if let legacy = try? decoder.decode(SpendWiseBackup.self, from: data) {
-            try importLegacyData(legacy)
-            return
-        }
-
-        throw SpendWiseV2BackupError.invalidFormat
     }
 
     private func importRecord(_ item: SpendWiseV2BackupRecord) throws {

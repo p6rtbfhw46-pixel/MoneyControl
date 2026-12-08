@@ -1,8 +1,9 @@
 import Foundation
 import SwiftData
 
-/// Isolated V2 schema used for contract and repository tests.
-/// The production container remains on SpendWiseSchemaV1 until migration stages exist.
+/// Canonical V2 schema shared by production and isolated contract tests.
+/// V1 entities are intentionally absent; legacy backup conversion is isolated
+/// from the normal application container.
 enum SpendWiseSchemaV2Preview: VersionedSchema {
     static let versionIdentifier = Schema.Version(2, 0, 0)
 

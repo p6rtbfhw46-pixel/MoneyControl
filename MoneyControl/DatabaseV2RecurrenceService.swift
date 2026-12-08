@@ -1,0 +1,314 @@
+import Foundation
+import SwiftData
+
+struct V2PeriodKey: Sendable, Equatable {
+    let year: Int
+    let month: Int
+
+    var rawValue: Int {
+        year * 100 + month
+    }
+
+    init(date: Date, calendar: Calendar) {
+        let components = calendar.dateComponents([.year, .month], from: date)
+        self.year = components.year ?? 0
+        self.month = components.month ?? 0
+    }
+
+    init(rawValue: Int) {
+        self.year = rawValue / 100
+        self.month = rawValue % 100
+    }
+
+    var startDate: Date? {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+        return calendar.date(from: DateComponents(year: year, month: month, day: 1))
+    }
+
+    func addingMonths(_ value: Int) -> V2PeriodKey {
+        let totalMonths = year * 12 + (month - 1) + value
+        return V2PeriodKey(rawValue: (totalMonths / 12) * 100 + (totalMonths % 12) + 1)
+    }
+}
+
+@MainActor
+final class RecurrenceGenerationServiceV2 {
+    private let context: ModelContext
+    private let calendar: Calendar
+    private let markerScopeKey: String
+
+    init(
+        context: ModelContext,
+        calendar: Calendar = .autoupdatingCurrent,
+        markerScopeKey: String = "default"
+    ) {
+        self.context = context
+        self.calendar = calendar
+        self.markerScopeKey = markerScopeKey
+    }
+
+    func ensureCurrentWindow(now: Date = .now, persist: Bool = true) throws {
+        let current = V2PeriodKey(date: now, calendar: calendar)
+        let upperBound = current.addingMonths(12)
+        let marker = try generationMarker()
+
+        let firstPeriod: V2PeriodKey
+        if let lastCompleted = marker.lastCompletedPeriodKey {
+            firstPeriod = max(
+                current.rawValue,
+                V2PeriodKey(rawValue: lastCompleted).addingMonths(1).rawValue
+            ).periodKey
+        } else {
+            firstPeriod = current
+        }
+
+        guard firstPeriod.rawValue <= upperBound.rawValue else {
+            return
+        }
+
+        let recurringTransactions = try context.fetch(
+            FetchDescriptor<RecurringTransactionV2>(
+                predicate: #Predicate { $0.status == "active" }
+            )
+        )
+
+        var period = firstPeriod
+        while period.rawValue <= upperBound.rawValue {
+            let monthlyPeriod = try periodModel(for: period)
+            _ = try summaryModel(for: period, periodID: monthlyPeriod.id)
+
+            for recurringTransaction in recurringTransactions {
+                let scheduledOccurrences = scheduledDates(
+                    for: recurringTransaction,
+                    period: period
+                )
+
+                for occurrence in scheduledOccurrences {
+                    let occurrenceIdentity = V2OccurrenceIdentity.occurrenceIdentity(
+                        stableIdentity: recurringTransaction.stableIdentity,
+                        occurrenceToken: occurrence.token
+                    )
+
+                    guard try exclusion(occurrenceIdentity: occurrenceIdentity) == nil else {
+                        continue
+                    }
+                    guard try transaction(occurrenceIdentity: occurrenceIdentity) == nil else {
+                        continue
+                    }
+
+                    let transaction = MonthlyTransactionV2(
+                        occurrenceIdentity: occurrenceIdentity,
+                        periodID: monthlyPeriod.id,
+                        periodKey: period.rawValue,
+                        recurringTransactionID: recurringTransaction.id,
+                        occurrenceKey: occurrenceIdentity,
+                        revisionID: recurringTransaction.revisionID,
+                        scheduledDate: occurrence.date,
+                        descriptionText: recurringTransaction.descriptionText,
+                        scheduledAmountMinorUnits: recurringTransaction.amountMinorUnits,
+                        currencyCode: recurringTransaction.currencyCode,
+                        kind: recurringTransaction.kind,
+                        category: recurringTransaction.category,
+                        accountID: recurringTransaction.accountID
+                    )
+                    context.insert(transaction)
+                }
+            }
+
+            period = period.addingMonths(1)
+        }
+
+        marker.lastCompletedPeriodKey = upperBound.rawValue
+        marker.updatedAt = now
+        guard persist else { return }
+        do {
+            try context.save()
+        } catch {
+            context.rollback()
+            throw error
+        }
+    }
+
+    private func generationMarker() throws -> RecurrenceGenerationMarkerV2 {
+        var descriptor = FetchDescriptor<RecurrenceGenerationMarkerV2>(
+            predicate: #Predicate { $0.scopeKey == markerScopeKey }
+        )
+        descriptor.fetchLimit = 1
+
+        if let existing = try context.fetch(descriptor).first {
+            return existing
+        }
+
+        let marker = RecurrenceGenerationMarkerV2(scopeKey: markerScopeKey)
+        context.insert(marker)
+        return marker
+    }
+
+    private func periodModel(for period: V2PeriodKey) throws -> MonthlyPeriodV2 {
+        let periodKey = period.rawValue
+        var descriptor = FetchDescriptor<MonthlyPeriodV2>(
+            predicate: #Predicate { $0.periodKey == periodKey }
+        )
+        descriptor.fetchLimit = 1
+
+        if let existing = try context.fetch(descriptor).first {
+            return existing
+        }
+
+        guard let startDate = period.startDate else {
+            throw RecurrenceGenerationError.invalidPeriod(period.rawValue)
+        }
+
+        let model = MonthlyPeriodV2(
+            periodKey: period.rawValue,
+            year: period.year,
+            month: period.month,
+            now: startDate
+        )
+        context.insert(model)
+        return model
+    }
+
+    private func summaryModel(for period: V2PeriodKey, periodID: UUID) throws -> MonthlySummaryV2 {
+        let periodKey = period.rawValue
+        var descriptor = FetchDescriptor<MonthlySummaryV2>(
+            predicate: #Predicate { $0.periodKey == periodKey }
+        )
+        descriptor.fetchLimit = 1
+
+        if let existing = try context.fetch(descriptor).first {
+            return existing
+        }
+
+        let summary = MonthlySummaryV2(periodKey: period.rawValue, periodID: periodID)
+        context.insert(summary)
+        return summary
+    }
+
+    private func transaction(occurrenceIdentity: String) throws -> MonthlyTransactionV2? {
+        var descriptor = FetchDescriptor<MonthlyTransactionV2>(
+            predicate: #Predicate { $0.occurrenceIdentity == occurrenceIdentity }
+        )
+        descriptor.fetchLimit = 1
+        return try context.fetch(descriptor).first
+    }
+
+    private func exclusion(occurrenceIdentity: String) throws -> RecurrenceExclusionV2? {
+        var descriptor = FetchDescriptor<RecurrenceExclusionV2>(
+            predicate: #Predicate { $0.exclusionIdentity == occurrenceIdentity }
+        )
+        descriptor.fetchLimit = 1
+        return try context.fetch(descriptor).first
+    }
+
+    private func scheduledDates(
+        for recurrence: RecurringTransactionV2,
+        period: V2PeriodKey
+    ) -> [(date: Date, token: String)] {
+        guard let periodStart = period.startDate else {
+            return []
+        }
+
+        if let endDate = recurrence.endsAt, endDate < periodStart {
+            return []
+        }
+
+        let frequency = recurrence.frequency.lowercased()
+        let monthDistance = monthsBetween(
+            from: V2PeriodKey(date: recurrence.startsAt, calendar: calendar),
+            to: period
+        )
+
+        if frequency == "weekly" {
+            return weeklyDates(for: recurrence, period: period)
+        }
+
+        let interval: Int
+        switch frequency {
+        case "monthly":
+            interval = 1
+        case "quarterly":
+            interval = 3
+        case "semiannual", "semi-annually":
+            interval = 6
+        case "annual", "yearly":
+            interval = 12
+        default:
+            return []
+        }
+
+        guard monthDistance >= 0, monthDistance % interval == 0 else {
+            return []
+        }
+
+        guard let date = date(for: recurrence, in: period) else {
+            return []
+        }
+
+        guard date >= recurrence.startsAt else {
+            return []
+        }
+
+        return [(date, "\(period.rawValue)-\(frequency)-slot")]
+    }
+
+    private func weeklyDates(
+        for recurrence: RecurringTransactionV2,
+        period: V2PeriodKey
+    ) -> [(date: Date, token: String)] {
+        guard let periodStart = period.startDate else {
+            return []
+        }
+
+        guard let days = calendar.range(of: .day, in: .month, for: periodStart) else {
+            return []
+        }
+        let weekday = recurrence.occurrenceWeekday ?? calendar.component(.weekday, from: recurrence.startsAt)
+        var matches: [(Date, Int)] = []
+
+        for day in days {
+            guard let date = calendar.date(byAdding: .day, value: day - 1, to: periodStart) else {
+                continue
+            }
+            if calendar.component(.weekday, from: date) == weekday {
+                matches.append((date, matches.count + 1))
+            }
+        }
+
+        return matches.filter { date, _ in date >= recurrence.startsAt }.map { date, ordinal in
+            (date, "\(period.rawValue)-weekly-\(weekday)-\(ordinal)")
+        }
+    }
+
+    private func date(
+        for recurrence: RecurringTransactionV2,
+        in period: V2PeriodKey
+    ) -> Date? {
+        guard let periodStart = period.startDate else {
+            return nil
+        }
+
+        let day = recurrence.occurrenceDay
+            ?? calendar.component(.day, from: recurrence.startsAt)
+        let validDay = min(
+            day,
+            calendar.range(of: .day, in: .month, for: periodStart)?.count ?? day
+        )
+        return calendar.date(byAdding: .day, value: validDay - 1, to: periodStart)
+    }
+
+    private func monthsBetween(from start: V2PeriodKey, to end: V2PeriodKey) -> Int {
+        (end.year - start.year) * 12 + end.month - start.month
+    }
+}
+
+enum RecurrenceGenerationError: Error, Equatable {
+    case invalidPeriod(Int)
+}
+
+private extension Int {
+    var periodKey: V2PeriodKey {
+        V2PeriodKey(rawValue: self)
+    }
+}

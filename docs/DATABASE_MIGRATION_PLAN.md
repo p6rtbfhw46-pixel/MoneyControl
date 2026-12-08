@@ -1,8 +1,8 @@
 # SpendWise — Plano de migração da base de dados V2
 
-Este plano está aprovado. A V2 será a primeira arquitetura publicada; a conversão V1→V2 existe apenas para uma cópia dos dados do dispositivo pessoal de desenvolvimento. A prioridade passa a ser consolidar uma aplicação V2 funcional antes de concluir a conversão pessoal. A ordem privilegia compatibilidade, equivalência funcional, reversibilidade e uma produção sem dependências V1.
+Este plano está aprovado e é executado autonomamente nesta branch. A V2 será a primeira arquitetura publicada; a conversão V1→V2 existe apenas para uma cópia dos dados do dispositivo pessoal de desenvolvimento. A ordem privilegia compatibilidade, equivalência funcional, reversibilidade e uma produção sem dependências V1. A documentação distingue o que está apenas transferido do que está integrado e validado.
 
-Estado dos pontos 1–4: a consolidação dos contratos e serviços V2, o ambiente persistente isolado e a raiz funcional V2 estão implementados. A conta corrente V2 já está ligada a consultas por período e suporta filtros, ordenação, edição, eliminação, pagamentos e reversão. Contas, créditos e poupanças já expõem criação, transferências e movimentos V2; os detalhes/históricos completos e o fecho de planeamentos continuam a ser completados incrementalmente.
+Estado nesta branch: os contratos, modelos, serviços, repositórios e testes V2 foram transferidos, mas a inclusão nos targets Xcode, a compilação nesta integração e a ligação aos ecrãs originais ainda têm de ser confirmadas. O arranque continua baseado na aplicação original até a substituição controlada estar validada.
 
 ## Fases
 
@@ -81,9 +81,13 @@ Para a conversão única do dispositivo de desenvolvimento, a aceitação é sep
 
 Como parte da Fase 4, o contexto de repositórios V2 passou a expor consultas limitadas para contas correntes, contas de crédito, contas de poupança e planeamentos. Os repositórios de crédito, poupança e planeamento filtram sempre pelo identificador da área e aplicam limites explícitos; os movimentos não são carregados globalmente para apresentar uma área.
 
-Esta etapa já substitui o fluxo normal por views V2. A integração visual/funcional que falta está limitada a operações avançadas, detalhes e históricos; os editores V1 continuam compilados apenas até a validação funcional e a remoção prevista na Fase 9.
-### Integração V2 executada
+Esta etapa ainda não substitui o fluxo normal. Os repositórios estão disponíveis
+para reutilização, mas a integração visual/funcional dos ecrãs originais,
+incluindo leituras e escritas, permanece pendente e será validada por área.
+### Componentes disponíveis, sem declarar integração
 
-O arranque normal foi alterado para criar diretamente o store V2 isolado e a navegação principal passou para `SpendWiseV2RootView`, com conta corrente, contas, créditos, poupanças, planeamentos e backup/restore. As operações de criação, pagamento, saldo, recorrência e movimentos utilizam os serviços V2.
-
-O restore aceita o envelope nativo V2 e tenta converter o envelope V1 já existente. A conversão ocorre apenas após seleção explícita do ficheiro; não existe migração automática do store V1 durante o arranque.
+Os componentes V2 transferidos podem ser reutilizados seletivamente: schema,
+modelos monetários, repositórios, serviços de transações, pagamentos,
+recorrências, transferências, ativos, planeamentos, auditoria, integridade,
+backups e drafts de conversão. A sua presença no repositório não constitui
+inclusão num target, uso pela UI original, aprovação financeira ou equivalência.

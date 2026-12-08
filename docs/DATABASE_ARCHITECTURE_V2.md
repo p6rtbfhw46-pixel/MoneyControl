@@ -1,6 +1,6 @@
 # SpendWise — Arquitetura de persistência V2
 
-Estado: arquitetura aprovada; transição para V2 autorizada após baseline V1 parcial. Baseada na implementação observada em 2026-12-05. Foram adicionados modelos V2 paralelos, ainda não registados no container ativo; nenhum modelo legado, fórmula ou fluxo funcional foi alterado.
+Estado nesta branch: arquitetura aprovada e componentes V2 transferidos, mas a integração no target e no fluxo normal ainda não está validada. A aplicação efetiva continua a ser a original baseada em `ContentView`/schema V1 até a integração V2 ser concluída e validada. Esta distinção é obrigatória: a arquitetura descreve o destino, não um estado já entregue.
 
 ## 1. Diagnóstico da arquitetura atual
 
@@ -207,8 +207,15 @@ Referências Apple consultadas: [SchemaMigrationPlan](https://developer.apple.co
 O contexto `DatabaseV2RepositoryContext` agrega repositórios independentes para períodos, movimentos mensais, resumos, contas de despesa, crédito, poupança e planeamentos. As consultas de movimentos de crédito, poupança e planeamento recebem o identificador da entidade-pai, ordenam por data/identidade estável e aplicam `fetchLimit`. Esta fronteira impede que uma view de uma área carregue o histórico de outra.
 
 Os repositórios são usados pela camada V2 e não constituem ainda a substituição dos editores V1. A integração das views deve reutilizar o mesmo contexto e os serviços transacionais, mantendo a regra de que alterações financeiras passam por um serviço comum.
-### Estado da integração da aplicação
+### Estado da integração da aplicação nesta branch
 
-O arranque normal utiliza agora um store persistente V2 isolado em `Application Support/SpendWise/V2/SpendWiseV2.sqlite` e a raiz funcional normal é `SpendWiseV2RootView`. O ContentView/PlanningViews V1 não participam no fluxo normal da aplicação.
+Os modelos, schema, serviços, repositórios e testes V2 foram transferidos para
+esta branch, mas ainda é necessário confirmar a sua inclusão nos targets Xcode.
+`MoneyControlApp.swift` ainda usa o schema V1 e apresenta `ContentView`; as
+consultas globais e escritas V1 ainda existem no fluxo original. Portanto, não
+há ainda container V2 ativo, paridade funcional ou paridade visual validada.
 
-O restore é uma operação explícita e separada: o formato nativo V2 é validado e importado diretamente no schema V2; o envelope JSON V1 existente é detetado e convertido para entidades V2 através de `SpendWiseV2BackupService.importLegacyData`. A base antiga não é aberta nem apagada pelo arranque V2.
+`SpendWiseV2RootView` não é uma interface aceite para a integração final. A
+próxima integração deve preparar um container V2 isolado, adaptar os ecrãs
+originais por área e só trocar o arranque para V2 depois de todas as views
+alcançáveis deixarem de depender do schema V1.

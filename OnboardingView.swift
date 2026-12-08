@@ -3,7 +3,6 @@ import SwiftUI
 
 struct OnboardingView: View {
     @Environment(\.modelContext) private var modelContext
-    @Query private var accounts: [SpendAccount]
     @AppStorage(AppPreferences.selectedCurrencyCodeKey) private var currencyCode = ""
     let onFinish: () -> Void
 
@@ -80,16 +79,17 @@ struct OnboardingView: View {
         amountFocused = false
         isSaving = true
         do {
-            if accounts.isEmpty {
-                modelContext.insert(SpendAccount(
+            try SpendAccountV2Service(context: modelContext)
+                .createInitialPrimaryAccountIfNeeded(
                     name: AppStrings.text(.currentAccount),
-                    iconName: "wallet.pass.fill",
-                    colorName: SpendAccountColor.blue.rawValue,
-                    initialBalance: max(initialBalance, 0),
-                    isPrimary: true
-                ))
-            }
-            try modelContext.save()
+                    currencyCode: currencyCode.isEmpty ? "EUR" : currencyCode,
+                    minorUnitScale: 2,
+                    initialBalance: MoneyV2Value(
+                        legacyDouble: max(initialBalance, 0),
+                        currencyCode: currencyCode.isEmpty ? "EUR" : currencyCode,
+                        minorUnitScale: 2
+                    )
+                )
             onFinish()
         } catch {
             isSaving = false

@@ -4,4 +4,10 @@
    <FileRef
       location = "self:">
    </FileRef>
+   <FileRef
+      location = "group:AccountsTransferV2Editor.swift">
+   </FileRef>
+   <FileRef
+      location = "group:CreditEditorV2View.swift">
+   </FileRef>
 </Workspace>

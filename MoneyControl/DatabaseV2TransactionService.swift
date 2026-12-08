@@ -9,6 +9,52 @@ final class MonthlyTransactionServiceV2 {
         self.context = context
     }
 
+    func create(
+        occurrenceIdentity: String,
+        periodKey: Int,
+        periodID: UUID,
+        occurrenceKey: String,
+        scheduledDate: Date,
+        description: String,
+        amountMinorUnits: Int64,
+        currencyCode: String,
+        kind: String,
+        category: String? = nil,
+        accountID: UUID? = nil,
+        recurringTransactionID: UUID? = nil,
+        revisionID: String? = nil,
+        budgetPeriodKey: Int? = nil
+    ) throws -> MonthlyTransactionV2 {
+        guard amountMinorUnits > 0 else { throw MonthlyTransactionServiceV2Error.invalidAmount }
+        guard try period(periodKey: periodKey)?.id == periodID else {
+            throw MonthlyTransactionServiceV2Error.periodNotFound(periodKey)
+        }
+
+        if let existing = try transaction(occurrenceIdentity: occurrenceIdentity) {
+            return existing
+        }
+
+        let transaction = MonthlyTransactionV2(
+            occurrenceIdentity: occurrenceIdentity,
+            periodID: periodID,
+            periodKey: periodKey,
+            recurringTransactionID: recurringTransactionID,
+            occurrenceKey: occurrenceKey,
+            revisionID: revisionID,
+            scheduledDate: scheduledDate,
+            descriptionText: description,
+            scheduledAmountMinorUnits: amountMinorUnits,
+            currencyCode: currencyCode,
+            kind: kind,
+            category: category,
+            accountID: accountID,
+            budgetPeriodKey: budgetPeriodKey
+        )
+        context.insert(transaction)
+        try rebuildAndSave(periodKey: periodKey)
+        return transaction
+    }
+
     func update(
         transactionID: UUID,
         description: String,
@@ -119,6 +165,22 @@ final class MonthlyTransactionServiceV2 {
         return try context.fetch(descriptor).first
     }
 
+    private func transaction(occurrenceIdentity: String) throws -> MonthlyTransactionV2? {
+        var descriptor = FetchDescriptor<MonthlyTransactionV2>(
+            predicate: #Predicate { $0.occurrenceIdentity == occurrenceIdentity }
+        )
+        descriptor.fetchLimit = 1
+        return try context.fetch(descriptor).first
+    }
+
+    private func period(periodKey: Int) throws -> MonthlyPeriodV2? {
+        var descriptor = FetchDescriptor<MonthlyPeriodV2>(
+            predicate: #Predicate { $0.periodKey == periodKey }
+        )
+        descriptor.fetchLimit = 1
+        return try context.fetch(descriptor).first
+    }
+
     private func account(id: UUID) throws -> SpendAccountV2? {
         var descriptor = FetchDescriptor<SpendAccountV2>(predicate: #Predicate { $0.id == id })
         descriptor.fetchLimit = 1
@@ -135,6 +197,7 @@ final class MonthlyTransactionServiceV2 {
 enum MonthlyTransactionServiceV2Error: Error, Equatable {
     case invalidAmount
     case amountBelowPaidAmount
+    case periodNotFound(Int)
     case transactionNotFound(UUID)
     case paymentNotFound(String)
 }

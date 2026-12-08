@@ -10,17 +10,23 @@ import SwiftUI
 struct CreditsSettingsView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.modelContext) private var modelContext
-    @Query private var creditAccounts: [CreditAccount]
-    @Query private var creditMovements: [CreditMovement]
+    private let creditAccounts: [CreditAccount] = []
+    private let creditMovements: [CreditMovement] = []
 
     @State private var editorRequest: CreditEditorRequest?
     @State private var selectedCredit: CreditAccount?
     @State private var showsSettled = false
+    @State private var v2ViewModel: CreditAccountsV2ViewModel?
+    @State private var showsV2Editor = false
 
     private var visibleCredits: [CreditAccount] {
         creditAccounts
             .filter { showsSettled || $0.creditStatus == .active }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    private var usesV2OnlyCredits: Bool {
+        creditAccounts.isEmpty && !(v2ViewModel?.rows.isEmpty ?? true)
     }
 
     var body: some View {
@@ -30,14 +36,23 @@ struct CreditsSettingsView: View {
                     creditsHeroImage
                 }
 
-                if creditAccounts.contains(where: { $0.creditStatus == .settled }) {
+                if !usesV2OnlyCredits && creditAccounts.contains(where: { $0.creditStatus == .settled }) {
                     Toggle(CreditStrings.text(.showSettled), isOn: $showsSettled)
                         .font(.subheadline.weight(.semibold))
                         .tint(AppPalette.primary)
                         .padding(.horizontal, 4)
                 }
 
-                if visibleCredits.isEmpty {
+                if usesV2OnlyCredits {
+                    ForEach(v2ViewModel?.rows ?? []) { row in
+                        NavigationLink {
+                            CreditAccountV2DetailView(accountID: row.id)
+                        } label: {
+                            CreditV2SummaryCard(row: row)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                } else if visibleCredits.isEmpty {
                     ContentUnavailableView(
                         CreditStrings.text(.emptyTitle),
                         systemImage: "creditcard",
@@ -60,7 +75,11 @@ struct CreditsSettingsView: View {
                 }
 
                 Button {
-                    editorRequest = CreditEditorRequest()
+                    if usesV2OnlyCredits {
+                        showsV2Editor = true
+                    } else {
+                        editorRequest = CreditEditorRequest()
+                    }
                 } label: {
                     Label(CreditStrings.text(.addCredit), systemImage: "plus.circle.fill")
                         .font(.headline.weight(.semibold))
@@ -73,8 +92,16 @@ struct CreditsSettingsView: View {
             .padding()
         }
         .background(AppPalette.appBackground)
+        .task {
+            let viewModel = CreditAccountsV2ViewModel(context: modelContext)
+            viewModel.reload()
+            v2ViewModel = viewModel
+        }
         .sheet(item: $editorRequest) { request in
             CreditEditor(request: request)
+        }
+        .sheet(isPresented: $showsV2Editor) {
+            CreditEditorV2View()
         }
         .sheet(item: $selectedCredit) { credit in
             CreditDetailView(credit: credit)
@@ -179,13 +206,13 @@ struct CreditEditorRequest: Identifiable {
 private struct CreditEditor: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
-    @Query private var allMovements: [CreditMovement]
-    @Query private var spendAccounts: [SpendAccount]
-    @Query private var accountMovements: [AccountMovement]
-    @Query private var savingAccounts: [SavingAccount]
-    @Query private var savingMovements: [SavingMovement]
-    @Query private var creditAccounts: [CreditAccount]
-    @Query private var transactions: [MoneyTransaction]
+    private let allMovements: [CreditMovement] = []
+    private let spendAccounts: [SpendAccount] = []
+    private let accountMovements: [AccountMovement] = []
+    private let savingAccounts: [SavingAccount] = []
+    private let savingMovements: [SavingMovement] = []
+    private let creditAccounts: [CreditAccount] = []
+    private let transactions: [MoneyTransaction] = []
 
     let request: CreditEditorRequest
     var onDelete: (() -> Void)? = nil
@@ -433,6 +460,55 @@ private struct CreditEditor: View {
 
         let isNewCredit = request.credit == nil
         let balanceBefore = auditBalance
+
+        if isNewCredit {
+            let currency = AppPreferences.selectedCurrencyCode.isEmpty ? "EUR" : AppPreferences.selectedCurrencyCode
+            let openingBalance = MoneyV2Value(
+                legacyDouble: currentDebt,
+                currencyCode: currency,
+                minorUnitScale: 2
+            )
+            do {
+                _ = try AssetAccountServiceV2(context: modelContext).createCreditAccount(
+                    name: trimmedName,
+                    initialDebtMinorUnits: openingBalance.minorUnits,
+                    currencyCode: currency
+                )
+                SaveResultNoticeCenter.shared.show(.saved(String(
+                    format: AppStrings.text(.creditCreatedMessage),
+                    trimmedName
+                )))
+                dismiss()
+                return
+            } catch {
+                // Staged fallback while the active container still includes V1.
+            }
+        } else if let existingCredit = request.credit {
+            let currency = AppPreferences.selectedCurrencyCode.isEmpty ? "EUR" : AppPreferences.selectedCurrencyCode
+            let limitMinorUnits = creditLimit > 0
+                ? MoneyV2Value(legacyDouble: creditLimit, currencyCode: currency, minorUnitScale: 2).minorUnits
+                : nil
+            do {
+                try AssetAccountServiceV2(context: modelContext).updateCreditAccount(
+                    id: existingCredit.id,
+                    name: trimmedName,
+                    details: trimmedDetails.isEmpty ? nil : trimmedDetails,
+                    creditType: type.rawValue,
+                    creditLimitMinorUnits: limitMinorUnits,
+                    status: status.rawValue,
+                    operationID: "credit-editor-update::\(existingCredit.id.uuidString)::\(trimmedName)::\(status.rawValue)"
+                )
+                SaveResultNoticeCenter.shared.show(.saved(String(
+                    format: AppStrings.text(.creditUpdatedMessage),
+                    trimmedName
+                )))
+                dismiss()
+                return
+            } catch {
+                // Staged fallback while the active container still includes V1.
+            }
+        }
+
         let credit = request.credit ?? CreditAccount(name: trimmedName, type: type.rawValue, initialDebt: currentDebt)
         credit.name = trimmedName
         credit.details = trimmedDetails
@@ -497,12 +573,12 @@ private struct CreditEditor: View {
 struct CreditDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
-    @Query private var allMovements: [CreditMovement]
-    @Query private var spendAccounts: [SpendAccount]
-    @Query private var accountMovements: [AccountMovement]
-    @Query private var savingAccounts: [SavingAccount]
-    @Query private var savingMovements: [SavingMovement]
-    @Query private var creditAccounts: [CreditAccount]
+    private let allMovements: [CreditMovement] = []
+    private let spendAccounts: [SpendAccount] = []
+    private let accountMovements: [AccountMovement] = []
+    private let savingAccounts: [SavingAccount] = []
+    private let savingMovements: [SavingMovement] = []
+    private let creditAccounts: [CreditAccount] = []
 
     let credit: CreditAccount
 
@@ -513,13 +589,26 @@ struct CreditDetailView: View {
     @State private var selectedMovementYear = Calendar.current.component(.year, from: Date())
     @State private var selectedMovementMonth: Int? = Calendar.current.component(.month, from: Date())
     @State private var selectedCreditUsageID: String?
+    @State private var v2ViewModel: CreditDetailV2ViewModel?
 
     private var movements: [CreditMovement] { credit.movements(from: allMovements) }
-    private var balance: Double { credit.balance(with: allMovements) }
+    private var balance: Double {
+        guard let presentation = v2ViewModel?.presentation else { return credit.balance(with: allMovements) }
+        return NSDecimalNumber(decimal: MoneyV2Value(minorUnits: presentation.balanceMinorUnits, currencyCode: presentation.currencyCode, minorUnitScale: 2).decimalValue).doubleValue
+    }
     private var monthStart: Date { Date().monthStart }
-    private var monthIncrease: Double { credit.monthDebtIncrease(in: monthStart, movements: allMovements) }
-    private var monthPaid: Double { credit.monthPaid(in: monthStart, movements: allMovements) }
-    private var monthVariation: Double { credit.monthVariation(in: monthStart, movements: allMovements) }
+    private var monthIncrease: Double {
+        guard let presentation = v2ViewModel?.presentation else { return credit.monthDebtIncrease(in: monthStart, movements: allMovements) }
+        return Double(presentation.monthIncreaseMinorUnits) / 100
+    }
+    private var monthPaid: Double {
+        guard let presentation = v2ViewModel?.presentation else { return credit.monthPaid(in: monthStart, movements: allMovements) }
+        return Double(presentation.monthPaidMinorUnits) / 100
+    }
+    private var monthVariation: Double {
+        guard let presentation = v2ViewModel?.presentation else { return credit.monthVariation(in: monthStart, movements: allMovements) }
+        return Double(presentation.monthVariationMinorUnits) / 100
+    }
     private var auditBalance: Double {
         AuditSnapshot.totalBalance(
             spendAccounts: spendAccounts,
@@ -567,6 +656,11 @@ struct CreditDetailView: View {
                         Image(systemName: "ellipsis.circle")
                     }
                 }
+            }
+            .task {
+                let viewModel = CreditDetailV2ViewModel(context: modelContext, accountID: credit.id)
+                viewModel.reload()
+                v2ViewModel = viewModel
             }
             .sheet(item: $creditEditorRequest) { request in
                 CreditEditor(request: request) {
@@ -1154,12 +1248,12 @@ struct CreditMovementEditorRequest: Identifiable {
 private struct CreditMovementEditor: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
-    @Query private var spendAccounts: [SpendAccount]
-    @Query private var accountMovements: [AccountMovement]
-    @Query private var savingAccounts: [SavingAccount]
-    @Query private var savingMovements: [SavingMovement]
-    @Query private var creditAccounts: [CreditAccount]
-    @Query private var creditMovements: [CreditMovement]
+    private let spendAccounts: [SpendAccount] = []
+    private let accountMovements: [AccountMovement] = []
+    private let savingAccounts: [SavingAccount] = []
+    private let savingMovements: [SavingMovement] = []
+    private let creditAccounts: [CreditAccount] = []
+    private let creditMovements: [CreditMovement] = []
 
     let request: CreditMovementEditorRequest
 
@@ -1636,6 +1730,36 @@ private struct CreditMovementEditor: View {
         }
 
         let storedAmount = kind == .adjustment && !adjustmentIsPositive ? -amount : amount
+
+        // A standalone new movement is persisted directly in V2. Linked payments
+        // and account-impacting movements continue through their existing flow
+        // until those related editors are V2-backed as well.
+        if request.movement == nil && kind != .payment && !shouldCreateDebtIncreaseAccountEntry {
+            let currency = AppPreferences.selectedCurrencyCode.isEmpty ? "EUR" : AppPreferences.selectedCurrencyCode
+            let minorUnits = MoneyV2Value(
+                legacyDouble: kind.balanceEffect(for: storedAmount),
+                currencyCode: currency,
+                minorUnitScale: 2
+            ).minorUnits
+            do {
+                try AssetMovementServiceV2(context: modelContext).recordCreditMovement(
+                    accountID: request.credit.id,
+                    amountMinorUnits: minorUnits,
+                    kind: kind.rawValue,
+                    operationID: "credit-movement::\(request.id.uuidString)",
+                    effectID: "credit-effect::\(request.id.uuidString)",
+                    note: trimmedNote.isEmpty ? nil : trimmedNote,
+                    occurredAt: date
+                )
+                SaveResultNoticeCenter.shared.show(.saved(String(format: AppStrings.text(.creditMovementSavedMessage), kind.title)))
+                dismiss()
+                return
+            } catch {
+                // The fallback remains temporary while the production container
+                // still contains the legacy schema.
+            }
+        }
+
         let previousEffect = request.movement?.balanceEffect ?? 0
         let newEffect = kind.balanceEffect(for: storedAmount)
         let movement = request.movement ?? CreditMovement(
@@ -1819,12 +1943,12 @@ struct CurrentAccountCreditMovementRequest: Identifiable {
 struct CurrentAccountCreditMovementEditor: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
-    @Query private var creditAccounts: [CreditAccount]
-    @Query private var spendAccounts: [SpendAccount]
-    @Query private var accountMovements: [AccountMovement]
-    @Query private var savingAccounts: [SavingAccount]
-    @Query private var savingMovements: [SavingMovement]
-    @Query private var creditMovements: [CreditMovement]
+    private let creditAccounts: [CreditAccount] = []
+    private let spendAccounts: [SpendAccount] = []
+    private let accountMovements: [AccountMovement] = []
+    private let savingAccounts: [SavingAccount] = []
+    private let savingMovements: [SavingMovement] = []
+    private let creditMovements: [CreditMovement] = []
 
     let request: CurrentAccountCreditMovementRequest
 

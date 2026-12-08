@@ -49,5 +49,7 @@ struct DatabaseV2TransferServiceTests {
         let credit = movements.first { $0.effectRole == "transferCredit" }
         #expect(debit?.relatedAccountID == destination.id)
         #expect(credit?.relatedAccountID == source.id)
+        #expect(debit?.effectID == "transfer-1::debit")
+        #expect(credit?.effectID == "transfer-1::credit")
     }
 }

@@ -74,4 +74,84 @@ struct DatabaseV2PaymentServiceTests {
         #expect(summaries.first?.paidExpensesMinorUnits == 1000)
         #expect(summaries.first?.unpaidExpensesMinorUnits == 0)
     }
+
+    @Test
+    func paymentRejectsCurrencyMismatchWithoutChangingBalances() throws {
+        let container = try SpendWiseV2PreviewContainer.makeInMemory()
+        let context = ModelContext(container)
+        let account = SpendAccountV2(
+            name: "Conta EUR",
+            currencyCode: "EUR",
+            minorUnitScale: 2,
+            initialBalanceMinorUnits: 0
+        )
+        let period = MonthlyPeriodV2(periodKey: 202612, year: 2026, month: 12)
+        context.insert(account)
+        context.insert(period)
+        try context.save()
+        let transaction = try MonthlyTransactionServiceV2(context: context).create(
+            occurrenceIdentity: "currency::transaction",
+            periodKey: period.periodKey,
+            periodID: period.id,
+            occurrenceKey: "currency::transaction",
+            scheduledDate: Date(),
+            description: "Dólares",
+            amountMinorUnits: 100,
+            currencyCode: "USD",
+            kind: "expense",
+            accountID: account.id
+        )
+
+        #expect(throws: PaymentServiceV2Error.currencyMismatch("USD", "EUR")) {
+            try PaymentServiceV2(context: context).recordPayment(
+                transactionID: transaction.id,
+                accountID: account.id,
+                amountMinorUnits: 50,
+                operationID: "currency::operation",
+                effectID: "currency::effect"
+            )
+        }
+        #expect(account.currentBalanceMinorUnits == 0)
+        #expect(transaction.paidOrReceivedAmountMinorUnits == 0)
+    }
+
+    @Test
+    func reversingPaymentRestoresBalanceAndRemovesItsEffects() throws {
+        let container = try SpendWiseV2PreviewContainer.makeInMemory()
+        let context = ModelContext(container)
+        let period = MonthlyPeriodV2(periodKey: 202612, year: 2026, month: 12)
+        let account = SpendAccountV2(name: "Main", currencyCode: "EUR", minorUnitScale: 2)
+        let transaction = MonthlyTransactionV2(
+            occurrenceIdentity: "reverse::transaction",
+            periodID: period.id,
+            periodKey: period.periodKey,
+            occurrenceKey: "reverse::transaction",
+            scheduledDate: Date(),
+            descriptionText: "Expense",
+            scheduledAmountMinorUnits: 1000,
+            currencyCode: "EUR",
+            kind: "expense"
+        )
+        context.insert(period)
+        context.insert(account)
+        context.insert(transaction)
+        try context.save()
+
+        try PaymentServiceV2(context: context).recordPayment(
+            transactionID: transaction.id,
+            accountID: account.id,
+            amountMinorUnits: 400,
+            operationID: "reverse-operation",
+            effectID: "reverse-effect"
+        )
+        try MonthlyTransactionServiceV2(context: context).reversePayment(effectID: "reverse-effect")
+
+        #expect(account.currentBalanceMinorUnits == 0)
+        #expect(transaction.paidOrReceivedAmountMinorUnits == 0)
+        #expect(transaction.status == "projected")
+        #expect(try context.fetch(FetchDescriptor<AccountMovementV2>()).isEmpty)
+        #expect(try context.fetch(FetchDescriptor<PaymentHistoryEntryV2>()).isEmpty)
+        #expect(try context.fetch(FetchDescriptor<AuditLogEntryV2>()).isEmpty)
+        #expect(try context.fetch(FetchDescriptor<MonthlySummaryV2>()).first?.unpaidExpensesMinorUnits == 1000)
+    }
 }

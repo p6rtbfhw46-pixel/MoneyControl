@@ -1,9 +1,8 @@
 import SwiftUI
+import SwiftData
 
 struct AnalyticsSavingsAccountList: View {
-    let accounts: [SavingAccount]
-    let movements: [SavingMovement]
-    let currentMonth: Date
+    let accounts: [ManagementV2AssetRow]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -12,13 +11,13 @@ struct AnalyticsSavingsAccountList: View {
             } else {
                 ForEach(accounts) { saving in
                     NavigationLink {
-                        SavingDetailView(saving: saving)
+                        SavingAnalyticsV2DetailView(accountID: saving.id)
                     } label: {
                         AnalyticsRow(
-                            icon: saving.purposeIconName,
-                            title: saving.displayName,
-                            subtitle: subtitle(for: saving),
-                            value: saving.balance(with: movements).currencyText,
+                            icon: "banknote.fill",
+                            title: saving.name,
+                            subtitle: saving.details ?? SavingsStrings.text(.settingsTitle),
+                            value: moneyText(saving.balance),
                             tint: AppPalette.savings
                         )
                     }
@@ -27,26 +26,10 @@ struct AnalyticsSavingsAccountList: View {
             }
         }
     }
-
-    private func subtitle(for saving: SavingAccount) -> String {
-        let variation = saving.monthVariation(in: currentMonth, movements: movements)
-        var parts = ["\(SavingsStrings.text(.monthVariation)): \(variation.currencyText)"]
-
-        if let target = saving.targetAmount, target > 0 {
-            let balance = saving.balance(with: movements)
-            parts.append(
-                "\(SavingsStrings.text(.targetProgress)): \(assetPercentageText(balance, total: target))"
-            )
-        }
-
-        return parts.joined(separator: " · ")
-    }
 }
 
 struct AnalyticsCreditAccountList: View {
-    let accounts: [CreditAccount]
-    let movements: [CreditMovement]
-    let currentMonth: Date
+    let accounts: [ManagementV2AssetRow]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -55,13 +38,13 @@ struct AnalyticsCreditAccountList: View {
             } else {
                 ForEach(accounts) { credit in
                     NavigationLink {
-                        CreditDetailView(credit: credit)
+                        CreditAnalyticsV2DetailView(accountID: credit.id)
                     } label: {
                         AnalyticsRow(
-                            icon: credit.creditType.iconName,
-                            title: credit.displayName,
-                            subtitle: subtitle(for: credit),
-                            value: credit.balance(with: movements).currencyText,
+                            icon: "creditcard.fill",
+                            title: credit.name,
+                            subtitle: credit.details ?? CreditStrings.text(.settingsTitle),
+                            value: moneyText(credit.balance),
                             tint: AppPalette.primary
                         )
                     }
@@ -69,23 +52,6 @@ struct AnalyticsCreditAccountList: View {
                 }
             }
         }
-    }
-
-    private func subtitle(for credit: CreditAccount) -> String {
-        let balance = credit.balance(with: movements)
-        let variation = credit.monthVariation(in: currentMonth, movements: movements)
-        var parts = [
-            credit.creditType.title,
-            "\(CreditStrings.text(.monthVariation)): \(variation.currencyText)"
-        ]
-
-        if let limit = credit.creditLimit, limit > 0 {
-            parts.append(
-                "\(CreditStrings.text(.usedPercentage)): \(assetPercentageText(balance, total: limit))"
-            )
-        }
-
-        return parts.joined(separator: " · ")
     }
 }
 
@@ -100,7 +66,96 @@ private struct AnalyticsAccountEmptyState: View {
     }
 }
 
-private func assetPercentageText(_ amount: Double, total: Double) -> String {
-    guard total > 0 else { return "0%" }
-    return (amount / total).formatted(.percent.precision(.fractionLength(0)))
+private func moneyText(_ value: MoneyV2Value) -> String {
+    NSDecimalNumber(decimal: value.decimalValue).doubleValue.currencyText
+}
+
+private struct SavingAnalyticsV2DetailView: View {
+    @Environment(\.modelContext) private var modelContext
+    let accountID: UUID
+    @State private var viewModel: SavingDetailV2ViewModel?
+
+    var body: some View {
+        List {
+            if let presentation = viewModel?.presentation {
+                Section {
+                    LabeledContent("Saldo", value: moneyText(MoneyV2Value(
+                        minorUnits: presentation.balanceMinorUnits,
+                        currencyCode: presentation.currencyCode,
+                        minorUnitScale: 2
+                    )))
+                }
+
+                Section("Movimentos") {
+                    ForEach(presentation.movements) { movement in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(movement.kind)
+                            Text(movement.occurredAt.formatted(date: .abbreviated, time: .omitted))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Text(moneyText(MoneyV2Value(
+                                minorUnits: movement.amountMinorUnits,
+                                currencyCode: movement.currencyCode,
+                                minorUnitScale: 2
+                            )))
+                            .fontWeight(.semibold)
+                        }
+                    }
+                }
+            } else {
+                ProgressView()
+            }
+        }
+        .navigationTitle(viewModel?.presentation?.name ?? SavingsStrings.text(.settingsTitle))
+        .task {
+            let detail = SavingDetailV2ViewModel(context: modelContext, accountID: accountID)
+            detail.reload()
+            viewModel = detail
+        }
+    }
+}
+
+private struct CreditAnalyticsV2DetailView: View {
+    @Environment(\.modelContext) private var modelContext
+    let accountID: UUID
+    @State private var viewModel: CreditDetailV2ViewModel?
+
+    var body: some View {
+        List {
+            if let presentation = viewModel?.presentation {
+                Section {
+                    LabeledContent("Saldo", value: moneyText(MoneyV2Value(
+                        minorUnits: presentation.balanceMinorUnits,
+                        currencyCode: presentation.currencyCode,
+                        minorUnitScale: 2
+                    )))
+                }
+
+                Section("Movimentos") {
+                    ForEach(presentation.movements) { movement in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(movement.kind)
+                            Text(movement.occurredAt.formatted(date: .abbreviated, time: .omitted))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Text(moneyText(MoneyV2Value(
+                                minorUnits: movement.amountMinorUnits,
+                                currencyCode: movement.currencyCode,
+                                minorUnitScale: 2
+                            )))
+                            .fontWeight(.semibold)
+                        }
+                    }
+                }
+            } else {
+                ProgressView()
+            }
+        }
+        .navigationTitle(viewModel?.presentation?.name ?? CreditStrings.text(.settingsTitle))
+        .task {
+            let detail = CreditDetailV2ViewModel(context: modelContext, accountID: accountID)
+            detail.reload()
+            viewModel = detail
+        }
+    }
 }

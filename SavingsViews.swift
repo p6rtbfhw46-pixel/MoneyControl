@@ -10,17 +10,23 @@ import SwiftUI
 struct SavingsSettingsView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.modelContext) private var modelContext
-    @Query private var savingAccounts: [SavingAccount]
-    @Query private var savingMovements: [SavingMovement]
+    private let savingAccounts: [SavingAccount] = []
+    private let savingMovements: [SavingMovement] = []
 
     @State private var editorRequest: SavingEditorRequest?
     @State private var selectedSaving: SavingAccount?
     @State private var showsClosed = false
+    @State private var v2ViewModel: SavingAccountsV2ViewModel?
+    @State private var showsV2Editor = false
 
     private var visibleSavings: [SavingAccount] {
         savingAccounts
             .filter { showsClosed || $0.savingStatus == .active }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    private var usesV2OnlySavings: Bool {
+        savingAccounts.isEmpty && !(v2ViewModel?.rows.isEmpty ?? true)
     }
 
     var body: some View {
@@ -30,14 +36,23 @@ struct SavingsSettingsView: View {
                     savingsHeroImage
                 }
 
-                if savingAccounts.contains(where: { $0.savingStatus == .closed }) {
+                if !usesV2OnlySavings && savingAccounts.contains(where: { $0.savingStatus == .closed }) {
                     Toggle(SavingsStrings.text(.showClosed), isOn: $showsClosed)
                         .font(.subheadline.weight(.semibold))
                         .tint(AppPalette.primary)
                         .padding(.horizontal, 4)
                 }
 
-                if visibleSavings.isEmpty {
+                if usesV2OnlySavings {
+                    ForEach(v2ViewModel?.rows ?? []) { row in
+                        NavigationLink {
+                            SavingAccountV2DetailView(accountID: row.id)
+                        } label: {
+                            SavingV2SummaryCard(row: row)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                } else if visibleSavings.isEmpty {
                     ContentUnavailableView(
                         SavingsStrings.text(.emptyTitle),
                         systemImage: "leaf.circle",
@@ -60,7 +75,11 @@ struct SavingsSettingsView: View {
                 }
 
                 Button {
-                    editorRequest = SavingEditorRequest()
+                    if usesV2OnlySavings {
+                        showsV2Editor = true
+                    } else {
+                        editorRequest = SavingEditorRequest()
+                    }
                 } label: {
                     Label(SavingsStrings.text(.addSaving), systemImage: "plus.circle.fill")
                         .font(.headline.weight(.semibold))
@@ -73,8 +92,16 @@ struct SavingsSettingsView: View {
             .padding()
         }
         .background(AppPalette.appBackground)
+        .task {
+            let viewModel = SavingAccountsV2ViewModel(context: modelContext)
+            viewModel.reload()
+            v2ViewModel = viewModel
+        }
         .sheet(item: $editorRequest) { request in
             SavingEditor(request: request)
+        }
+        .sheet(isPresented: $showsV2Editor) {
+            SavingEditorV2View()
         }
         .sheet(item: $selectedSaving) { saving in
             SavingDetailView(saving: saving)
@@ -245,13 +272,13 @@ private enum SavingPurpose: CaseIterable, Identifiable {
 private struct SavingEditor: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
-    @Query private var allMovements: [SavingMovement]
-    @Query private var transactions: [MoneyTransaction]
-    @Query private var spendAccounts: [SpendAccount]
-    @Query private var accountMovements: [AccountMovement]
-    @Query private var savingAccounts: [SavingAccount]
-    @Query private var creditAccounts: [CreditAccount]
-    @Query private var creditMovements: [CreditMovement]
+    private let allMovements: [SavingMovement] = []
+    private let transactions: [MoneyTransaction] = []
+    private let spendAccounts: [SpendAccount] = []
+    private let accountMovements: [AccountMovement] = []
+    private let savingAccounts: [SavingAccount] = []
+    private let creditAccounts: [CreditAccount] = []
+    private let creditMovements: [CreditMovement] = []
 
     let request: SavingEditorRequest
     var onDelete: (() -> Void)? = nil
@@ -499,6 +526,54 @@ private struct SavingEditor: View {
 
         let isNewSaving = request.saving == nil
         let balanceBefore = auditBalance
+
+        if isNewSaving {
+            let currency = AppPreferences.selectedCurrencyCode.isEmpty ? "EUR" : AppPreferences.selectedCurrencyCode
+            let openingBalance = MoneyV2Value(
+                legacyDouble: currentSaved,
+                currencyCode: currency,
+                minorUnitScale: 2
+            )
+            do {
+                _ = try AssetAccountServiceV2(context: modelContext).createSavingAccount(
+                    name: trimmedName,
+                    initialBalanceMinorUnits: openingBalance.minorUnits,
+                    currencyCode: currency
+                )
+                SaveResultNoticeCenter.shared.show(.saved(String(
+                    format: AppStrings.text(.savingCreatedMessage),
+                    trimmedName
+                )))
+                dismiss()
+                return
+            } catch {
+                // Staged fallback while the active container still includes V1.
+            }
+        } else if let existingSaving = request.saving {
+            let currency = AppPreferences.selectedCurrencyCode.isEmpty ? "EUR" : AppPreferences.selectedCurrencyCode
+            let targetMinorUnits = targetAmount > 0
+                ? MoneyV2Value(legacyDouble: targetAmount, currencyCode: currency, minorUnitScale: 2).minorUnits
+                : nil
+            do {
+                try AssetAccountServiceV2(context: modelContext).updateSavingAccount(
+                    id: existingSaving.id,
+                    name: trimmedName,
+                    details: trimmedDetails.isEmpty ? nil : trimmedDetails,
+                    targetAmountMinorUnits: targetMinorUnits,
+                    status: status.rawValue,
+                    operationID: "saving-editor-update::\(existingSaving.id.uuidString)::\(trimmedName)::\(status.rawValue)"
+                )
+                SaveResultNoticeCenter.shared.show(.saved(String(
+                    format: AppStrings.text(.savingUpdatedMessage),
+                    trimmedName
+                )))
+                dismiss()
+                return
+            } catch {
+                // Staged fallback while the active container still includes V1.
+            }
+        }
+
         let saving = request.saving ?? SavingAccount(name: trimmedName, initialAmount: currentSaved)
         saving.name = trimmedName
         saving.details = trimmedDetails
@@ -572,25 +647,32 @@ private struct SavingEditor: View {
 struct SavingDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
-    @Query private var allMovements: [SavingMovement]
-    @Query private var transactions: [MoneyTransaction]
-    @Query private var spendAccounts: [SpendAccount]
-    @Query private var accountMovements: [AccountMovement]
-    @Query private var savingAccounts: [SavingAccount]
-    @Query private var creditAccounts: [CreditAccount]
-    @Query private var creditMovements: [CreditMovement]
+    private let allMovements: [SavingMovement] = []
+    private let transactions: [MoneyTransaction] = []
+    private let spendAccounts: [SpendAccount] = []
+    private let accountMovements: [AccountMovement] = []
+    private let savingAccounts: [SavingAccount] = []
+    private let creditAccounts: [CreditAccount] = []
+    private let creditMovements: [CreditMovement] = []
 
     let saving: SavingAccount
 
     @State private var savingEditorRequest: SavingEditorRequest?
     @State private var movementEditorRequest: SavingMovementEditorRequest?
+    @State private var v2ViewModel: SavingDetailV2ViewModel?
 
     private var movements: [SavingMovement] { saving.movements(from: allMovements) }
-    private var balance: Double { saving.balance(with: allMovements) }
+    private var balance: Double {
+        guard let presentation = v2ViewModel?.presentation else { return saving.balance(with: allMovements) }
+        return NSDecimalNumber(decimal: MoneyV2Value(minorUnits: presentation.balanceMinorUnits, currencyCode: presentation.currencyCode, minorUnitScale: 2).decimalValue).doubleValue
+    }
     private var monthStart: Date { Date().monthStart }
     private var monthDeposits: Double { saving.monthDeposits(in: monthStart, movements: allMovements) }
     private var monthWithdrawals: Double { saving.monthWithdrawals(in: monthStart, movements: allMovements) }
-    private var monthVariation: Double { saving.monthVariation(in: monthStart, movements: allMovements) }
+    private var monthVariation: Double {
+        guard let presentation = v2ViewModel?.presentation else { return saving.monthVariation(in: monthStart, movements: allMovements) }
+        return Double(presentation.monthVariationMinorUnits) / 100
+    }
     private var auditBalance: Double {
         AuditSnapshot.totalBalance(
             spendAccounts: spendAccounts,
@@ -637,6 +719,11 @@ struct SavingDetailView: View {
                         Image(systemName: "ellipsis.circle")
                     }
                 }
+            }
+            .task {
+                let viewModel = SavingDetailV2ViewModel(context: modelContext, accountID: saving.id)
+                viewModel.reload()
+                v2ViewModel = viewModel
             }
             .sheet(item: $savingEditorRequest) { request in
                 SavingEditor(request: request) {
@@ -928,13 +1015,13 @@ struct SavingMovementEditorRequest: Identifiable {
 private struct SavingMovementEditor: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
-    @Query private var allMovements: [SavingMovement]
-    @Query private var transactions: [MoneyTransaction]
-    @Query private var spendAccounts: [SpendAccount]
-    @Query private var accountMovements: [AccountMovement]
-    @Query private var savingAccounts: [SavingAccount]
-    @Query private var creditAccounts: [CreditAccount]
-    @Query private var creditMovements: [CreditMovement]
+    private let allMovements: [SavingMovement] = []
+    private let transactions: [MoneyTransaction] = []
+    private let spendAccounts: [SpendAccount] = []
+    private let accountMovements: [AccountMovement] = []
+    private let savingAccounts: [SavingAccount] = []
+    private let creditAccounts: [CreditAccount] = []
+    private let creditMovements: [CreditMovement] = []
 
     let request: SavingMovementEditorRequest
 
@@ -1183,6 +1270,32 @@ private struct SavingMovementEditor: View {
         }
 
         let trimmedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if request.movement == nil && !transferToIncome {
+            let currency = AppPreferences.selectedCurrencyCode.isEmpty ? "EUR" : AppPreferences.selectedCurrencyCode
+            let minorUnits = MoneyV2Value(
+                legacyDouble: kind.balanceEffect(for: amount),
+                currencyCode: currency,
+                minorUnitScale: 2
+            ).minorUnits
+            do {
+                try AssetMovementServiceV2(context: modelContext).recordSavingMovement(
+                    accountID: request.saving.id,
+                    amountMinorUnits: minorUnits,
+                    kind: kind.rawValue,
+                    operationID: "saving-movement::\(request.id.uuidString)",
+                    effectID: "saving-effect::\(request.id.uuidString)",
+                    note: trimmedNote.isEmpty ? nil : trimmedNote,
+                    occurredAt: date
+                )
+                SaveResultNoticeCenter.shared.show(.saved(String(format: AppStrings.text(.savingMovementSavedMessage), kind.title)))
+                dismiss()
+                return
+            } catch {
+                // Temporary fallback until the production container is V2-only.
+            }
+        }
+
         let balanceBefore = auditBalance
         let previousNetEffect = auditNetEffect(for: request.movement)
         let newNetEffect = kind == .withdrawal && transferToIncome ? 0 : kind.balanceEffect(for: amount)

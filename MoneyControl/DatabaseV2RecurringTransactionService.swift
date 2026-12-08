@@ -26,6 +26,13 @@ final class RecurringTransactionServiceV2 {
         budgetPeriodRule: String?
     ) throws -> RecurringTransactionV2 {
         guard amountMinorUnits > 0 else { throw RecurringTransactionServiceV2Error.invalidAmount }
+        try validateSchedule(
+            startsAt: startsAt,
+            endsAt: endsAt,
+            frequency: frequency,
+            occurrenceDay: occurrenceDay,
+            occurrenceWeekday: occurrenceWeekday
+        )
         let stableIdentity = "recurring::\(UUID().uuidString.lowercased())"
         let recurring = RecurringTransactionV2(
             stableIdentity: stableIdentity,
@@ -45,8 +52,9 @@ final class RecurringTransactionServiceV2 {
             budgetPeriodRule: budgetPeriodRule
         )
         context.insert(recurring)
+        try RecurrenceGenerationServiceV2(context: context, calendar: calendar)
+            .ensureCurrentWindow(persist: false)
         try save()
-        try RecurrenceGenerationServiceV2(context: context, calendar: calendar).ensureCurrentWindow()
         return recurring
     }
 
@@ -65,6 +73,13 @@ final class RecurringTransactionServiceV2 {
             throw RecurringTransactionServiceV2Error.notFound(id)
         }
         guard amountMinorUnits > 0 else { throw RecurringTransactionServiceV2Error.invalidAmount }
+        try validateSchedule(
+            startsAt: recurring.startsAt,
+            endsAt: endsAt,
+            frequency: frequency,
+            occurrenceDay: occurrenceDay,
+            occurrenceWeekday: occurrenceWeekday
+        )
 
         recurring.descriptionText = description
         recurring.amountMinorUnits = amountMinorUnits
@@ -77,8 +92,36 @@ final class RecurringTransactionServiceV2 {
         recurring.revisionID = "\(recurring.stableIdentity)::revision:\(Int(Date().timeIntervalSince1970))"
         recurring.updatedAt = .now
 
+        let now = Date()
+        let futureDescriptor = FetchDescriptor<MonthlyTransactionV2>(
+            predicate: #Predicate { transaction in
+                transaction.recurringTransactionID == id
+                    && transaction.scheduledDate > now
+                    && transaction.status == "projected"
+                    && transaction.paidOrReceivedAmountMinorUnits == 0
+                    && !transaction.isIndividuallyModified
+                    && !transaction.isExcluded
+                    && !transaction.isCancelled
+            }
+        )
+        for transaction in try context.fetch(futureDescriptor) {
+            context.delete(transaction)
+        }
+
+        let markerDescriptor = FetchDescriptor<RecurrenceGenerationMarkerV2>(
+            predicate: #Predicate { $0.scopeKey == "default" }
+        )
+        if let marker = try context.fetch(markerDescriptor).first {
+            marker.lastCompletedPeriodKey = V2PeriodKey(
+                date: now,
+                calendar: calendar
+            ).addingMonths(-1).rawValue
+            marker.updatedAt = now
+        }
+
+        try RecurrenceGenerationServiceV2(context: context, calendar: calendar)
+            .ensureCurrentWindow(persist: false)
         try save()
-        try RecurrenceGenerationServiceV2(context: context, calendar: calendar).ensureCurrentWindow()
     }
 
     func deactivate(id: UUID) throws {
@@ -87,6 +130,21 @@ final class RecurringTransactionServiceV2 {
         }
         recurring.status = "inactive"
         recurring.updatedAt = .now
+        let now = Date()
+        let descriptor = FetchDescriptor<MonthlyTransactionV2>(
+            predicate: #Predicate { transaction in
+                transaction.recurringTransactionID == id
+                    && transaction.scheduledDate > now
+                    && transaction.status == "projected"
+                    && transaction.paidOrReceivedAmountMinorUnits == 0
+                    && !transaction.isIndividuallyModified
+                    && !transaction.isExcluded
+                    && !transaction.isCancelled
+            }
+        )
+        for transaction in try context.fetch(descriptor) {
+            context.delete(transaction)
+        }
         try save()
     }
 
@@ -94,6 +152,29 @@ final class RecurringTransactionServiceV2 {
         var descriptor = FetchDescriptor<RecurringTransactionV2>(predicate: #Predicate { $0.id == id })
         descriptor.fetchLimit = 1
         return try context.fetch(descriptor).first
+    }
+
+    private func validateSchedule(
+        startsAt: Date,
+        endsAt: Date?,
+        frequency: String,
+        occurrenceDay: Int?,
+        occurrenceWeekday: Int?
+    ) throws {
+        let normalizedFrequency = frequency.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard ["weekly", "monthly", "quarterly", "semiannual", "annual"].contains(normalizedFrequency) else {
+            throw RecurringTransactionServiceV2Error.invalidFrequency
+        }
+        guard endsAt == nil || endsAt! >= startsAt else {
+            throw RecurringTransactionServiceV2Error.invalidEndDate
+        }
+        if normalizedFrequency == "weekly" {
+            guard let occurrenceWeekday, (1...7).contains(occurrenceWeekday) else {
+                throw RecurringTransactionServiceV2Error.invalidOccurrenceWeekday
+            }
+        } else if let occurrenceDay, !(1...31).contains(occurrenceDay) {
+            throw RecurringTransactionServiceV2Error.invalidOccurrenceDay
+        }
     }
 
     private func save() throws {
@@ -104,5 +185,9 @@ final class RecurringTransactionServiceV2 {
 
 enum RecurringTransactionServiceV2Error: Error, Equatable {
     case invalidAmount
+    case invalidFrequency
+    case invalidOccurrenceDay
+    case invalidOccurrenceWeekday
+    case invalidEndDate
     case notFound(UUID)
 }

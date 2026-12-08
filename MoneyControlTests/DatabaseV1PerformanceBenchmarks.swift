@@ -152,17 +152,29 @@ private final class V1BenchmarkFixture {
         self.selectedMonth = selectedMonth
         self.selectedMonthTransactionCount = selectedMonthTransactionCount
 
-        let schema = Schema(versionedSchema: SpendWiseSchemaV1.self)
+        let schema = Schema([
+            MoneyTransaction.self,
+            ExpensePayment.self,
+            PaymentHistoryEntry.self,
+            RecurrenceExclusion.self,
+            CreditAccount.self,
+            CreditMovement.self,
+            SavingAccount.self,
+            SavingMovement.self,
+            SpendAccount.self,
+            AccountMovement.self,
+            AuditLogEntry.self,
+            Planning.self,
+            PlanningItemType.self,
+            PlanningItem.self,
+            PlanningMovement.self,
+        ])
         let configuration = ModelConfiguration(
             schema: schema,
             isStoredInMemoryOnly: true,
             cloudKitDatabase: .none
         )
-        container = try ModelContainer(
-            for: schema,
-            migrationPlan: SpendWiseMigrationPlan.self,
-            configurations: [configuration]
-        )
+        container = try ModelContainer(for: schema, configurations: [configuration])
         context = ModelContext(container)
         context.autosaveEnabled = false
 

@@ -1,0 +1,249 @@
+import Foundation
+import Observation
+import SwiftData
+
+/// V2 read model for the current-account screen.
+/// It consumes only the selected period, its persisted summary, and referenced balances.
+@MainActor
+@Observable
+final class CurrentAccountV2ViewModel {
+    private let context: ModelContext
+    private let repository: CurrentAccountV2Repository
+
+    private(set) var periodKey: Int?
+    private(set) var snapshot: CurrentAccountV2Snapshot?
+    private(set) var presentation: CurrentAccountV2DisplayState?
+    private(set) var isLoading = false
+    private(set) var lastError: Error?
+
+    init(context: ModelContext) {
+        self.context = context
+        self.repository = CurrentAccountV2Repository(context: context)
+    }
+
+    func reload(
+        periodKey: Int,
+        transactionLimit: Int = 200,
+        transactionOffset: Int = 0,
+        kind: String? = nil,
+        status: String? = nil
+    ) {
+        isLoading = true
+        lastError = nil
+
+        do {
+            snapshot = try repository.load(
+                periodKey: periodKey,
+                transactionLimit: transactionLimit,
+                transactionOffset: transactionOffset,
+                kind: kind,
+                status: status
+            )
+            self.periodKey = periodKey
+            let scale = snapshot?.accountBalances.first?.minorUnitScale ?? 2
+            presentation = snapshot.map { CurrentAccountV2DisplayState(snapshot: $0, minorUnitScale: scale) }
+        } catch {
+            snapshot = nil
+            presentation = nil
+            lastError = error
+        }
+
+        isLoading = false
+    }
+
+    /// Records a payment through the V2 atomic command service and refreshes the selected period.
+    /// The caller must pass the stable V2 transaction and account identifiers.
+    @discardableResult
+    func recordPayment(
+        transactionID: UUID,
+        accountID: UUID,
+        amountMinorUnits: Int64,
+        operationID: String,
+        effectID: String,
+        occurredAt: Date = .now
+    ) -> Bool {
+        do {
+            try PaymentServiceV2(context: context).recordPayment(
+                transactionID: transactionID,
+                accountID: accountID,
+                amountMinorUnits: amountMinorUnits,
+                operationID: operationID,
+                effectID: effectID,
+                occurredAt: occurredAt
+            )
+            if let periodKey {
+                reload(periodKey: periodKey)
+            }
+            return true
+        } catch {
+            lastError = error
+            return false
+        }
+    }
+
+    @discardableResult
+    func reverseLatestPayment(transactionID: UUID, periodKey: Int) -> Bool {
+        do {
+            var descriptor = FetchDescriptor<PaymentHistoryEntryV2>(
+                predicate: #Predicate {
+                    $0.transactionID == transactionID && $0.periodKey == periodKey
+                },
+                sortBy: [SortDescriptor(\.paidAt, order: .reverse)]
+            )
+            descriptor.fetchLimit = 1
+            guard let history = try context.fetch(descriptor).first else {
+                return false
+            }
+            try MonthlyTransactionServiceV2(context: context).reversePayment(effectID: history.effectID)
+            reload(periodKey: periodKey)
+            return true
+        } catch {
+            lastError = error
+            return false
+        }
+    }
+
+    @discardableResult
+    func deleteTransaction(transactionID: UUID, periodKey: Int) -> Bool {
+        do {
+            try MonthlyTransactionServiceV2(context: context).delete(transactionID: transactionID)
+            reload(periodKey: periodKey)
+            return true
+        } catch {
+            lastError = error
+            return false
+        }
+    }
+
+    /// Updates a materialized V2 occurrence by stable UUID. The original UI
+    /// should pass this identifier from `CurrentAccountV2DisplayRow` instead
+    /// of resolving a V1 transaction by title or date.
+    @discardableResult
+    func updateTransaction(
+        transactionID: UUID,
+        description: String,
+        amountMinorUnits: Int64,
+        kind: String,
+        category: String?,
+        scheduledDate: Date,
+        accountID: UUID?
+    ) -> Bool {
+        do {
+            try MonthlyTransactionServiceV2(context: context).update(
+                transactionID: transactionID,
+                description: description,
+                amountMinorUnits: amountMinorUnits,
+                kind: kind,
+                category: category,
+                scheduledDate: scheduledDate,
+                accountID: accountID
+            )
+            if let periodKey {
+                reload(periodKey: periodKey)
+            }
+            return true
+        } catch {
+            lastError = error
+            return false
+        }
+    }
+
+    func editorRequest(transactionID: UUID) throws -> V2TransactionEditorRequest {
+        guard let snapshot = snapshot,
+              let transaction = snapshot.transactions.first(where: { $0.id == transactionID }) else {
+            throw CurrentAccountV2ViewModelError.transactionNotFound(transactionID)
+        }
+        let account = snapshot.accountBalances.first(where: { $0.id == transaction.accountID })
+        let recurring = try transaction.recurringTransactionID.flatMap { id in
+            try fetchRecurringTransaction(id: id)
+        }
+        return V2TransactionEditorRequest(
+            transactionID: recurring == nil ? transaction.id : nil,
+            recurringTransactionID: recurring?.id,
+            mode: transaction.kind.lowercased() == "income" ? .income : .expense,
+            periodKey: snapshot.periodKey,
+            title: transaction.descriptionText,
+            amountMinorUnits: transaction.scheduledAmountMinorUnits,
+            currencyCode: account?.currencyCode ?? "EUR",
+            minorUnitScale: account?.minorUnitScale ?? 2,
+            kind: transaction.kind,
+            category: transaction.category,
+            scheduledDate: transaction.scheduledDate,
+            accountID: transaction.accountID,
+            frequency: recurring?.frequency ?? "monthly",
+            occurrenceDay: recurring?.occurrenceDay,
+            occurrenceWeekday: recurring?.occurrenceWeekday,
+            endsAt: recurring?.endsAt
+        )
+    }
+
+    func paymentRequest(
+        transactionID: UUID,
+        accountID: UUID,
+        amountMinorUnits: Int64 = 0,
+        occurredAt: Date = .now
+    ) throws -> V2PaymentEditorRequest {
+        guard let snapshot = snapshot,
+              let transaction = snapshot.transactions.first(where: { $0.id == transactionID }),
+              let account = snapshot.accountBalances.first(where: { $0.id == accountID }) else {
+            throw CurrentAccountV2ViewModelError.transactionNotFound(transactionID)
+        }
+        let remaining = max(0, transaction.scheduledAmountMinorUnits - transaction.paidOrReceivedAmountMinorUnits)
+        let token = "\(transactionID.uuidString)::\(occurredAt.timeIntervalSince1970)::\(amountMinorUnits)"
+        var historyDescriptor = FetchDescriptor<PaymentHistoryEntryV2>(
+            predicate: #Predicate { $0.transactionID == transactionID },
+            sortBy: [SortDescriptor(\.paidAt, order: .reverse)]
+        )
+        historyDescriptor.fetchLimit = 1
+        let latestEffectID = try context.fetch(historyDescriptor).first?.effectID
+        return V2PaymentEditorRequest(
+            transactionID: transactionID,
+            accountID: accountID,
+            operationID: "current-account-payment::\(token)",
+            effectID: "payment::\(token)",
+            currencyCode: account.currencyCode,
+            minorUnitScale: account.minorUnitScale,
+            remainingAmountMinorUnits: remaining,
+            initialAmountMinorUnits: amountMinorUnits,
+            title: transaction.descriptionText,
+            latestEffectID: latestEffectID
+        )
+    }
+
+    private func fetchRecurringTransaction(id: UUID) throws -> RecurringTransactionV2? {
+        var descriptor = FetchDescriptor<RecurringTransactionV2>(predicate: #Predicate { $0.id == id })
+        descriptor.fetchLimit = 1
+        return try context.fetch(descriptor).first
+    }
+
+    @discardableResult
+    func excludeRecurringTransaction(transactionID: UUID, periodKey: Int, reason: String? = nil) -> Bool {
+        do {
+            var descriptor = FetchDescriptor<MonthlyTransactionV2>(
+                predicate: #Predicate {
+                    $0.id == transactionID && $0.periodKey == periodKey
+                }
+            )
+            descriptor.fetchLimit = 1
+            guard let transaction = try context.fetch(descriptor).first else {
+                return false
+            }
+            try RecurrenceExclusionServiceV2(context: context).exclude(
+                occurrenceIdentity: transaction.occurrenceIdentity,
+                periodKey: periodKey,
+                recurringTransactionID: transaction.recurringTransactionID,
+                transactionID: transaction.id,
+                reason: reason
+            )
+            reload(periodKey: periodKey)
+            return true
+        } catch {
+            lastError = error
+            return false
+        }
+    }
+}
+
+enum CurrentAccountV2ViewModelError: Error, Equatable {
+    case transactionNotFound(UUID)
+}

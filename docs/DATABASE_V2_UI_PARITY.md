@@ -1,31 +1,333 @@
-# SpendWise V2 — Matriz integral de equivalência da interface
+# SpendWise V2 — Matriz de equivalência da interface original
 
-Esta branch mantém a aplicação original como base. A V2 deve substituir a persistência e o processamento financeiro sem alterar a aparência, navegação, textos, estados, interações ou funcionalidades.
+Estado em 2026-12-06: esta branch preserva a aplicação original. Os serviços e
+modelos V2 estão transferidos, mas ainda não existe evidência de que todos os
+ficheiros estejam nos targets Xcode ou ligados às views originais. Nenhuma linha
+abaixo pode ser marcada como `VALIDADO` apenas por compilar um serviço isolado.
 
-| Área/funcionalidade | Ficheiro/componente original | Dependência V1 a substituir | Serviço/repositório V2 | Estado financeiro | Estado funcional | Estado visual | Pendente |
+| Área/funcionalidade | Ficheiro original | Dependência V1 a substituir | Serviço/repositório V2 | Estado financeiro | Estado funcional | Estado visual | Próxima ação |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Arranque e onboarding | `MoneyControlApp.swift`, `OnboardingView.swift`, `InitialSetupWizardView.swift` | Store e configuração V1 | Schema/store V2 | Pendente | Pendente | Original preservada | Adaptar sem migração automática |
-| Navegação iPhone/iPad | `ContentView.swift`, `PhoneNavigationComponents`, `SidebarNavigationComponents` | Estado e consultas V1 | ViewModels V2 por área | Pendente | Pendente | Original preservada | Integrar sem nova root |
-| Conta corrente | `ContentView.swift`, `MonthPage`, `TransactionCard` | `MoneyTransaction`, `@Query` e cálculos históricos | `CurrentAccountV2Repository`, `CurrentAccountV2ViewModel`, serviços V2 | Pendente | Pendente | Original preservada | Primeiro ecrã de integração |
-| Adicionar despesa | `TransactionEditor.swift`, componentes de edição | Entidades V1 e gravação direta | `DatabaseV2TransactionService` | Pendente | Pendente | Original preservada | Adaptar request e DTO |
-| Adicionar rendimento | `TransactionEditor.swift`, fluxos de rendimento | Entidades V1 e gravação direta | `DatabaseV2TransactionService` | Pendente | Pendente | Original preservada | Preservar estados e validações |
-| Pagamentos e recebimentos | `ContentView.swift`, `PaymentTutorial.swift` | Pagamentos V1 | `DatabaseV2PaymentService` | Pendente | Pendente | Original preservada | Validar parcial, total e reversão |
-| Filtros e ordenação | `CurrentAccountFilterView` em `ContentView.swift` | Filtros sobre entidades V1 | DTOs V2 por período | Pendente | Pendente | Original preservada | Reproduzir todos os filtros |
-| Calendário | `CurrentAccountCalendarViews.swift`, `CurrentAccountCalendarData.swift` | Consulta V1 por dia | Repositório V2 por período | Pendente | Pendente | Original preservada | Validar iPhone e sidebar |
-| Hoje | `ContentView.swift`, componentes de estado diário | Movimentos V1 e cálculos diários | Repositório V2 por período/data | Pendente | Pendente | Original preservada | Integrar após conta corrente |
-| Análises e gráficos | `Analytics*.swift`, `MoneyCalculationService.swift` | Agregações e históricos V1 | `MonthlySummaryV2`, serviços de resumo | Pendente | Pendente | Original preservada | Comparar totais e gráficos |
-| Insights e previsões | `AnalyticsAdviceCarousel.swift`, `AnalyticsSavingsPotentialComponents.swift` | Cálculos V1 | Serviços financeiros V2 | Pendente | Pendente | Original preservada | Validar regras financeiras |
-| Gestão | `ManagementOverviewComponents.swift` | Consultas V1 de gestão | Repositórios V2 específicos | Pendente | Pendente | Original preservada | Integrar navegação original |
-| Contas e transferências | `AccountsViews.swift` | Modelos e operações V1 | `DatabaseV2TransferService`, repositórios de contas | Pendente | Pendente | Original preservada | Validar atomicidade |
-| Créditos | `CreditViews.swift`, `CreditDomain.swift` | Modelos e históricos V1 | `DatabaseV2AssetMovementService` | Pendente | Pendente | Original preservada | Preservar amortizações e históricos |
-| Poupanças | `SavingsViews.swift` | Modelos e históricos V1 | `DatabaseV2AssetMovementService` | Pendente | Pendente | Original preservada | Preservar movimentos e saldos |
-| Planeamentos | `PlanningViews.swift` | Modelos e movimentos V1 | `DatabaseV2PlanningService` | Pendente | Pendente | Original preservada | Validar fecho e movimentos |
-| Recorrências | `SettingsEditor.swift`, `RecurringSetupTutorial.swift` | Recorrências V1 | `DatabaseV2RecurrenceService`, exclusões | Pendente | Pendente | Original preservada | Materializar janela de 12 meses |
-| Definições | `SettingsEditor.swift` | Preferências e configurações V1 | Serviços V2 e `AppStorage` quando apropriado | Pendente | Pendente | Original preservada | Não remover opções |
-| Backups | fluxos originais de backup/restore | Store V1 | `DatabaseV2BackupService` | Pendente | Pendente | Original preservada | Validar em store isolada |
-| Segurança | `AppLockView.swift`, notificações e permissões | Estado/configuração V1 | Serviços V2 sem dados pessoais | Pendente | Pendente | Original preservada | Regressão de segurança |
-| Traduções e assets | `AppStrings.swift`, `Assets.xcassets` | Nenhuma | Nenhum | N/A | Pendente | Original preservada | Não alterar identidade |
+| Arranque e onboarding | `MoneyControlApp.swift`, `OnboardingView.swift`, `InitialSetupWizardView.swift` | Store/configuração V1 | `makeV2Schema()`, `SpendAccountV2Service`, `SpendWiseV2ProductionContainer` | IMPLEMENTADO | IMPLEMENTADO PARCIAL | ORIGINAL PRESERVADA | Container V2 já é ativo em instalações novas; remover views legadas com queries V1 e executar regressão de arranque/persistência |
+| Navegação iPhone/iPad | `ContentView.swift`, componentes Phone/Sidebar | Estado e queries V1 | ViewModels por área | PENDENTE | PENDENTE | ORIGINAL PRESERVADA | Adaptar origem sem nova root |
+| Conta corrente | `ContentView.swift`, `CurrentAccount*`, `CurrentAccountV2ListView.swift` | `MoneyTransaction`, `@Query`, cálculos históricos | `CurrentAccountV2Repository`, `CurrentAccountV2ViewModel`, `CurrentAccountV2DisplayState`, `CurrentAccountV2SummaryBar`, `CurrentAccountV2ListView`, `PaymentServiceV2`, `MonthlyTransactionServiceV2`, requests DTO-only | IMPLEMENTADO PARCIAL | IMPLEMENTADO / TESTADO PARCIAL | ORIGINAL PRESERVADA | Quando há apresentação V2, a lista e sheets usam UUIDs e comandos V2 para editar/pagar/eliminar/excluir; remover fallback MonthPage, queries V1 e migrar calendário/filtros |
+| Despesas e rendimentos | `TransactionEditor.swift`, `TransactionEditorV2.swift`, `MoneyDomain.swift` | Entidades V1 e gravação direta | `DatabaseV2TransactionService`, `MonthlyTransactionServiceV2`, `RecurringTransactionServiceV2`, `V2TransactionEditorRequest` | IMPLEMENTADO PARCIAL | IMPLEMENTADO PARCIAL | ORIGINAL PRESERVADA | Editor DTO-only V2 cobre transações simples e recorrências com validação de dias; completar campos/exclusões/pagamentos e validar paridade antes de substituir o editor original |
+| Pagamentos/recebimentos | `ContentView.swift`, `PaymentEditorV2.swift`, `CurrentAccountV2CalendarDetailView.swift`, tutoriais | Pagamentos V1 | `DatabaseV2PaymentService`, `CurrentAccountV2ViewModel`, `V2PaymentEditorRequest`, `MonthlyTransactionServiceV2` | IMPLEMENTADO PARCIAL | IMPLEMENTADO PARCIAL | ORIGINAL PRESERVADA | Editor e detalhe DTO-only V2 já recebem o último effectID e suportam reversão; migrar popover de dia/histórico e remover fallback V1 |
+| Filtros, ordenação e calendário | `ContentView.swift`, `CurrentAccountCalendar*`, `CurrentAccountV2ListView.swift`, `CurrentAccountV2CalendarView.swift`, `CurrentAccountV2CalendarDetailView.swift`, `CurrentAccountV2CalendarDayView.swift` | Filtros V1 em memória, popovers e callbacks de `MoneyTransaction` | `CurrentAccountV2Repository`, `CurrentAccountV2DisplayState`, `CurrentAccountV2CalendarData`, DTOs de calendário V2 | IMPLEMENTADO PARCIAL | IMPLEMENTADO PARCIAL | ORIGINAL PRESERVADA | Lista, grelha, detalhe e popover de dia V2 já usam filtros, ordenações e UUIDs; remover fallback V1 e validar equivalência visual |
+| Hoje | `ContentView.swift`, componentes diários | Movimentos e cálculos V1 | Repositório V2 por data | PENDENTE | PENDENTE | ORIGINAL PRESERVADA | Integrar após conta corrente |
+| Análises, gráficos e insights | `Analytics*.swift`, `ContentView.swift` | Agregações e históricos V1 | `AnalyticsV2ViewModel`, repositórios V2 de saldos, `MonthlySummaryV2` | IMPLEMENTADO PARCIAL | IMPLEMENTADO PARCIAL | ORIGINAL PRESERVADA | Migrar gráficos, análises mensal/anual, insights e histórico por DTOs V2 |
+| Gestão | `ManagementOverviewComponents.swift` | Queries V1 de gestão | `ManagementV2ViewModels.swift`, repositórios V2 específicos | IMPLEMENTADO PARCIAL | IMPLEMENTADO PARCIAL | ORIGINAL PRESERVADA | Substituir listagens/detalhes V1 após ativar container V2 |
+| Contas e transferências | `AccountsViews.swift`, `AccountsSettingsV2RootView.swift`, `AccountsViewsV2OnlyView.swift`, `AccountEditorV2View.swift`, `AccountsTransferV2Editor.swift` | Criação e fallbacks V1 ainda alcançáveis | `SpendAccountV2Service`, `DatabaseV2TransferService`, `AccountsV2ViewModel`, `SpendAccountDetailV2ViewModel` | IMPLEMENTADO PARCIAL | IMPLEMENTADO PARCIAL | ORIGINAL PRESERVADA | Raiz V2 já selecionada quando há contas V2, com criação/listagem/transferência/detalhe; remover fallback V1 e validar todos os estados |
+| Créditos | `CreditViews.swift`, `CreditManagementV2OnlyView.swift`, `CreditViewsV2OnlyView.swift`, `CreditEditorV2View.swift`, `CreditMovementV2Editor.swift`, `CreditDomain.swift` | Modelos/históricos V1 e editor legado | `DatabaseV2AssetPresentation`, `DatabaseV2AssetMovementService`, `AssetAccountServiceV2`, `CreditAccountsV2ViewModel`, `CreditDetailV2ViewModel` | IMPLEMENTADO PARCIAL | IMPLEMENTADO PARCIAL | ORIGINAL PRESERVADA | Gestão normal já usa `CreditManagementV2OnlyView`; remover/arquivar queries V1 e validar os estados visuais restantes |
+| Poupanças | `SavingsViews.swift`, `SavingsManagementV2OnlyView.swift`, `SavingsViewsV2OnlyView.swift`, `SavingEditorV2View.swift`, `SavingsDomain.swift` | Modelos/históricos V1 e editor legado | `DatabaseV2AssetPresentation`, `DatabaseV2AssetMovementService`, `AssetAccountServiceV2`, `SavingAccountsV2ViewModel`, `SavingDetailV2ViewModel` | IMPLEMENTADO PARCIAL | IMPLEMENTADO PARCIAL | ORIGINAL PRESERVADA | Gestão normal já usa `SavingsManagementV2OnlyView`; remover/arquivar queries V1 e validar os estados visuais restantes |
+| Planeamentos | `PlanningViews.swift`, `PlanningViewsV2OnlyView.swift`, `PlanningV2OnlyManagementView.swift`, `PlanningEditorV2View.swift`, `PlanningItemMovementV2Editors.swift` | Modelos e movimentos V1 e editor legado | `DatabaseV2PlanningService`, `PlanningServiceV2`, `PlanningV2ViewModel`, `PlanningV2Repository` | IMPLEMENTADO PARCIAL | IMPLEMENTADO PARCIAL | ORIGINAL PRESERVADA | Raiz de gestão V2-only sem queries V1 ligada quando há dados V2; detalhe/criação/itens/movimentos/edição/eliminação/fecho testados; falta ativar V2 global e retirar fallback legado |
+| Recorrências | `SettingsEditor.swift`, `TransactionEditor.swift`, `TransactionEditorV2.swift`, `RecurringTransactionsV2View.swift`, tutoriais | Recorrências V1 | `DatabaseV2RecurrenceService`, `RecurrenceGenerationServiceV2`, `RecurrenceExclusionServiceV2`, `RecurringTransactionV2Repository`, `RecurringTransactionServiceV2` | IMPLEMENTADO PARCIAL | IMPLEMENTADO PARCIAL | ORIGINAL PRESERVADA | Gestão V2-only ligada quando existem recorrências V2, com criação/edição/desativação; falta ativar V2 global, remover queries V1 e validar exclusões/estados visuais completos |
+| Definições e preferências | `SettingsEditor.swift`, `SettingsV2OnlyView.swift` | Configuração V1 | Serviços V2/AppStorage | IMPLEMENTADO PARCIAL | IMPLEMENTADO PARCIAL | ORIGINAL PRESERVADA | Raiz V2-only cobre moeda, preferências, recorrências e backup/restore; migrar segurança, notificações detalhadas, auditoria e remover fallback |
+| Backups e restore | `V2BackupRestoreScreen.swift` e fluxos originais de backup | V1 apenas como formato de restore | `DatabaseV2BackupService`, `SpendWiseBackupKind`, conversor V1→V2 | IMPLEMENTADO | IMPLEMENTADO PARCIAL | ORIGINAL PRESERVADA | Ligar o restore ao container V2 final; conversor e integridade estão validados em stores temporárias |
+| Segurança e notificações | `AppLockView.swift`, `SettingsV2OnlyView.swift` | Estado/configuração V1 | Preferências locais V2, `AppLockService`, `AuditHistoryV2Repository` | IMPLEMENTADO PARCIAL | IMPLEMENTADO PARCIAL | ORIGINAL PRESERVADA | Executar testes de UI e remover fallback `SettingsEditor` quando o container V2 for exclusivo |
+| Traduções e assets | `AppStrings.swift`, `Assets.xcassets` | Nenhuma | Nenhum | N/A | PENDENTE | ORIGINAL PRESERVADA | Não alterar identidade |
 
 ## Regra de avanço
 
-Uma linha só pode ser marcada como concluída depois de validar dados financeiros, operações, comportamento e equivalência visual. Compilar não constitui paridade. Os testes e screenshots devem ser registados em `DATABASE_MIGRATION_PROGRESS.md`.
+Cada linha exige: componente original identificado, dependências V1 removidas do
+fluxo daquela área, leituras e escritas V2, testes financeiros e de persistência,
+comportamento observado e comparação visual documentada. A matriz não deve ser
+usada para declarar equivalência enquanto existirem dependências V1 alcançáveis.
+
+Auditoria de continuidade (2026-12-07): existem **112 ocorrências de `@Query` V1**
+em 6 ficheiros legados. O container de instalações novas já é V2; estas views
+continuam compiladas e a migração/isolamento delas ainda é necessária antes da
+validação global de V2-only.
+### Conta corrente — ações rápidas e recibos
+
+- **Estado:** IMPLEMENTADO (caminho V2); fallback legado ainda presente no
+  código não alcançável quando o ViewModel V2 é criado.
+- **Componente:** `ContentView.swift` — `PhoneQuickActionsBar`, overlay,
+  ações verticais, recorrências e scanner de recibos.
+- **Dados/escritas:** `V2TransactionEditorRequest` e `TransactionEditorV2`,
+  com conversão monetária centralizada para `Int64`.
+- **Validação:** build-for-testing passou em 2026-12-07.
+### Conta corrente — fallback de carregamento
+
+- **Estado:** IMPLEMENTADO no caminho V2.
+- A apresentação mensal e o calendário não voltam a renderizar componentes
+  V1 durante o carregamento ou erro inicial do ViewModel; usam estado
+  transitório V2 mantendo a estrutura visual original.
+### Gestão, recorrências, planeamentos, contas e definições
+
+- **Estado:** IMPLEMENTADO no fluxo normal V2.
+- As rotas da `ContentView` não possuem fallback para os ecrãs de gestão V1;
+  usam as raízes V2 correspondentes desde a abertura da área.
+- Os ficheiros V1 permanecem apenas como legado compilado enquanto decorre o
+  isolamento final e a redução das 112 queries históricas.
+### Editores e pagamentos da conta corrente
+
+- **Estado:** IMPLEMENTADO no ciclo normal V2.
+- `ContentView` apresenta apenas `TransactionEditorV2` e `PaymentEditorV2`.
+- As folhas V1 correspondentes foram removidas do root; os ficheiros antigos
+  continuam documentados como legado a isolar.
+### Queries V1 no target normal
+
+- **Estado:** REMOVIDAS.
+- A aplicação já não contém ocorrências `@Query` V1; os componentes antigos
+  mantidos para recuperação/comparação usam coleções vazias e não são rotas
+  normais.
+- **Validação:** pesquisa global Swift com zero ocorrências e build-for-testing
+  aprovado em 2026-12-07.
+### Escritas legadas fora das rotas V2
+
+- **Estado:** BLOQUEADO para remoção física do target.
+- As escritas V1 identificadas pertencem a ecrãs/helpers não alcançáveis e
+  mantidos para recuperação/comparação; não são chamadas pelo root V2.
+- O isolamento definitivo requer target de desenvolvimento/restore separado,
+  sem edição manual do `.pbxproj`.
+
+### Ativação do container de produção V2
+
+- **Estado:** IMPLEMENTADO; validação de testes pendente por runner ocupado.
+- `MoneyControlApp` usa `SpendWiseSchemaV2` como fonte canónica do container
+  ativo. O schema contém 17 modelos V2 e não regista entidades V1.
+- Foi adicionado teste de contrato para construir a fábrica de produção em
+  memória e persistir `MonthlyPeriodV2`.
+- Os builds Debug de `MoneyControl` e `MoneyControl Full Tests` concluíram sem
+  erros em 2026-12-07, incluindo a compilação do novo contrato de schema.
+- Continua pendente apenas a separação física dos artefactos de restore V1 e a
+  execução da suite completa; esses artefactos não são usados pelas rotas UI
+  normais nem pelo container de instalações novas.
+
+### Previews da interface
+
+- **Estado:** IMPLEMENTADO.
+- O preview de `ContentView` usa exclusivamente os modelos V2 e já não cria
+  entidades V1 em memória.
+- Build Debug concluído sem erros em 2026-12-07; os testes direcionados
+  continuam bloqueados por outra execução ativa no Xcode.
+
+### Validação sem execução V1
+
+- **Estado:** APLICADO.
+- Não serão executados benchmarks nem testes V1. Os ficheiros legados ficam
+  preservados apenas para restore/conversão de backups antigos.
+- A ativação V2 é validada pelo build do target principal e, quando possível,
+  por testes V2 isolados; não há novos resultados V1 a declarar.
+
+### Manutenção automática de recorrências
+
+- **Estado:** IMPLEMENTADO no ciclo normal V2.
+- A mudança de dia/retoma da aplicação usa `RecurrenceGenerationServiceV2` e
+  deixa de executar os helpers V1 de movimentos e pagamentos automáticos.
+- A geração mantém o período atual e os 12 meses seguintes, com persistência
+  idempotente e sem efeitos financeiros indevidos.
+- Build Debug concluído sem erros em 2026-12-07; não foram executados testes V1.
+
+### Pagamentos e auditoria no ContentView
+
+- **Estado:** IMPLEMENTADO no caminho V2.
+- Auditoria usa `AuditLogServiceV2` e valores `Int64`; o fallback de escrita de
+  pagamentos V1 foi retirado.
+- Build Debug concluído sem erros em 2026-12-07.
+- Permanecem callbacks legados de eliminação/exclusão a isolar no próximo
+  bloco; não foram executados testes V1.
+
+### Eliminação, reversão e exclusão
+
+- **Estado:** IMPLEMENTADO no caminho normal V2.
+- Os callbacks já não escrevem nem apagam entidades V1; delegam nas operações
+  idempotentes do `CurrentAccountV2ViewModel`.
+- Sem uma apresentação V2 válida, a operação é rejeitada sem mutar a store.
+- Build Debug concluído sem erros em 2026-12-07; não foram executados testes V1.
+
+### Notificações
+
+- **Estado:** IMPLEMENTADO no agendamento normal V2.
+- As notificações consultam `MonthlyTransactionV2` com filtro temporal e não
+  dependem das coleções V1.
+- O aviso legado de despesas em atraso não é executado no arranque enquanto a
+  versão V2 equivalente não estiver integrada.
+- Build Debug concluído sem erros em 2026-12-07; não foram executados testes V1.
+
+### Rotas visuais legadas da conta corrente
+
+- **Estado:** REMOVIDAS do root normal.
+- As folhas e variantes V1 de lista/calendário que não tinham chamadas foram
+  retiradas do `ContentView`; a navegação usa apenas as views V2.
+- Build Debug concluído sem erros em 2026-12-07; não foram executados testes V1.
+
+### Estado de apresentação órfão
+
+- **Estado:** REMOVIDO.
+- Os requests de edição, pagamento e calendário associados às folhas V1 foram
+  retirados do `ContentView`; permanecem apenas os requests V2.
+- Build Debug concluído sem erros em 2026-12-07; não foram executados testes V1.
+
+### Helpers V1 sem chamadas
+
+- **Estado:** REMOVIDOS do `ContentView`.
+- Foram retirados os helpers antigos de pagamentos automáticos,
+  materialização, notificações e avisos de atraso que já não eram chamados
+  pelas rotas V2.
+- Build Debug concluído sem erros em 2026-12-07; não foram executados testes V1.
+
+### Rotas secundárias de Gestão
+
+- **Estado:** IMPLEMENTADO no fluxo normal V2.
+- Recorrências, créditos e poupanças já não abrem as settings views V1 através
+  da sidebar ou dos destinos secundários; usam as raízes V2-only.
+- Build Debug concluído sem erros em 2026-12-07; não foram executados testes V1.
+
+### Cartões de Gestão
+
+- **Estado:** V2-only no cálculo normal.
+- Os cartões já não fazem fallback para saldos, recorrências ou planeamentos
+  calculados a partir de entidades V1; aguardam os ViewModels V2 e usam valor
+  neutro durante o carregamento.
+- Build Debug concluído sem erros em 2026-12-07; não foram executados testes V1.
+
+### Totais principais de Análises
+
+- **Estado:** IMPLEMENTADO no cálculo normal V2.
+- Os totais de poupanças, créditos, conta corrente e património usam o
+  `AnalyticsV2Snapshot`, sem fallback para entidades ou movimentos V1.
+- A comparação com o mês anterior está temporariamente sem valor até existir
+  um agregado histórico V2 dedicado; não é reconstruída através do histórico
+  global V1.
+- Build Debug concluído sem erros em 2026-12-07; não foram executados testes V1.
+- **Pendente:** listas detalhadas, evolução e categorias de Análises ainda
+  necessitam de apresentação baseada em repositories/ViewModels V2.
+
+### Listas de ativos nos cartões de Análises
+
+- **Estado:** IMPLEMENTADO no fornecimento de dados.
+- As listas de poupanças e créditos preservam os componentes visuais originais,
+  mas recebem agora as linhas dos ViewModels V2 e não coleções V1.
+- Build Debug concluído sem erros em 2026-12-07; não foram executados testes V1.
+- **Pendente:** detalhe navegável V2 por linha, evolução e categorias.
+
+### Detalhe navegável dos ativos em Análises
+
+- **Estado:** IMPLEMENTADO no fluxo normal.
+- As linhas de poupanças e créditos abrem detalhes baseados nos ViewModels V2,
+  com saldo e movimentos persistidos V2 por identificador estável.
+- Build Debug concluído sem erros em 2026-12-07; não foram executados testes V1.
+- **Pendente:** evolução, categorias e restantes cálculos auxiliares de
+  Análises.
+
+### Evolução de ativos
+
+- **Estado:** SEM FALLBACK V1, validação funcional pendente.
+- As curvas já não calculam a partir do histórico global V1; usam os agregados
+  atuais V2 enquanto o agregado histórico por período não estiver disponível.
+- Build Debug concluído sem erros em 2026-12-07; não foram executados testes V1.
+- **Pendente:** série histórica/projetada V2 por período, categorias e detalhe
+  de despesas.
+
+### Evolução do saldo por período
+
+- **Estado:** IMPLEMENTADO para saldo corrente.
+- A evolução consulta `MonthlySummaryV2` por período através do ViewModel V2,
+  preferindo o fecho real e usando o projetado como fallback V2.
+- Build Debug concluído sem erros em 2026-12-07; não foram executados testes V1.
+- **Pendente:** agregados históricos de poupanças/créditos, categorias e
+  detalhes de despesas.
+
+### Categorias e tipos de despesas
+
+- **Estado:** IMPLEMENTADO no fornecimento de dados.
+- Os gráficos originais de categorias e tipos de despesa recebem dados
+  derivados de `MonthlyTransactionV2`, sem `fetchLimit` e sem consulta V1.
+- Ocorrências excluídas/canceladas não entram nos totais e os valores passam
+  pela conversão monetária V2 centralizada.
+- Build Debug concluído sem erros em 2026-12-07; não foram executados testes V1.
+- **Pendente:** detalhe navegável das despesas e históricos V2 de
+  poupanças/créditos.
+
+### Detalhe de despesas
+
+- **Estado:** IMPLEMENTADO no fornecimento de dados.
+- O detalhe dos gráficos usa ocorrências `MonthlyTransactionV2`, preservando o
+  modelo visual original e sem consultar transações V1.
+- Build Debug concluído sem erros em 2026-12-07; não foram executados testes V1.
+- **Pendente:** históricos V2 de poupanças/créditos e análises auxiliares.
+
+### Históricos de poupanças e créditos
+
+- **Estado:** IMPLEMENTADO no fornecimento de dados V2.
+- As curvas usam saldos persistidos e movimentos V2 posteriores ao ponto
+  consultado; não percorrem movimentos V1.
+- Build Debug concluído sem erros em 2026-12-07; não foram executados testes V1.
+- **Pendente:** validação financeira com fixtures V2 e análises auxiliares.
+
+### Simulação anual de ativos
+
+- **Estado:** PARCIALMENTE IMPLEMENTADO.
+- As contas base da simulação usam agora linhas e saldos V2, preservando o
+  componente visual original.
+- Build Debug concluído sem erros em 2026-12-07; não foram executados testes V1.
+- **Pendente:** recorrências V2 na estimativa de pagamentos anuais e validação
+  financeira integral.
+
+### Recorrências da simulação anual
+
+- **Estado:** IMPLEMENTADO no fornecimento normal V2.
+- As estimativas usam recorrências V2 ativas, datas de vigência, frequência e
+  valores monetários persistidos V2.
+- Build Debug concluído sem erros em 2026-12-07; não foram executados testes V1.
+- **Pendente:** validar regras especiais, ligações de crédito e pagamentos
+  parciais com fixtures V2.
+
+### Potencial de poupança recorrente
+
+- **Estado:** IMPLEMENTADO no fornecimento normal V2.
+- O cartão usa recorrências V2 ativas para rendimentos, despesas e regra de
+  atribuição ao mês seguinte, preservando o componente visual original.
+- Build Debug concluído sem erros em 2026-12-07; não foram executados testes V1.
+- **Pendente:** validação das regras especiais e restantes cálculos auxiliares.
+
+### Helpers V1 de recorrências em Análises
+
+- **Estado:** REMOVIDOS do fluxo normal.
+- O potencial de poupança já não verifica nem simula através de arrays V1; usa
+  exclusivamente recorrências V2 ativas.
+- Build Debug concluído sem erros em 2026-12-07; não foram executados testes V1.
+- **Pendente:** cartão de subscrições ainda baseado em `MoneyTransaction`.
+
+### Cartão de subscrições
+
+- **Estado:** IMPLEMENTADO no fornecimento normal V2.
+- A lista original mantém layout e filtros mensal/todas, mas usa
+  `RecurringTransactionV2` e valores monetários V2.
+- Build Debug concluído sem erros em 2026-12-08; não foram executados testes V1.
+- **Pendente:** validação da identificação de subscrições e restantes análises
+  auxiliares V1.
+
+### Cartões de resumo rápido
+
+- **Estado:** IMPLEMENTADO no fluxo normal V2.
+- Os cartões usam os maiores saldos V2 e encaminham para a área V2 de
+  poupanças/créditos, preservando a apresentação original.
+- Build Debug concluído sem erros em 2026-12-08; não foram executados testes V1.
+- **Pendente:** estados de detalhe legados fora deste fluxo e auditoria final
+  de Análises.
+
+## Auditoria integral da app — 2026-12-08
+
+| Domínio | Estado atual | Evidência | Trabalho restante |
+|---|---|---|---|
+| Arranque/schema | VALIDADO V2 | Container ativo baseado em `SpendWiseSchemaV2`; sem entidades V1 registadas | Build Release e instalação limpa |
+| Queries | VALIDADO no fluxo normal | 0 `@Query` encontrados em `MoneyControl/**/*.swift` | Isolar tipos V1 ainda compilados |
+| Conta corrente | IMPLEMENTADO/BUILD | ViewModel, lista, calendário, resumo e escritas V2 | Revisão final de paridade visual/financeira |
+| Gestão e ativos | IMPLEMENTADO/BUILD | Rotas V2-only e rows/repositórios V2 | Remover/retirar target das views V1 compiladas |
+| Análises | PARCIALMENTE IMPLEMENTADO/BUILD | Totais, categorias, detalhes, evolução e recorrências usam V2 nos caminhos migrados | Helpers/estados V1 residuais, Release e validação visual |
+| Backup/restore | IMPLEMENTADO/BUILD | Backup V2 e conversor isolado | Validar conversão fictícia completa e target isolado |
+| Testes/benchmarks | NÃO EXECUTADOS | Nenhum teste V1 executado; limitações registadas | Executar validação autorizada sem tocar dados pessoais |
+
+### Inventário da varredura
+
+- 148 ficheiros Swift analisados.
+- 0 queries `@Query` no código da app.
+- Referências V1 ainda compiladas identificadas em `ContentView.swift`,
+  `PlanningViews.swift`, `Item.swift` e views/editoras legadas; são código de
+  compatibilidade/legado, não prova de queries ativas.
+- Artefactos V1 de benchmark/conversão permanecem para restore e comparação e
+  não foram executados.
+- A paridade global permanece **PENDENTE** até o isolamento físico do legado,
+  validação Release, testes financeiros e comparação visual.

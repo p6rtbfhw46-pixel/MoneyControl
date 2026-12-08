@@ -74,17 +74,19 @@ private func createCurrentAccountEntry(
 
 struct PlanningManagementView: View {
     @Environment(\.modelContext) private var modelContext
-    @Query private var plannings: [Planning]
-    @Query private var itemTypes: [PlanningItemType]
-    @Query private var planningItems: [PlanningItem]
-    @Query private var planningMovements: [PlanningMovement]
-    @Query private var accountMovements: [AccountMovement]
-    @Query private var savingMovements: [SavingMovement]
+    private let plannings: [Planning] = []
+    private let itemTypes: [PlanningItemType] = []
+    private let planningItems: [PlanningItem] = []
+    private let planningMovements: [PlanningMovement] = []
+    private let accountMovements: [AccountMovement] = []
+    private let savingMovements: [SavingMovement] = []
 
     @State private var editorRequest: PlanningEditorRequest?
     @State private var planningToDelete: Planning?
     @State private var showsDeleteConfirmation = false
     @State private var saveNotice: SaveResultNotice?
+    @State private var v2ViewModel: PlanningV2ViewModel?
+    @State private var showsV2Editor = false
 
     private var orderedPlannings: [Planning] {
         plannings.sorted { first, second in
@@ -98,6 +100,10 @@ struct PlanningManagementView: View {
         }
     }
 
+    private var usesV2OnlyPlanning: Bool {
+        plannings.isEmpty && !(v2ViewModel?.rows.isEmpty ?? true)
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
@@ -109,7 +115,12 @@ struct PlanningManagementView: View {
                     .shadow(color: AppPalette.background.opacity(0.10), radius: 12, y: 6)
                     .accessibilityLabel(AppStrings.text(.planningBannerTitle))
 
-                if orderedPlannings.isEmpty {
+                if usesV2OnlyPlanning {
+                    ForEach(v2ViewModel?.rows ?? []) { row in
+                        NavigationLink { PlanningV2DetailView(planningID: row.id) } label: { PlanningV2SummaryCard(row: row) }
+                            .buttonStyle(.plain)
+                    }
+                } else if orderedPlannings.isEmpty {
                     PlanningEmptyState()
                 } else {
                     PlanningListSection(
@@ -130,12 +141,18 @@ struct PlanningManagementView: View {
             .padding(16)
         }
         .background(AppPalette.appBackground)
+        .task {
+            let viewModel = PlanningV2ViewModel(context: modelContext)
+            viewModel.reload()
+            v2ViewModel = viewModel
+        }
         .navigationTitle(AppStrings.text(.planning))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
-                    editorRequest = PlanningEditorRequest()
+                    if usesV2OnlyPlanning { showsV2Editor = true }
+                    else { editorRequest = PlanningEditorRequest() }
                 } label: {
                     Image(systemName: "plus")
                         .font(.headline)
@@ -148,6 +165,7 @@ struct PlanningManagementView: View {
                 savePlanning(draft)
             }
         }
+        .sheet(isPresented: $showsV2Editor) { PlanningEditorV2View() }
         .saveResultAlert($saveNotice)
         .alert(planningText("Eliminar planeamento?", "Delete planning?"), isPresented: $showsDeleteConfirmation) {
             Button(AppStrings.text(.cancel), role: .cancel) {
@@ -177,6 +195,24 @@ struct PlanningManagementView: View {
             planning.planningStatus = draft.status
             SaveResultNoticeCenter.shared.show(.saved(String(format: AppStrings.text(.planningUpdatedMessage), draft.name)))
         } else {
+            let currency = AppPreferences.selectedCurrencyCode.isEmpty ? "EUR" : AppPreferences.selectedCurrencyCode
+            let targetAmount = MoneyV2Value(
+                legacyDouble: max(draft.totalBudget, 0),
+                currencyCode: currency,
+                minorUnitScale: 2
+            )
+            do {
+                _ = try PlanningServiceV2(context: modelContext).createPlanning(
+                    name: draft.name,
+                    currencyCode: currency,
+                    targetAmountMinorUnits: targetAmount.minorUnits
+                )
+                SaveResultNoticeCenter.shared.show(.saved(String(format: AppStrings.text(.planningCreatedMessage), draft.name)))
+                return
+            } catch {
+                // Staged fallback while the active container still includes V1.
+            }
+
             let planning = Planning(
                 name: draft.name,
                 type: draft.type.rawValue,
@@ -457,13 +493,13 @@ private struct PlanningRow: View {
 struct PlanningDetailView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
-    @Query private var allItemTypes: [PlanningItemType]
-    @Query private var allItems: [PlanningItem]
-    @Query private var allMovements: [PlanningMovement]
-    @Query private var spendAccounts: [SpendAccount]
-    @Query private var accountMovements: [AccountMovement]
-    @Query private var savingAccounts: [SavingAccount]
-    @Query private var savingMovements: [SavingMovement]
+    private let allItemTypes: [PlanningItemType] = []
+    private let allItems: [PlanningItem] = []
+    private let allMovements: [PlanningMovement] = []
+    private let spendAccounts: [SpendAccount] = []
+    private let accountMovements: [AccountMovement] = []
+    private let savingAccounts: [SavingAccount] = []
+    private let savingMovements: [SavingMovement] = []
 
     let planning: Planning
 
@@ -1311,13 +1347,13 @@ private struct PlanningItemTypeRow: View {
 struct PlanningItemDetailView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
-    @Query private var plannings: [Planning]
-    @Query private var allItems: [PlanningItem]
-    @Query private var allMovements: [PlanningMovement]
-    @Query private var spendAccounts: [SpendAccount]
-    @Query private var accountMovements: [AccountMovement]
-    @Query private var savingAccounts: [SavingAccount]
-    @Query private var savingMovements: [SavingMovement]
+    private let plannings: [Planning] = []
+    private let allItems: [PlanningItem] = []
+    private let allMovements: [PlanningMovement] = []
+    private let spendAccounts: [SpendAccount] = []
+    private let accountMovements: [AccountMovement] = []
+    private let savingAccounts: [SavingAccount] = []
+    private let savingMovements: [SavingMovement] = []
 
     let item: PlanningItem
 
