@@ -1633,27 +1633,30 @@ struct ContentView: View {
         MoneyCalculationService.normalized(value)
     }
 
-    private func filteredTransactions(in month: Date) -> [MoneyTransaction] {
-        let receivedIncomeKeys = receivedIncomeKeys
-        return calculator
+    private func filteredTransactions(in month: Date, using scopedCalculator: MoneyCalculationService? = nil, incomeKeys: Set<IncomeReceiptKey>? = nil) -> [MoneyTransaction] {
+        let receivedIncomeKeys = incomeKeys ?? self.receivedIncomeKeys
+        let service = scopedCalculator ?? calculator
+        return service
             .visibleTransactions(in: month)
-            .filter { transactionMatchesCurrentAccountFilters($0, in: month, receivedIncomeKeys: receivedIncomeKeys) }
+            .filter { transactionMatchesCurrentAccountFilters($0, in: month, receivedIncomeKeys: receivedIncomeKeys, using: service) }
     }
 
     private func transactionMatchesCurrentAccountFilters(
         _ transaction: MoneyTransaction,
         in month: Date,
-        receivedIncomeKeys: Set<IncomeReceiptKey>
+        receivedIncomeKeys: Set<IncomeReceiptKey>,
+        using scopedCalculator: MoneyCalculationService? = nil
     ) -> Bool {
+        let service = scopedCalculator ?? calculator
         if transaction.kind == TransactionKind.expense.rawValue,
            paymentFilter != .all,
-           !transactionHasOccurrenceMatchingPaymentFilter(transaction, in: month) {
+           !transactionHasOccurrenceMatchingPaymentFilter(transaction, in: month, using: service) {
             return false
         }
 
         if transaction.kind == TransactionKind.income.rawValue,
            incomeFilter != .all,
-           !transactionHasOccurrenceMatchingIncomeFilter(transaction, in: month, receivedIncomeKeys: receivedIncomeKeys) {
+           !transactionHasOccurrenceMatchingIncomeFilter(transaction, in: month, receivedIncomeKeys: receivedIncomeKeys, exclusions: service.exclusions) {
             return false
         }
 
@@ -1679,11 +1682,11 @@ struct ContentView: View {
         return true
     }
 
-    private func transactionHasOccurrenceMatchingPaymentFilter(_ transaction: MoneyTransaction, in month: Date) -> Bool {
-        transaction.occurrenceDays(in: month, exclusions: exclusions).contains { day in
+    private func transactionHasOccurrenceMatchingPaymentFilter(_ transaction: MoneyTransaction, in month: Date, using service: MoneyCalculationService) -> Bool {
+        transaction.occurrenceDays(in: month, exclusions: service.exclusions).contains { day in
             let occurrenceDay = transaction.recurrence == .weekly ? day : nil
             let scheduledAmount = transaction.scheduledAmount(in: month, occurrenceDay: occurrenceDay)
-            let paidAmount = paidAmount(for: transaction, in: month, occurrenceDay: occurrenceDay)
+            let paidAmount = service.paidAmount(for: transaction, in: month, occurrenceDay: occurrenceDay)
             let isPaid = paidAmount >= scheduledAmount
 
             switch paymentFilter {
@@ -1700,7 +1703,8 @@ struct ContentView: View {
     private func transactionHasOccurrenceMatchingIncomeFilter(
         _ transaction: MoneyTransaction,
         in month: Date,
-        receivedIncomeKeys: Set<IncomeReceiptKey>
+        receivedIncomeKeys: Set<IncomeReceiptKey>,
+        exclusions: [RecurrenceExclusion]
     ) -> Bool {
         transaction.occurrenceDays(in: month, exclusions: exclusions).contains { day in
             let receivedDate = month.monthStart.date(day: transaction.recurrence == .weekly ? day : transaction.effectiveDay(in: month))
@@ -1727,13 +1731,14 @@ struct ContentView: View {
     private func incomeWasReceived(
         _ transaction: MoneyTransaction,
         in month: Date,
-        occurrenceDay: Int?
+        occurrenceDay: Int?,
+        incomeKeys: Set<IncomeReceiptKey>? = nil
     ) -> Bool {
         guard transaction.kind == TransactionKind.income.rawValue else { return false }
         let day = transaction.recurrence == .weekly
             ? (occurrenceDay ?? transaction.effectiveDay(in: month))
             : transaction.effectiveDay(in: month)
-        return receivedIncomeKeys.contains(
+        return (incomeKeys ?? receivedIncomeKeys).contains(
             IncomeReceiptKey(transactionID: transaction.id, date: month.monthStart.date(day: day))
         )
     }
@@ -2365,22 +2370,24 @@ struct ContentView: View {
 
     @ViewBuilder
     private var currentAccountView: some View {
-        ScopedPaymentHistory(month: selectedMonth) { monthPaymentHistory in
-            if usesSidebarNavigation && selectedCurrentAccountSidebarTab == .calendar {
-                currentAccountCalendarView(monthPaymentHistory: monthPaymentHistory)
-            } else {
-                currentAccountMonthlyListView(monthPaymentHistory: monthPaymentHistory)
+        ScopedCurrentAccountMonth(month: selectedMonth) { service, monthIncomeMovements in
+            let monthIncomeKeys = Set(monthIncomeMovements.compactMap { movement -> IncomeReceiptKey? in
+                guard movement.kind == .income, let transactionID = movement.transactionID else { return nil }
+                return IncomeReceiptKey(transactionID: transactionID, date: movement.date)
+            })
+            ScopedPaymentHistory(month: selectedMonth) { monthPaymentHistory in
+                if usesSidebarNavigation && selectedCurrentAccountSidebarTab == .calendar {
+                    currentAccountCalendarView(monthPaymentHistory: monthPaymentHistory, service: service, monthIncomeKeys: monthIncomeKeys)
+                } else {
+                    currentAccountMonthlyListView(monthPaymentHistory: monthPaymentHistory, service: service, monthIncomeKeys: monthIncomeKeys)
+                }
             }
         }
     }
 
-    private func currentAccountMonthlyListView(monthPaymentHistory: [PaymentHistoryEntry]) -> some View {
-        let monthStart = selectedMonth.monthStart
-        let monthPayments = payments.filter { $0.monthStart.monthStart == monthStart }
-        let monthExclusions = exclusions.filter { $0.monthStart.monthStart == monthStart }
-        let monthIncomeKeys = Set(receivedIncomeKeys.filter {
-            $0.receivedDay.monthStart == monthStart
-        })
+    private func currentAccountMonthlyListView(monthPaymentHistory: [PaymentHistoryEntry], service: MoneyCalculationService, monthIncomeKeys: Set<IncomeReceiptKey>) -> some View {
+        let monthPayments = service.payments
+        let monthExclusions = service.exclusions
 
         return VStack(spacing: 0) {
             currentAccountHero
@@ -2393,7 +2400,7 @@ struct ContentView: View {
 
             MonthPage(
                 month: selectedMonth,
-                transactions: filteredTransactions(in: selectedMonth),
+                transactions: filteredTransactions(in: selectedMonth, using: service, incomeKeys: monthIncomeKeys),
                 payments: monthPayments,
                 paymentHistory: monthPaymentHistory,
                 exclusions: monthExclusions,
@@ -2420,11 +2427,11 @@ struct ContentView: View {
         }
     }
 
-    private func currentAccountCalendarView(monthPaymentHistory: [PaymentHistoryEntry]) -> some View {
+    private func currentAccountCalendarView(monthPaymentHistory: [PaymentHistoryEntry], service: MoneyCalculationService, monthIncomeKeys: Set<IncomeReceiptKey>) -> some View {
         let transactionsByDay = CurrentAccountCalendarData.transactionsByDay(
-            transactions: filteredTransactions(in: selectedMonth),
+            transactions: filteredTransactions(in: selectedMonth, using: service, incomeKeys: monthIncomeKeys),
             month: selectedMonth,
-            exclusions: exclusions
+            exclusions: service.exclusions
         )
 
         return VStack(spacing: 0) {
@@ -2447,10 +2454,10 @@ struct ContentView: View {
                 dayRequest: $calendarDayRequest,
                 transactionRequest: $calendarPopoverRequest,
                 expandedTransactionID: $calendarDayExpandedTransactionID,
-                paidAmount: { paidAmount(for: $0, in: $1, occurrenceDay: $2) },
-                incomeWasReceived: { incomeWasReceived($0, in: $1, occurrenceDay: $2) },
+                paidAmount: { service.paidAmount(for: $0, in: $1, occurrenceDay: $2) },
+                incomeWasReceived: { incomeWasReceived($0, in: $1, occurrenceDay: $2, incomeKeys: monthIncomeKeys) },
                 hasPaymentHistory: { hasPaymentHistory(for: $0, in: $1, occurrenceDay: $2, entries: monthPaymentHistory) },
-                isPaid: { isPaid($0, in: $1, occurrenceDay: $2) },
+                isPaid: { service.paidAmount(for: $0, in: $1, occurrenceDay: $2) >= $0.scheduledAmount(in: $1, occurrenceDay: $2) },
                 onPay: { transaction, month, occurrenceDay, initialAmount in
                     paymentEditorRequest = PaymentEditorRequest(
                         transaction: transaction,
@@ -5966,6 +5973,40 @@ private struct UnpaidExpensesBreakdownSheet: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
             .background(AppPalette.separator.opacity(0.65), in: Capsule())
+    }
+}
+
+// Load candidates for the selected month only. Recurring definitions may
+// begin earlier; the existing MoneyCalculationService decides visibility,
+// end dates, weekly days, exclusions, payment ranking and partial payments.
+private struct ScopedCurrentAccountMonth<Content: View>: View {
+    @Query private var transactions: [MoneyTransaction]
+    @Query private var payments: [ExpensePayment]
+    @Query private var exclusions: [RecurrenceExclusion]
+    @Query private var incomeMovements: [AccountMovement]
+    private let content: (MoneyCalculationService, [AccountMovement]) -> Content
+
+    init(month: Date, @ViewBuilder content: @escaping (MoneyCalculationService, [AccountMovement]) -> Content) {
+        let start = month.monthStart
+        let end = month.nextMonthStart
+        let incomeKind = AccountMovementKind.income.rawValue
+        _transactions = Query(filter: #Predicate<MoneyTransaction> {
+            $0.monthStart < end && ($0.monthStart >= start || $0.repeatsEveryMonth || $0.recurrenceType != nil)
+        })
+        _payments = Query(filter: #Predicate<ExpensePayment> {
+            $0.monthStart >= start && $0.monthStart < end
+        })
+        _exclusions = Query(filter: #Predicate<RecurrenceExclusion> {
+            $0.monthStart >= start && $0.monthStart < end
+        })
+        _incomeMovements = Query(filter: #Predicate<AccountMovement> {
+            $0.date >= start && $0.date < end && $0.type == incomeKind
+        })
+        self.content = content
+    }
+
+    var body: some View {
+        content(MoneyCalculationService(transactions: transactions, payments: payments, exclusions: exclusions), incomeMovements)
     }
 }
 
