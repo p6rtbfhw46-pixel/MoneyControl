@@ -523,7 +523,6 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Query private var transactions: [MoneyTransaction]
     @Query private var payments: [ExpensePayment]
-    @Query private var paymentHistory: [PaymentHistoryEntry]
     @Query private var exclusions: [RecurrenceExclusion]
     @Query private var creditAccounts: [CreditAccount]
     @Query private var creditMovements: [CreditMovement]
@@ -1763,50 +1762,52 @@ struct ContentView: View {
         }
         .sheet(item: $paymentEditorRequest) { request in
             let occurrenceDay = normalizedPaymentOccurrenceDay(for: request.transaction, occurrenceDay: request.occurrenceDay)
-            PaymentAmountPicker(
-                title: request.transaction.displayName,
-                freeTextTitle: request.transaction.title,
-                brandIconURL: request.transaction.customIconURL,
-                brandDomain: request.transaction.customIconBrandDomain,
-                totalAmount: request.transaction.scheduledAmount(in: request.month, occurrenceDay: occurrenceDay),
-                initialAmount: request.initialAmount,
-                paymentDate: request.month.date(day: request.occurrenceDay ?? request.transaction.effectiveDay(in: request.month)),
-                futureFlexiblePaymentMonth: request.transaction.isWholeMonthExpense ? request.month.monthTitle : nil,
-                history: paymentHistoryEntries(for: request.transaction, in: request.month, occurrenceDay: occurrenceDay),
-                accounts: spendAccounts,
-                accountMovements: accountMovements,
-                transactionAccountID: request.transaction.accountID,
-                savingDestinationName: request.transaction.linkedSavingID.flatMap { savingID in
-                    savingAccounts.first(where: { $0.id == savingID })?.displayName
-                },
-                isProcessing: $isProcessingPaymentChange,
-                onConfirm: { amount, note, accountID in
-                    performPaymentChange {
-                        addPaymentAmount(request.transaction, in: request.month, occurrenceDay: occurrenceDay, amount: amount, note: note, accountID: accountID)
+            ScopedPaymentHistory(month: request.month, transactionID: request.transaction.id) { historyEntries in
+                PaymentAmountPicker(
+                    title: request.transaction.displayName,
+                    freeTextTitle: request.transaction.title,
+                    brandIconURL: request.transaction.customIconURL,
+                    brandDomain: request.transaction.customIconBrandDomain,
+                    totalAmount: request.transaction.scheduledAmount(in: request.month, occurrenceDay: occurrenceDay),
+                    initialAmount: request.initialAmount,
+                    paymentDate: request.month.date(day: request.occurrenceDay ?? request.transaction.effectiveDay(in: request.month)),
+                    futureFlexiblePaymentMonth: request.transaction.isWholeMonthExpense ? request.month.monthTitle : nil,
+                    history: paymentHistoryEntries(for: request.transaction, in: request.month, occurrenceDay: occurrenceDay, entries: historyEntries),
+                    accounts: spendAccounts,
+                    accountMovements: accountMovements,
+                    transactionAccountID: request.transaction.accountID,
+                    savingDestinationName: request.transaction.linkedSavingID.flatMap { savingID in
+                        savingAccounts.first(where: { $0.id == savingID })?.displayName
+                    },
+                    isProcessing: $isProcessingPaymentChange,
+                    onConfirm: { amount, note, accountID in
+                        performPaymentChange {
+                            addPaymentAmount(request.transaction, in: request.month, occurrenceDay: occurrenceDay, amount: amount, note: note, accountID: accountID)
+                        }
+                    },
+                    onConfirmAndCloseBudgetWithConsumedValue: { amount, note, accountID, consumedValue in
+                        performPaymentChange {
+                            closeBudgetWithConsumedValue(
+                                request.transaction,
+                                in: request.month,
+                                occurrenceDay: occurrenceDay,
+                                consumedValue: consumedValue,
+                                additionalPaymentAmount: amount,
+                                note: note,
+                                accountID: accountID
+                            )
+                        }
+                    },
+                    onCloseBudgetWithConsumedValue: { consumedValue in
+                        performPaymentChange {
+                            closeBudgetWithConsumedValue(request.transaction, in: request.month, occurrenceDay: occurrenceDay, consumedValue: consumedValue)
+                        }
+                    },
+                    onDeleteHistoryEntry: { entry in
+                        deletePaymentHistoryEntry(entry, for: request.transaction, in: request.month, occurrenceDay: occurrenceDay)
                     }
-                },
-                onConfirmAndCloseBudgetWithConsumedValue: { amount, note, accountID, consumedValue in
-                    performPaymentChange {
-                        closeBudgetWithConsumedValue(
-                            request.transaction,
-                            in: request.month,
-                            occurrenceDay: occurrenceDay,
-                            consumedValue: consumedValue,
-                            additionalPaymentAmount: amount,
-                            note: note,
-                            accountID: accountID
-                        )
-                    }
-                },
-                onCloseBudgetWithConsumedValue: { consumedValue in
-                    performPaymentChange {
-                        closeBudgetWithConsumedValue(request.transaction, in: request.month, occurrenceDay: occurrenceDay, consumedValue: consumedValue)
-                    }
-                },
-                onDeleteHistoryEntry: { entry in
-                    deletePaymentHistoryEntry(entry, for: request.transaction, in: request.month, occurrenceDay: occurrenceDay)
-                }
-            )
+                )
+            }
         }
         .sheet(item: $currentAccountCreditMovementRequest) { request in
             CurrentAccountCreditMovementEditor(request: request)
@@ -2364,17 +2365,18 @@ struct ContentView: View {
 
     @ViewBuilder
     private var currentAccountView: some View {
-        if usesSidebarNavigation && selectedCurrentAccountSidebarTab == .calendar {
-            currentAccountCalendarView
-        } else {
-            currentAccountMonthlyListView
+        ScopedPaymentHistory(month: selectedMonth) { monthPaymentHistory in
+            if usesSidebarNavigation && selectedCurrentAccountSidebarTab == .calendar {
+                currentAccountCalendarView(monthPaymentHistory: monthPaymentHistory)
+            } else {
+                currentAccountMonthlyListView(monthPaymentHistory: monthPaymentHistory)
+            }
         }
     }
 
-    private var currentAccountMonthlyListView: some View {
+    private func currentAccountMonthlyListView(monthPaymentHistory: [PaymentHistoryEntry]) -> some View {
         let monthStart = selectedMonth.monthStart
         let monthPayments = payments.filter { $0.monthStart.monthStart == monthStart }
-        let monthPaymentHistory = paymentHistory.filter { $0.monthStart.monthStart == monthStart }
         let monthExclusions = exclusions.filter { $0.monthStart.monthStart == monthStart }
         let monthIncomeKeys = Set(receivedIncomeKeys.filter {
             $0.receivedDay.monthStart == monthStart
@@ -2418,7 +2420,7 @@ struct ContentView: View {
         }
     }
 
-    private var currentAccountCalendarView: some View {
+    private func currentAccountCalendarView(monthPaymentHistory: [PaymentHistoryEntry]) -> some View {
         let transactionsByDay = CurrentAccountCalendarData.transactionsByDay(
             transactions: filteredTransactions(in: selectedMonth),
             month: selectedMonth,
@@ -2447,7 +2449,7 @@ struct ContentView: View {
                 expandedTransactionID: $calendarDayExpandedTransactionID,
                 paidAmount: { paidAmount(for: $0, in: $1, occurrenceDay: $2) },
                 incomeWasReceived: { incomeWasReceived($0, in: $1, occurrenceDay: $2) },
-                hasPaymentHistory: { hasPaymentHistory(for: $0, in: $1, occurrenceDay: $2) },
+                hasPaymentHistory: { hasPaymentHistory(for: $0, in: $1, occurrenceDay: $2, entries: monthPaymentHistory) },
                 isPaid: { isPaid($0, in: $1, occurrenceDay: $2) },
                 onPay: { transaction, month, occurrenceDay, initialAmount in
                     paymentEditorRequest = PaymentEditorRequest(
@@ -2489,41 +2491,43 @@ struct ContentView: View {
     }
 
     private func calendarTransactionDetailSheet(for request: CalendarTransactionRequest) -> some View {
-        CurrentAccountCalendarTransactionDetailSheet(
-            title: CurrentAccountCalendarData.transactionTitle(request.transaction),
-            transaction: request.transaction,
-            month: request.month,
-            occurrenceDay: request.occurrenceDay,
-            amountPaid: paidAmount(for: request.transaction, in: request.month, occurrenceDay: request.occurrenceDay),
-            incomeWasReceived: incomeWasReceived(request.transaction, in: request.month, occurrenceDay: request.occurrenceDay),
-            hasPaymentHistory: hasPaymentHistory(for: request.transaction, in: request.month, occurrenceDay: request.occurrenceDay),
-            creditAccounts: creditAccounts,
-            savingAccounts: savingAccounts,
-            onClose: {
-                calendarTransactionRequest = nil
-            },
-            onPay: {
-                calendarTransactionRequest = nil
-                paymentEditorRequest = PaymentEditorRequest(
-                    transaction: request.transaction,
-                    month: request.month,
-                    occurrenceDay: request.occurrenceDay,
-                    initialAmount: paidAmount(for: request.transaction, in: request.month, occurrenceDay: request.occurrenceDay)
-                )
-            },
-            onEdit: {
-                calendarTransactionRequest = nil
-                editorRequest = TransactionEditorRequest(
-                    transaction: request.transaction,
-                    month: request.month,
-                    editScope: request.transaction.isRecurring ? .singleMonth : .normal
-                )
-            },
-            onDelete: {
-                calendarTransactionRequest = nil
-                deleteTransaction(request.transaction, in: request.month, occurrenceDay: request.occurrenceDay)
-            }
-        )
+        ScopedPaymentHistory(month: request.month, transactionID: request.transaction.id) { historyEntries in
+            CurrentAccountCalendarTransactionDetailSheet(
+                title: CurrentAccountCalendarData.transactionTitle(request.transaction),
+                transaction: request.transaction,
+                month: request.month,
+                occurrenceDay: request.occurrenceDay,
+                amountPaid: paidAmount(for: request.transaction, in: request.month, occurrenceDay: request.occurrenceDay),
+                incomeWasReceived: incomeWasReceived(request.transaction, in: request.month, occurrenceDay: request.occurrenceDay),
+                hasPaymentHistory: hasPaymentHistory(for: request.transaction, in: request.month, occurrenceDay: request.occurrenceDay, entries: historyEntries),
+                creditAccounts: creditAccounts,
+                savingAccounts: savingAccounts,
+                onClose: {
+                    calendarTransactionRequest = nil
+                },
+                onPay: {
+                    calendarTransactionRequest = nil
+                    paymentEditorRequest = PaymentEditorRequest(
+                        transaction: request.transaction,
+                        month: request.month,
+                        occurrenceDay: request.occurrenceDay,
+                        initialAmount: paidAmount(for: request.transaction, in: request.month, occurrenceDay: request.occurrenceDay)
+                    )
+                },
+                onEdit: {
+                    calendarTransactionRequest = nil
+                    editorRequest = TransactionEditorRequest(
+                        transaction: request.transaction,
+                        month: request.month,
+                        editScope: request.transaction.isRecurring ? .singleMonth : .normal
+                    )
+                },
+                onDelete: {
+                    calendarTransactionRequest = nil
+                    deleteTransaction(request.transaction, in: request.month, occurrenceDay: request.occurrenceDay)
+                }
+            )
+        }
     }
 
     private var monthPageTransition: AnyTransition {
@@ -3269,21 +3273,30 @@ struct ContentView: View {
     private var analyticsHistoryCard: some View {
         let bounds = analyticsHistoryDateBounds
         return ScopedAuditHistory(start: bounds.start, endExclusive: bounds.endExclusive) { auditEntries in
-            let lines = analyticsHistoryLines(auditEntries: auditEntries)
-            AnalyticsChartCard(
-                title: AppStrings.text(.movementHistory),
-                total: lines.reduce(0) { $0 + abs($1.amount) }
-            ) {
-                AnalyticsHistoryContent(
-                    filterMode: $selectedAnalyticsHistoryFilterMode,
-                    selectedMonthOffset: $selectedAnalyticsHistoryMonthOffset,
-                    startDate: $analyticsHistoryStartDate,
-                    endDate: $analyticsHistoryEndDate,
-                    monthOffsets: monthOffsets,
-                    selectedMonth: selectedAnalyticsHistoryMonth,
-                    lines: lines
-                )
+            if auditEntries.isEmpty {
+                ScopedPaymentHistory(paidFrom: bounds.start, until: bounds.endExclusive) { paymentEntries in
+                    analyticsHistoryCardContent(lines: analyticsHistoryLines(auditEntries: [], paymentEntries: paymentEntries))
+                }
+            } else {
+                analyticsHistoryCardContent(lines: analyticsHistoryLines(auditEntries: auditEntries, paymentEntries: []))
             }
+        }
+    }
+
+    private func analyticsHistoryCardContent(lines: [AnalyticsHistoryLine]) -> some View {
+        AnalyticsChartCard(
+            title: AppStrings.text(.movementHistory),
+            total: lines.reduce(0) { $0 + abs($1.amount) }
+        ) {
+            AnalyticsHistoryContent(
+                filterMode: $selectedAnalyticsHistoryFilterMode,
+                selectedMonthOffset: $selectedAnalyticsHistoryMonthOffset,
+                startDate: $analyticsHistoryStartDate,
+                endDate: $analyticsHistoryEndDate,
+                monthOffsets: monthOffsets,
+                selectedMonth: selectedAnalyticsHistoryMonth,
+                lines: lines
+            )
         }
     }
 
@@ -3762,7 +3775,7 @@ struct ContentView: View {
         return (start, endExclusive)
     }
 
-    private func analyticsHistoryLines(auditEntries: [AuditLogEntry]) -> [AnalyticsHistoryLine] {
+    private func analyticsHistoryLines(auditEntries: [AuditLogEntry], paymentEntries: [PaymentHistoryEntry]) -> [AnalyticsHistoryLine] {
         let bounds = analyticsHistoryDateBounds
         let auditLines = auditEntries.compactMap { entry -> AnalyticsHistoryLine? in
             guard entry.date >= bounds.start, entry.date < bounds.endExclusive else { return nil }
@@ -3809,7 +3822,7 @@ struct ContentView: View {
             result[account.id] = account
         }
 
-        let paymentLines = paymentHistory.compactMap { entry -> AnalyticsHistoryLine? in
+        let paymentLines = paymentEntries.compactMap { entry -> AnalyticsHistoryLine? in
             guard entry.paidAt >= bounds.start, entry.paidAt < bounds.endExclusive else { return nil }
             guard let transaction = transactionByID[entry.transactionID] else { return nil }
             let title = analyticsTransactionTitle(for: transaction)
@@ -4373,7 +4386,7 @@ struct ContentView: View {
     }
 
     private func handleAppear() {
-        migrateSpendAccountsIfNeeded()
+        guard migrateSpendAccountsIfNeeded() else { return }
         loadStoredCurrentAccountFilters()
         syncDueRecurringIncomeAccountMovements()
         autoMarkDueRecurringExpensesAsPaid()
@@ -4381,8 +4394,27 @@ struct ContentView: View {
         checkOverdueExpenses()
     }
 
-    private func migrateSpendAccountsIfNeeded() {
+    private func migrateSpendAccountsIfNeeded() -> Bool {
         var didChangeAccounts = false
+        let accountIDs = Set(spendAccounts.map(\.id))
+        var historyToRepair: [PaymentHistoryEntry] = []
+
+        // This legacy maintenance is run at startup, not on month navigation.
+        // Traverse in batches and retain only records that actually need repair.
+        do {
+            try modelContext.enumerate(
+                FetchDescriptor<PaymentHistoryEntry>(),
+                batchSize: 200,
+                allowEscapingMutations: true
+            ) { entry in
+                if entry.accountID.map({ !accountIDs.contains($0) }) ?? true {
+                    historyToRepair.append(entry)
+                }
+            }
+        } catch {
+            showHistoryReadError(error)
+            return false
+        }
 
         if spendAccounts.isEmpty {
             let primaryAccount = SpendAccount(
@@ -4394,9 +4426,9 @@ struct ContentView: View {
             )
             modelContext.insert(primaryAccount)
             transactions.forEach { $0.accountID = primaryAccount.id }
-            paymentHistory.forEach { $0.accountID = primaryAccount.id }
+            historyToRepair.forEach { $0.accountID = primaryAccount.id }
             try? modelContext.save()
-            return
+            return true
         }
 
         let primaryAccounts = spendAccounts.filter(\.isPrimary)
@@ -4412,24 +4444,22 @@ struct ContentView: View {
                 }
         }
 
-        guard let primaryAccount = spendAccounts.first(where: \.isPrimary) ?? spendAccounts.first else { return }
-        let accountIDs = Set(spendAccounts.map(\.id))
+        guard let primaryAccount = spendAccounts.first(where: \.isPrimary) ?? spendAccounts.first else { return false }
         transactions
             .filter { $0.accountID.map { !accountIDs.contains($0) } ?? true }
             .forEach {
                 $0.accountID = primaryAccount.id
                 didChangeAccounts = true
             }
-        paymentHistory
-            .filter { $0.accountID.map { !accountIDs.contains($0) } ?? true }
-            .forEach {
-                $0.accountID = primaryAccount.id
-                didChangeAccounts = true
-            }
+        historyToRepair.forEach {
+            $0.accountID = primaryAccount.id
+            didChangeAccounts = true
+        }
 
         if didChangeAccounts {
             try? modelContext.save()
         }
+        return true
     }
 
     private func syncDueRecurringIncomeAccountMovements(now: Date = Date()) {
@@ -4886,16 +4916,38 @@ struct ContentView: View {
         calculator.paidAmount(for: transaction, in: month, occurrenceDay: occurrenceDay)
     }
 
-    private func paymentHistoryEntries(for transaction: MoneyTransaction, in month: Date, occurrenceDay: Int? = nil) -> [PaymentHistoryEntry] {
-        paymentHistory
+    private func paymentHistoryEntries(for transaction: MoneyTransaction, in month: Date, occurrenceDay: Int? = nil, entries: [PaymentHistoryEntry]) -> [PaymentHistoryEntry] {
+        entries
             .filter { paymentHistoryEntry($0, matches: transaction, in: month, occurrenceDay: occurrenceDay) }
             .sorted { $0.paidAt > $1.paidAt }
     }
 
-    private func hasPaymentHistory(for transaction: MoneyTransaction, in month: Date, occurrenceDay: Int? = nil) -> Bool {
-        paymentHistory.contains {
+    private func hasPaymentHistory(for transaction: MoneyTransaction, in month: Date, occurrenceDay: Int? = nil, entries: [PaymentHistoryEntry]) -> Bool {
+        entries.contains {
             paymentHistoryEntry($0, matches: transaction, in: month, occurrenceDay: occurrenceDay)
         }
+    }
+
+    // Mutation paths must fetch before changing any related financial records.
+    // An unsuccessful fetch is not equivalent to an empty payment history.
+    private func fetchPaymentHistory(transactionID: UUID, month: Date? = nil) throws -> [PaymentHistoryEntry] {
+        if let month {
+            let start = month.monthStart
+            let end = month.nextMonthStart
+            return try modelContext.fetch(FetchDescriptor<PaymentHistoryEntry>(
+                predicate: #Predicate { $0.transactionID == transactionID && $0.monthStart >= start && $0.monthStart < end }
+            ))
+        }
+        return try modelContext.fetch(FetchDescriptor<PaymentHistoryEntry>(
+            predicate: #Predicate { $0.transactionID == transactionID }
+        ))
+    }
+
+    private func showHistoryReadError(_ error: Error) {
+        expenseNotice = ExpenseNotice(
+            title: AppStrings.text(.dataStoreErrorTitle),
+            message: error.localizedDescription
+        )
     }
 
     private func addPaymentAmount(_ transaction: MoneyTransaction, in month: Date, occurrenceDay: Int? = nil, amount: Double, note: String? = nil, accountID selectedAccountID: UUID? = nil, paidAt: Date = Date()) {
@@ -5207,8 +5259,17 @@ struct ContentView: View {
         guard consumedAmount < previousBudget else { return }
 
         if transaction.isRecurring {
+            let matchingHistoryEntries: [PaymentHistoryEntry]
+            do {
+                matchingHistoryEntries = try fetchPaymentHistory(transactionID: transaction.id, month: monthStart)
+                    .filter { paymentHistoryEntry($0, matches: transaction, in: monthStart, occurrenceDay: normalizedOccurrenceDay) }
+            } catch {
+                showHistoryReadError(error)
+                return
+            }
             closeRecurringBudgetWithConsumedValue(
                 transaction,
+                matchingHistoryEntries: matchingHistoryEntries,
                 in: monthStart,
                 occurrenceDay: normalizedOccurrenceDay,
                 consumedAmount: consumedAmount,
@@ -5242,6 +5303,7 @@ struct ContentView: View {
 
     private func closeRecurringBudgetWithConsumedValue(
         _ transaction: MoneyTransaction,
+        matchingHistoryEntries: [PaymentHistoryEntry],
         in month: Date,
         occurrenceDay: Int?,
         consumedAmount: Double,
@@ -5275,9 +5337,6 @@ struct ContentView: View {
         }
         matchingPayments.dropFirst().forEach(modelContext.delete)
 
-        let matchingHistoryEntries = paymentHistory.filter {
-            paymentHistoryEntry($0, matches: transaction, in: month, occurrenceDay: occurrenceDay)
-        }
         let matchingHistoryIDs = Set(matchingHistoryEntries.map(\.id))
         matchingHistoryEntries.forEach { entry in
             entry.transactionID = closedTransaction.id
@@ -5338,9 +5397,16 @@ struct ContentView: View {
     }
 
     private func deleteTransaction(_ transaction: MoneyTransaction, in month: Date, occurrenceDay: Int? = nil) {
+        let historyEntries: [PaymentHistoryEntry]
+        do {
+            historyEntries = try fetchPaymentHistory(transactionID: transaction.id, month: transaction.isRecurring ? month : nil)
+        } catch {
+            showHistoryReadError(error)
+            return
+        }
         if transaction.isRecurring {
             let normalizedOccurrenceDay = transaction.recurrence == .weekly ? occurrenceDay : nil
-            let matchingHistoryEntries = paymentHistory.filter {
+            let matchingHistoryEntries = historyEntries.filter {
                 $0.matches(transactionID: transaction.id, month: month, occurrenceDay: normalizedOccurrenceDay)
             }
             let removedMovements = accountMovements.filter { movement in
@@ -5405,9 +5471,7 @@ struct ContentView: View {
             payments
                 .filter { $0.transactionID == transaction.id }
                 .forEach(modelContext.delete)
-            paymentHistory
-                .filter { $0.transactionID == transaction.id }
-                .forEach(modelContext.delete)
+            historyEntries.forEach(modelContext.delete)
             accountMovements
                 .filter { $0.transactionID == transaction.id }
                 .forEach(modelContext.delete)
@@ -5915,6 +5979,39 @@ private struct ScopedAuditHistory<Content: View>: View {
     init(start: Date, endExclusive: Date, @ViewBuilder content: @escaping ([AuditLogEntry]) -> Content) {
         _entries = Query(filter: #Predicate<AuditLogEntry> { entry in
             entry.date >= start && entry.date < endExclusive
+        })
+        self.content = content
+    }
+
+    var body: some View {
+        content(entries)
+    }
+}
+
+// Payment history belongs to the currently visible period, transaction or
+// date range. The original views still receive the same model types.
+private struct ScopedPaymentHistory<Content: View>: View {
+    @Query private var entries: [PaymentHistoryEntry]
+    private let content: ([PaymentHistoryEntry]) -> Content
+
+    init(month: Date, transactionID: UUID? = nil, @ViewBuilder content: @escaping ([PaymentHistoryEntry]) -> Content) {
+        let start = month.monthStart
+        let end = month.nextMonthStart
+        if let transactionID {
+            _entries = Query(filter: #Predicate<PaymentHistoryEntry> {
+                $0.transactionID == transactionID && $0.monthStart >= start && $0.monthStart < end
+            })
+        } else {
+            _entries = Query(filter: #Predicate<PaymentHistoryEntry> {
+                $0.monthStart >= start && $0.monthStart < end
+            })
+        }
+        self.content = content
+    }
+
+    init(paidFrom start: Date, until end: Date, @ViewBuilder content: @escaping ([PaymentHistoryEntry]) -> Content) {
+        _entries = Query(filter: #Predicate<PaymentHistoryEntry> {
+            $0.paidAt >= start && $0.paidAt < end
         })
         self.content = content
     }
