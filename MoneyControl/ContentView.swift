@@ -532,7 +532,6 @@ struct ContentView: View {
     @Query private var spendAccounts: [SpendAccount]
     @Query private var accountMovements: [AccountMovement]
     @Query private var plannings: [Planning]
-    @Query private var planningMovements: [PlanningMovement]
 
     @AppStorage(AppPreferences.selectedCurrencyCodeKey) private var selectedCurrencyCode = ""
     @AppStorage(AppColorPalette.storageKey) private var selectedColorPalette = AppColorPalette.original.rawValue
