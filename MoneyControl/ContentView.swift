@@ -531,7 +531,6 @@ struct ContentView: View {
     @Query private var savingMovements: [SavingMovement]
     @Query private var spendAccounts: [SpendAccount]
     @Query private var accountMovements: [AccountMovement]
-    @Query private var auditLogEntries: [AuditLogEntry]
     @Query private var plannings: [Planning]
     @Query private var planningMovements: [PlanningMovement]
 
@@ -3269,19 +3268,23 @@ struct ContentView: View {
     }
 
     private var analyticsHistoryCard: some View {
-        AnalyticsChartCard(
-            title: AppStrings.text(.movementHistory),
-            total: analyticsHistoryTotal
-        ) {
-            AnalyticsHistoryContent(
-                filterMode: $selectedAnalyticsHistoryFilterMode,
-                selectedMonthOffset: $selectedAnalyticsHistoryMonthOffset,
-                startDate: $analyticsHistoryStartDate,
-                endDate: $analyticsHistoryEndDate,
-                monthOffsets: monthOffsets,
-                selectedMonth: selectedAnalyticsHistoryMonth,
-                lines: analyticsHistoryLines
-            )
+        let bounds = analyticsHistoryDateBounds
+        return ScopedAuditHistory(start: bounds.start, endExclusive: bounds.endExclusive) { auditEntries in
+            let lines = analyticsHistoryLines(auditEntries: auditEntries)
+            AnalyticsChartCard(
+                title: AppStrings.text(.movementHistory),
+                total: lines.reduce(0) { $0 + abs($1.amount) }
+            ) {
+                AnalyticsHistoryContent(
+                    filterMode: $selectedAnalyticsHistoryFilterMode,
+                    selectedMonthOffset: $selectedAnalyticsHistoryMonthOffset,
+                    startDate: $analyticsHistoryStartDate,
+                    endDate: $analyticsHistoryEndDate,
+                    monthOffsets: monthOffsets,
+                    selectedMonth: selectedAnalyticsHistoryMonth,
+                    lines: lines
+                )
+            }
         }
     }
 
@@ -3760,9 +3763,9 @@ struct ContentView: View {
         return (start, endExclusive)
     }
 
-    private var analyticsHistoryLines: [AnalyticsHistoryLine] {
+    private func analyticsHistoryLines(auditEntries: [AuditLogEntry]) -> [AnalyticsHistoryLine] {
         let bounds = analyticsHistoryDateBounds
-        let auditLines = auditLogEntries.compactMap { entry -> AnalyticsHistoryLine? in
+        let auditLines = auditEntries.compactMap { entry -> AnalyticsHistoryLine? in
             guard entry.date >= bounds.start, entry.date < bounds.endExclusive else { return nil }
             let action = entry.auditAction
             let balanceText = AppStrings.currentLanguage == .portuguese
@@ -3899,10 +3902,6 @@ struct ContentView: View {
                 if first.date != second.date { return first.date > second.date }
                 return first.name.localizedCaseInsensitiveCompare(second.name) == .orderedAscending
             }
-    }
-
-    private var analyticsHistoryTotal: Double {
-        analyticsHistoryLines.reduce(0) { $0 + abs($1.amount) }
     }
 
     private func monthlyAmountList(points: [MonthlyBalancePoint], value: @escaping (MonthlyBalancePoint) -> Double, systemImage: String) -> some View {
@@ -5904,6 +5903,25 @@ private struct UnpaidExpensesBreakdownSheet: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
             .background(AppPalette.separator.opacity(0.65), in: Capsule())
+    }
+}
+
+// Keep audit records in SwiftData until the history card requests its date range.
+// A scoped @Query preserves live updates without observing the entire audit table
+// from the application root.
+private struct ScopedAuditHistory<Content: View>: View {
+    @Query private var entries: [AuditLogEntry]
+    private let content: ([AuditLogEntry]) -> Content
+
+    init(start: Date, endExclusive: Date, @ViewBuilder content: @escaping ([AuditLogEntry]) -> Content) {
+        _entries = Query(filter: #Predicate<AuditLogEntry> { entry in
+            entry.date >= start && entry.date < endExclusive
+        })
+        self.content = content
+    }
+
+    var body: some View {
+        content(entries)
     }
 }
 
