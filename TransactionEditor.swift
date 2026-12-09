@@ -149,6 +149,19 @@ struct TransactionEditor: View {
     ) {
         self.request = request
         self.onSaved = onSaved
+
+        // Existing records belong to the edited transaction, not the entire
+        // database. Keep all its months for future-scope edits and transfers.
+        // For creation, the unused UUID matches no existing records.
+        let transactionID = request.transaction?.id ?? UUID()
+        _exclusions = Query(filter: #Predicate<RecurrenceExclusion> { $0.transactionID == transactionID })
+        _payments = Query(filter: #Predicate<ExpensePayment> { $0.transactionID == transactionID })
+        _paymentHistory = Query(filter: #Predicate<PaymentHistoryEntry> { $0.transactionID == transactionID })
+
+        let creditMovementID = request.transaction?.linkedCreditMovementID ?? UUID()
+        let savingMovementID = request.transaction?.linkedSavingMovementID ?? UUID()
+        _creditMovements = Query(filter: #Predicate<CreditMovement> { $0.id == creditMovementID })
+        _savingMovements = Query(filter: #Predicate<SavingMovement> { $0.id == savingMovementID })
     }
 
     private var mode: TransactionEditorMode { request.mode }
