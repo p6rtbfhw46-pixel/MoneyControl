@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import SwiftData
 import Testing
 @testable import MoneyControl
 
@@ -606,6 +607,48 @@ struct MoneyControlTests {
 
         #expect(result.amount == 8.90)
         #expect(result.category == .wants)
+    }
+
+    @MainActor
+    @Test func paymentHistoryScopeAndBatchTraversalPreserveAllRecords() throws {
+        let container = try ModelContainer(
+            for: PaymentHistoryEntry.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+        let context = container.mainContext
+        let month = Date.monthStart(month: 8, year: 2026)
+        let end = month.nextMonthStart
+        let transactionID = UUID()
+        let otherID = UUID()
+        for index in 0..<450 {
+            context.insert(PaymentHistoryEntry(
+                transactionID: transactionID, monthStart: month, amount: 1,
+                paidAt: month.addingTimeInterval(Double(index))
+            ))
+        }
+        context.insert(PaymentHistoryEntry(transactionID: otherID, monthStart: month, amount: 2, paidAt: month))
+        context.insert(PaymentHistoryEntry(transactionID: transactionID, monthStart: end, amount: 3, paidAt: end))
+        try context.save()
+
+        let descriptor = FetchDescriptor<PaymentHistoryEntry>(
+            predicate: #Predicate { $0.transactionID == transactionID && $0.monthStart >= month && $0.monthStart < end },
+            sortBy: [SortDescriptor(\.paidAt)]
+        )
+        #expect(try context.fetchCount(descriptor) == 450)
+        var firstPage = descriptor
+        firstPage.fetchLimit = 200
+        var secondPage = firstPage
+        secondPage.fetchOffset = 200
+        var lastPage = firstPage
+        lastPage.fetchOffset = 400
+        let pages = try context.fetch(firstPage) + context.fetch(secondPage) + context.fetch(lastPage)
+        #expect(pages.count == 450)
+        #expect(Set(pages.map(\.id)).count == 450)
+        var sum = 0.0
+        try context.enumerate(descriptor, batchSize: 200, allowEscapingMutations: false) { entry in
+            sum += entry.amount
+        }
+        #expect(sum == 450)
     }
 
     private func makeIncome(
