@@ -1679,9 +1679,17 @@ struct TransactionEditor: View {
             // Give SwiftUI one render pass so the progress curtain is visible
             // before recurring schedules are regenerated synchronously.
             try? await Task.sleep(for: .milliseconds(60))
+            var affected = PersistedBalanceMaintenance.affected(in: modelContext)
+            if let original = editedTransaction {
+                if let id = original.accountID { affected.spend.insert(id) }
+                if let id = original.linkedCreditID { affected.credit.insert(id) }
+                if let id = original.linkedSavingID { affected.saving.insert(id) }
+            }
             update()
+            affected.include(PersistedBalanceMaintenance.affected(in: modelContext))
 
             do {
+                try PersistedBalanceMaintenance.reconcile(affected, in: modelContext)
                 try modelContext.save()
                 let notice = SaveResultNotice.saved(saveSuccessMessage)
                 onSaved(notice)
