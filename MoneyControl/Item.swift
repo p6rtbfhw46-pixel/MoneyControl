@@ -10,6 +10,8 @@ import SwiftData
 
 @Model
 final class MoneyTransaction {
+    #Index<MoneyTransaction>([\.monthStart])
+
     var id: UUID
     var title: String
     var day: Int
@@ -95,6 +97,8 @@ final class MoneyTransaction {
 
 @Model
 final class RecurrenceExclusion {
+    #Index<RecurrenceExclusion>([\.monthStart], [\.transactionID, \.monthStart])
+
     var transactionID: UUID
     var monthStart: Date
     var occurrenceDay: Int?
@@ -108,6 +112,8 @@ final class RecurrenceExclusion {
 
 @Model
 final class ExpensePayment {
+    #Index<ExpensePayment>([\.monthStart], [\.transactionID, \.monthStart])
+
     var transactionID: UUID
     var monthStart: Date
     var amountPaid: Double?
@@ -123,6 +129,8 @@ final class ExpensePayment {
 
 @Model
 final class PaymentHistoryEntry {
+    #Index<PaymentHistoryEntry>([\.monthStart], [\.transactionID, \.monthStart], [\.paidAt])
+
     var id: UUID
     var transactionID: UUID
     var monthStart: Date
@@ -208,6 +216,8 @@ final class AccountMovement {
 
 @Model
 final class AuditLogEntry {
+    #Index<AuditLogEntry>([\.date])
+
     var id: UUID
     var date: Date
     var action: String
