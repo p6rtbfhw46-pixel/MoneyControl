@@ -153,13 +153,13 @@ struct TransactionEditor: View {
         // Existing records belong to the edited transaction, not the entire
         // database. Keep all its months for future-scope edits and transfers.
         // For creation, the unused UUID matches no existing records.
-        let transactionID = request.transaction?.id ?? UUID()
+        let transactionID = request.transaction?.id ?? request.id
         _exclusions = Query(filter: #Predicate<RecurrenceExclusion> { $0.transactionID == transactionID })
         _payments = Query(filter: #Predicate<ExpensePayment> { $0.transactionID == transactionID })
         _paymentHistory = Query(filter: #Predicate<PaymentHistoryEntry> { $0.transactionID == transactionID })
 
-        let creditMovementID = request.transaction?.linkedCreditMovementID ?? UUID()
-        let savingMovementID = request.transaction?.linkedSavingMovementID ?? UUID()
+        let creditMovementID = request.transaction?.linkedCreditMovementID ?? request.id
+        let savingMovementID = request.transaction?.linkedSavingMovementID ?? request.id
         _creditMovements = Query(filter: #Predicate<CreditMovement> { $0.id == creditMovementID })
         _savingMovements = Query(filter: #Predicate<SavingMovement> { $0.id == savingMovementID })
     }
@@ -1752,7 +1752,7 @@ struct TransactionEditor: View {
             }
         }
 
-        finishSaving(
+        let transferredPaidAmount = finishSaving(
             transaction,
             originalMonthStart: originalMonthStart,
             fullyPaidAmountAfterTransfer: hasConfirmedValueAbovePaid ? value : nil
@@ -1763,8 +1763,8 @@ struct TransactionEditor: View {
         )
         markAsFullyPaidIfNeeded(transaction, value: value)
         keepEditedPaidExpenseFullyPaidIfNeeded(transaction, value: value)
-        syncLinkedCreditPaymentIfNeeded(transaction, value: value)
-        syncLinkedSavingDepositIfNeeded(transaction, value: value)
+        syncLinkedCreditPaymentIfNeeded(transaction, value: value, transferredPaidAmount: transferredPaidAmount)
+        syncLinkedSavingDepositIfNeeded(transaction, value: value, transferredPaidAmount: transferredPaidAmount)
         insertAuditLog(
             action: isNewTransaction ? .expenseCreated : .expenseUpdated,
             title: transaction.displayName,
@@ -1850,11 +1850,13 @@ struct TransactionEditor: View {
         )
     }
 
+    @discardableResult
     private func finishSaving(
         _ transaction: MoneyTransaction,
         originalMonthStart: Date? = nil,
         fullyPaidAmountAfterTransfer: Double? = nil
-    ) {
+    ) -> Double? {
+        var transferredPaidAmount: Double?
         switch request.editScope {
         case .normal:
             if editedTransaction == nil {
@@ -1869,7 +1871,7 @@ struct TransactionEditor: View {
                 addExclusion(for: editedTransaction, in: request.month)
                 deletePayments(for: editedTransaction, from: request.month, onlySameMonth: true)
                 deletePaymentHistory(for: editedTransaction, from: request.month, onlySameMonth: true)
-                transferPayment(
+                transferredPaidAmount = transferPayment(
                     paymentToTransfer,
                     history: historyToTransfer,
                     to: transaction,
@@ -1886,6 +1888,7 @@ struct TransactionEditor: View {
             }
             modelContext.insert(transaction)
         }
+        return transferredPaidAmount
     }
 
     private func markAsFullyPaidIfNeeded(_ transaction: MoneyTransaction, value: Double) {
@@ -2075,7 +2078,7 @@ struct TransactionEditor: View {
         }
     }
 
-    private func syncLinkedCreditPaymentIfNeeded(_ transaction: MoneyTransaction, value: Double) {
+    private func syncLinkedCreditPaymentIfNeeded(_ transaction: MoneyTransaction, value: Double, transferredPaidAmount: Double?) {
         let shouldLinkPayment = mode.needsExpenseClassification && isDebtAmortizationExpense && selectedCreditID != nil
 
         guard shouldLinkPayment, let selectedCreditID else {
@@ -2087,7 +2090,7 @@ struct TransactionEditor: View {
 
         transaction.linkedCreditID = selectedCreditID
 
-        let paidAmount = paidAmountForLinkedMovement(transaction, value: value)
+        let paidAmount = paidAmountForLinkedMovement(transaction, value: value, transferredPaidAmount: transferredPaidAmount)
 
         guard paidAmount > 0 else {
             deleteLinkedCreditMovementIfNeeded(for: transaction)
@@ -2133,13 +2136,19 @@ struct TransactionEditor: View {
         modelContext.delete(movement)
     }
 
-    private func paidAmountForLinkedMovement(_ transaction: MoneyTransaction, value: Double) -> Double {
+    private func paidAmountForLinkedMovement(_ transaction: MoneyTransaction, value: Double, transferredPaidAmount: Double?) -> Double {
         if canMarkExpenseAsPaid && markExpenseAsPaid {
             return value
         }
 
         if hasConfirmedValueAbovePaid {
             return value
+        }
+
+        // A newly detached occurrence has a new transaction ID and its
+        // pending inserts are deliberately outside the editor's original query.
+        if let transferredPaidAmount {
+            return min(transferredPaidAmount, value)
         }
 
         let paymentMonth = transaction.monthStart.monthStart
@@ -2154,7 +2163,7 @@ struct TransactionEditor: View {
         return 0
     }
 
-    private func syncLinkedSavingDepositIfNeeded(_ transaction: MoneyTransaction, value: Double) {
+    private func syncLinkedSavingDepositIfNeeded(_ transaction: MoneyTransaction, value: Double, transferredPaidAmount: Double?) {
         let shouldLinkDeposit = mode.needsExpenseClassification && isSavingExpense && selectedSavingID != nil
 
         guard shouldLinkDeposit, let selectedSavingID else {
@@ -2166,7 +2175,7 @@ struct TransactionEditor: View {
 
         transaction.linkedSavingID = selectedSavingID
 
-        let paidAmount = paidAmountForLinkedMovement(transaction, value: value)
+        let paidAmount = paidAmountForLinkedMovement(transaction, value: value, transferredPaidAmount: transferredPaidAmount)
 
         guard paidAmount > 0 else {
             deleteLinkedSavingMovementIfNeeded(for: transaction)
@@ -2226,7 +2235,7 @@ struct TransactionEditor: View {
         to transaction: MoneyTransaction,
         in month: Date,
         fullyPaidAmount: Double? = nil
-    ) {
+    ) -> Double {
         let transferredAmount = payment?.amountPaid ?? 0
         let amountToStore = max(transferredAmount, fullyPaidAmount ?? transferredAmount)
         if amountToStore > 0 {
@@ -2262,6 +2271,7 @@ struct TransactionEditor: View {
             modelContext.insert(historyEntry)
             insertExpenseAccountMovement(for: transaction, historyEntry: historyEntry, amount: additionalPaidAmount)
         }
+        return amountToStore
     }
 
     private func movePaymentsAndHistory(for transaction: MoneyTransaction, from oldMonth: Date, to newMonth: Date) {
