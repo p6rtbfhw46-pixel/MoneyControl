@@ -159,6 +159,8 @@ final class SpendAccount {
     var iconName: String
     var colorName: String
     var initialBalance: Double
+    // Derived from the original ledger formula; nil means not reconciled yet.
+    var persistedBalance: Double? = nil
     var isPrimary: Bool
     var createdAt: Date
 
@@ -182,6 +184,8 @@ final class SpendAccount {
 
 @Model
 final class AccountMovement {
+    #Index<AccountMovement>([\.accountID], [\.accountID, \.date])
+
     var id: UUID
     var accountID: UUID
     var relatedAccountID: UUID?
@@ -272,6 +276,8 @@ final class CreditAccount {
     var details: String = ""
     var type: String
     var initialDebt: Double
+    // Derived from the original ledger formula; nil means not reconciled yet.
+    var persistedBalance: Double? = nil
     var creditLimit: Double?
     var createdAt: Date
     var status: String
@@ -298,6 +304,8 @@ final class CreditAccount {
 
 @Model
 final class CreditMovement {
+    #Index<CreditMovement>([\.creditID], [\.creditID, \.date])
+
     var id: UUID
     var creditID: UUID
     var date: Date
@@ -342,6 +350,8 @@ final class SavingAccount {
     var name: String
     var details: String = ""
     var initialAmount: Double
+    // Derived from the original ledger formula; nil means not reconciled yet.
+    var persistedBalance: Double? = nil
     var targetAmount: Double?
     var createdAt: Date
     var status: String
@@ -366,6 +376,8 @@ final class SavingAccount {
 
 @Model
 final class SavingMovement {
+    #Index<SavingMovement>([\.savingID], [\.savingID, \.date])
+
     var id: UUID
     var savingID: UUID
     var date: Date
