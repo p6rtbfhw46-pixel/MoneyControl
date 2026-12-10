@@ -163,6 +163,28 @@ struct DatabaseV2BackupServiceTests {
     }
 
     @Test
+    func restoreAllocatesWeeklyPaymentToTheCorrectMondays() throws {
+        let calendar = Calendar.current
+        let august = try #require(calendar.date(from: DateComponents(year: 2026, month: 8, day: 1)))
+        let september = try #require(calendar.date(byAdding: .month, value: 1, to: august))
+        let account = SpendAccount(name: "Conta", initialBalance: 200, isPrimary: true)
+        let bill = MoneyTransaction(title: "Semanal", day: 2, monthStart: august, amount: 25,
+            kind: "expense", repeatsEveryMonth: true, recurrenceType: "weekly",
+            recurrenceEndMonthStart: september, accountID: account.id)
+        let payment = ExpensePayment(transactionID: bill.id, monthStart: august, amountPaid: 95)
+        let source = SpendWiseBackup(transactions: [BackupTransaction(transaction: bill)],
+            payments: [BackupPayment(payment: payment)], paymentHistory: [], exclusions: [],
+            spendAccounts: [BackupSpendAccount(account: account)])
+        let container = try SpendWiseV2PreviewContainer.makeInMemory()
+        let context = ModelContext(container)
+        try SpendWiseV2BackupService(context: context).importLegacyData(source)
+        let rows = try context.fetch(FetchDescriptor<MonthlyTransactionV2>(sortBy: [SortDescriptor(\.scheduledDate)]))
+        #expect(rows.map(\.paidOrReceivedAmountMinorUnits) == [2500, 2500, 2500, 2000, 0])
+        #expect(rows.map { calendar.component(.day, from: $0.scheduledDate) } == [3, 10, 17, 24, 31])
+        #expect(try context.fetch(FetchDescriptor<SpendAccountV2>()).first?.currentBalanceMinorUnits == 10_500)
+    }
+
+    @Test
     func deleteAllDataRemovesTheV2Store() throws {
         let container = try SpendWiseV2PreviewContainer.makeInMemory()
         let context = ModelContext(container)
