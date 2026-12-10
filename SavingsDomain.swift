@@ -257,7 +257,11 @@ extension SavingAccount {
     func movements(from allMovements: [SavingMovement]) -> [SavingMovement] {
         allMovements
             .filter { $0.savingID == id }
-            .sorted { $0.date == $1.date ? $0.note < $1.note : $0.date > $1.date }
+            .sorted {
+                if $0.date != $1.date { return $0.date > $1.date }
+                if $0.note != $1.note { return $0.note < $1.note }
+                return $0.id < $1.id
+            }
     }
 
     func balance(with allMovements: [SavingMovement]) -> Double {

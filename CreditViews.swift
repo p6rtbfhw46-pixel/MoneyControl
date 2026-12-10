@@ -13,6 +13,12 @@ struct CreditsSettingsView: View {
     @Query private var creditAccounts: [CreditAccount]
     @Query private var creditMovements: [CreditMovement]
 
+    init() {
+        let start = Date().monthStart
+        let end = start.nextMonthStart
+        _creditMovements = Query(filter: #Predicate<CreditMovement> { $0.date >= start && $0.date < end })
+    }
+
     @State private var editorRequest: CreditEditorRequest?
     @State private var selectedCredit: CreditAccount?
     @State private var showsSettled = false
@@ -95,7 +101,14 @@ private struct CreditSummaryCard: View {
     let credit: CreditAccount
     let movements: [CreditMovement]
 
-    private var balance: Double { credit.balance(with: movements) }
+    @Environment(\.modelContext) private var modelContext
+
+    private var balance: Double {
+        let id = credit.id
+        return credit.currentBalance(with: (try? modelContext.fetch(FetchDescriptor<CreditMovement>(
+            predicate: #Predicate { $0.creditID == id }
+        ))) ?? movements)
+    }
     private var variation: Double { credit.monthVariation(in: Date().monthStart, movements: movements) }
     private var usedRatio: Double? {
         guard let limit = credit.creditLimit, limit > 0 else { return nil }
@@ -466,7 +479,7 @@ private struct CreditEditor: View {
     private func deleteCredit() {
         guard let credit = request.credit else { return }
         let balanceBefore = auditBalance
-        let deletedDebt = credit.balance(with: allMovements)
+        let deletedDebt = credit.currentBalance(with: allMovements)
 
         insertAuditLog(
             action: .creditDeleted,
@@ -506,6 +519,12 @@ struct CreditDetailView: View {
 
     let credit: CreditAccount
 
+    init(credit: CreditAccount) {
+        self.credit = credit
+        let id = credit.id
+        _allMovements = Query(filter: #Predicate<CreditMovement> { $0.creditID == id })
+    }
+
     @State private var creditEditorRequest: CreditEditorRequest?
     @State private var movementEditorRequest: CreditMovementEditorRequest?
     @State private var isEvolutionExpanded = false
@@ -515,7 +534,7 @@ struct CreditDetailView: View {
     @State private var selectedCreditUsageID: String?
 
     private var movements: [CreditMovement] { credit.movements(from: allMovements) }
-    private var balance: Double { credit.balance(with: allMovements) }
+    private var balance: Double { credit.currentBalance(with: allMovements) }
     private var monthStart: Date { Date().monthStart }
     private var monthIncrease: Double { credit.monthDebtIncrease(in: monthStart, movements: allMovements) }
     private var monthPaid: Double { credit.monthPaid(in: monthStart, movements: allMovements) }
@@ -527,7 +546,7 @@ struct CreditDetailView: View {
             savingAccounts: savingAccounts,
             savingMovements: savingMovements,
             creditAccounts: creditAccounts,
-            creditMovements: allMovements
+            creditMovements: (try? modelContext.fetch(FetchDescriptor<CreditMovement>())) ?? allMovements
         )
     }
 
@@ -728,11 +747,12 @@ struct CreditDetailView: View {
                     .frame(maxWidth: .infinity, minHeight: 150)
             } else {
                 ForEach(movementGroups) { group in
-                    VStack(alignment: .leading, spacing: 8) {
+                    LazyVStack(alignment: .leading, spacing: 8) {
                         Text(group.month.monthTitle)
                             .font(.subheadline.bold())
                             .foregroundStyle(AppPalette.mutedText)
-                        ForEach(group.movements) { movement in
+                        LedgerHistoryRows(descriptor: LedgerHistoryQueries.credit(credit.id, month: group.month,
+                            matching: selectedCreditUsageID == nil ? nil : group.movements.map(\.id))) { movement in
                             CreditMovementRow(
                                 movement: movement,
                                 onEdit: { movementEditorRequest = CreditMovementEditorRequest(credit: credit, movement: movement) },
@@ -1188,7 +1208,7 @@ private struct CreditMovementEditor: View {
     }
 
     private var currentCreditBalance: Double {
-        request.credit.balance(with: creditMovements)
+        request.credit.currentBalance(with: creditMovements)
     }
 
     private var proposedCreditMovementEffect: Double {
@@ -2102,7 +2122,7 @@ struct CurrentAccountCreditMovementEditor: View {
 
     private func destinationAccountCard(_ account: SpendAccount) -> some View {
         let isSelected = resolvedDestinationAccountID == account.id
-        let balance = account.balance(with: accountMovements)
+        let balance = account.currentBalance(with: accountMovements)
 
         return Button {
             selectedDestinationAccountID = account.id

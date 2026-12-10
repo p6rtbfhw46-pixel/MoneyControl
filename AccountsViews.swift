@@ -9,7 +9,12 @@ import SwiftUI
 struct AccountsSettingsView: View {
     @Environment(\.modelContext) private var modelContext
     @Query private var accounts: [SpendAccount]
-    @Query(sort: \AccountMovement.date, order: .reverse) private var movements: [AccountMovement]
+    private func liveBalance(_ account: SpendAccount) -> Double {
+        let id = account.id
+        return account.currentBalance(with: (try? modelContext.fetch(FetchDescriptor<AccountMovement>(
+            predicate: #Predicate { $0.accountID == id }
+        ))) ?? [])
+    }
 
     @State private var showsAccountEditor = false
     @State private var showsTransferEditor = false
@@ -24,7 +29,7 @@ struct AccountsSettingsView: View {
     }
 
     private var totalBalance: Double {
-        accounts.reduce(0) { $0 + $1.balance(with: movements) }
+        accounts.reduce(0) { $0 + liveBalance($1) }
     }
 
     private func insertAuditLog(action: AuditLogAction, title: String, amount: Double = 0, balanceAfter: Double? = nil, accountID: UUID? = nil) {
@@ -262,7 +267,7 @@ struct AccountsSettingsView: View {
                     }
                 }
 
-                Text(account.balance(with: movements).currencyText)
+                Text(liveBalance(account).currencyText)
                     .font(.title3.bold())
                     .foregroundStyle(AppPalette.background)
             }
@@ -285,7 +290,18 @@ private struct AccountDetailView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @Query private var accounts: [SpendAccount]
-    @Query(sort: \AccountMovement.date, order: .reverse) private var movements: [AccountMovement]
+    @State private var pageLimit = 100
+
+    init(account: SpendAccount) {
+        self.account = account
+        let id = account.id
+        _transactions = Query(filter: #Predicate<MoneyTransaction> { $0.accountID == id })
+        _paymentHistory = Query(filter: #Predicate<PaymentHistoryEntry> { $0.accountID == id })
+    }
+
+    private func ledger(_ id: UUID) throws -> [AccountMovement] {
+        try modelContext.fetch(FetchDescriptor<AccountMovement>(predicate: #Predicate { $0.accountID == id }))
+    }
     @Query private var transactions: [MoneyTransaction]
     @Query private var paymentHistory: [PaymentHistoryEntry]
 
@@ -296,15 +312,11 @@ private struct AccountDetailView: View {
     @State private var deleteAlertMessage: String?
 
     private var balance: Double {
-        account.balance(with: movements)
-    }
-
-    private var accountMovements: [AccountMovement] {
-        movements.filter { $0.accountID == account.id }
+        account.currentBalance(with: (try? ledger(account.id)) ?? [])
     }
 
     private var totalBalance: Double {
-        accounts.reduce(0) { $0 + $1.balance(with: movements) }
+        accounts.reduce(0) { $0 + $1.currentBalance(with: (try? ledger($1.id)) ?? []) }
     }
 
     private func insertAuditLog(action: AuditLogAction, title: String, amount: Double = 0, balanceAfter: Double? = nil, accountID: UUID? = nil) {
@@ -376,14 +388,8 @@ private struct AccountDetailView: View {
                         .font(.headline.bold())
                         .foregroundStyle(AppPalette.background)
 
-                    if accountMovements.isEmpty {
-                        ContentUnavailableView(AppStrings.text(.noAccountMovements), systemImage: "clock.arrow.circlepath")
-                            .foregroundStyle(AppPalette.background)
-                            .frame(maxWidth: .infinity, minHeight: 150)
-                    } else {
-                        ForEach(accountMovements) { movement in
-                            AccountMovementRow(movement: movement, accounts: accounts)
-                        }
+                    AccountHistoryPage(accountID: account.id, accounts: accounts, limit: pageLimit) {
+                        pageLimit += 100
                     }
                 }
             }
@@ -458,6 +464,7 @@ private struct AccountDetailView: View {
             deleteAlertMessage = String(format: AppStrings.text(.deleteAccountWithBalanceMessage), balance.currencyText)
             return
         }
+        guard let accountMovements = try? ledger(account.id) else { return }
         let fallbackAccountID = accounts.first { $0.id != account.id && $0.isPrimary }?.id
             ?? accounts.first { $0.id != account.id }?.id
         transactions
@@ -483,6 +490,46 @@ private struct AccountDetailView: View {
             transaction.accountID == account.id
                 && transaction.kind == TransactionKind.income.rawValue
                 && transaction.isRecurring
+        }
+    }
+}
+
+struct AccountHistoryPage: View {
+    @Query private var entries: [AccountMovement]
+    let accounts: [SpendAccount]
+    let limit: Int
+    let more: () -> Void
+
+    init(accountID: UUID, accounts: [SpendAccount], limit: Int, more: @escaping () -> Void) {
+        self.accounts = accounts
+        self.limit = limit
+        self.more = more
+        _entries = Query(Self.descriptor(accountID, limit: limit))
+    }
+
+    static func descriptor(_ accountID: UUID, limit: Int) -> FetchDescriptor<AccountMovement> {
+        var request = FetchDescriptor<AccountMovement>(
+            predicate: #Predicate { $0.accountID == accountID },
+            sortBy: [SortDescriptor(\.date, order: .reverse), SortDescriptor(\.id)]
+        )
+        request.fetchLimit = limit + 1
+        return request
+    }
+
+    var body: some View {
+        if entries.isEmpty {
+            ContentUnavailableView(AppStrings.text(.noAccountMovements), systemImage: "clock.arrow.circlepath")
+                .foregroundStyle(AppPalette.background)
+                .frame(maxWidth: .infinity, minHeight: 150)
+        } else {
+            LazyVStack(alignment: .leading, spacing: 10) {
+                ForEach(entries.prefix(limit)) { movement in
+                    AccountMovementRow(movement: movement, accounts: accounts)
+                        .task(id: entries.count) {
+                            if !Task.isCancelled && entries.count > limit && movement.id == entries[limit - 1].id { more() }
+                        }
+                }
+            }
         }
     }
 }
@@ -556,7 +603,7 @@ private struct AccountEditorView: View {
     @State private var saveNotice: SaveResultNotice?
 
     private var totalBalance: Double {
-        accounts.reduce(0) { $0 + $1.balance(with: movements) }
+        accounts.reduce(0) { $0 + $1.currentBalance(with: movements) }
     }
 
     private func insertAuditLog(action: AuditLogAction, title: String, amount: Double = 0, balanceAfter: Double? = nil, accountID: UUID? = nil) {
@@ -718,7 +765,7 @@ private struct AccountTransferEditorView: View {
     }
 
     private var totalBalance: Double {
-        accounts.reduce(0) { $0 + $1.balance(with: movements) }
+        accounts.reduce(0) { $0 + $1.currentBalance(with: movements) }
     }
 
     var body: some View {
@@ -827,7 +874,7 @@ private struct AccountTransferEditorView: View {
             return
         }
         guard let fromAccount = accounts.first(where: { $0.id == fromAccountID }) else { return }
-        let currentBalance = fromAccount.balance(with: movements)
+        let currentBalance = fromAccount.currentBalance(with: movements)
         guard currentBalance + 0.005 >= amount else {
             validationMessage = AppStrings.text(.sourceAccountInsufficientBalance)
             return
@@ -878,7 +925,7 @@ private struct AccountBalanceAdjustmentView: View {
     @State private var saveNotice: SaveResultNotice?
 
     private var totalBalance: Double {
-        accounts.reduce(0) { $0 + $1.balance(with: movements) }
+        accounts.reduce(0) { $0 + $1.currentBalance(with: movements) }
     }
 
     var body: some View {

@@ -268,12 +268,16 @@ struct MoneyCalculationService {
     let payments: [ExpensePayment]
     let exclusions: [RecurrenceExclusion]
     var calendar = Calendar.current
+    var materialized: [UUID: [MonthlyProjection.Occurrence]] = [:]
 
     func visibleTransactions(in month: Date) -> [MoneyTransaction] {
         transactions.visible(in: month, payments: payments, exclusions: exclusions)
     }
 
     func scheduledAmount(for transaction: MoneyTransaction, in month: Date) -> Double {
+        if let rows = materialized[transaction.id], rows.first?.month == month.monthStart {
+            return rows.reduce(0) { $0 + $1.scheduled }
+        }
         if transaction.recurrence == .weekly {
             return transaction.occurrenceDays(in: month, exclusions: exclusions)
                 .reduce(0) { total, occurrenceDay in
@@ -285,6 +289,9 @@ struct MoneyCalculationService {
     }
 
     func paidAmount(for transaction: MoneyTransaction, in month: Date) -> Double {
+        if let rows = materialized[transaction.id], rows.first?.month == month.monthStart {
+            return rows.reduce(0) { $0 + $1.paid }
+        }
         if transaction.recurrence == .weekly {
             return transaction.occurrenceDays(in: month, exclusions: exclusions)
                 .reduce(0) { total, occurrenceDay in
@@ -297,6 +304,10 @@ struct MoneyCalculationService {
 
     func paidAmount(for transaction: MoneyTransaction, in month: Date, occurrenceDay: Int?) -> Double {
         guard transaction.kind == TransactionKind.expense.rawValue else { return 0 }
+        if let rows = materialized[transaction.id], rows.first?.month == month.monthStart,
+           let match = rows.first(where: { transaction.recurrence != .weekly || $0.day == occurrenceDay }) {
+            return match.paid
+        }
         let normalizedOccurrenceDay = transaction.recurrence == .weekly ? occurrenceDay : nil
         let scheduledAmount = transaction.scheduledAmount(in: month, occurrenceDay: normalizedOccurrenceDay)
         if transaction.recurrence == .weekly, let normalizedOccurrenceDay {
@@ -473,20 +484,26 @@ struct MoneyCalculationService {
     }
 
     func incomeOccurrences(budgetedIn budgetMonth: Date) -> [MoneyTransaction] {
-        guard let firstMonth = transactions
-            .filter({ $0.kind == TransactionKind.income.rawValue })
-            .map(\.monthStart.monthStart)
-            .min()
-        else { return [] }
-
-        return Self.months(from: firstMonth, through: budgetMonth.monthStart)
-            .flatMap { receivedMonth in
-                visibleTransactions(in: receivedMonth)
-                    .filter {
-                        $0.kind == TransactionKind.income.rawValue
-                            && $0.isBudgeted(in: budgetMonth, receivedMonth: receivedMonth)
-                    }
+        let target = budgetMonth.monthStart
+        let previous = calendar.date(byAdding: .month, value: -1, to: target)
+        var byReceipt: [Date: [MoneyTransaction]] = [:]
+        for item in transactions where item.kind == TransactionKind.income.rawValue {
+            let first = item.monthStart.monthStart
+            guard first <= target else { continue }
+            switch item.budgetAllocation {
+            case .nextMonth:
+                if let previous, previous >= first { byReceipt[previous, default: []].append(item) }
+            case .custom where item.budgetMonthStart != nil:
+                guard item.budgetMonthStart?.monthStart == target else { continue }
+                let months = item.isRecurring ? Self.months(from: first, through: target) : [first]
+                for month in months { byReceipt[month, default: []].append(item) }
+            default:
+                byReceipt[target, default: []].append(item)
             }
+        }
+        return byReceipt.keys.sorted().flatMap { month in
+            (byReceipt[month] ?? []).visible(in: month, payments: payments, exclusions: exclusions)
+        }
     }
 
     func recurringIncomeOccurrencesDue(after startDate: Date, through now: Date) -> [IncomeAccountOccurrence] {

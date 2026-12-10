@@ -13,6 +13,12 @@ struct SavingsSettingsView: View {
     @Query private var savingAccounts: [SavingAccount]
     @Query private var savingMovements: [SavingMovement]
 
+    init() {
+        let start = Date().monthStart
+        let end = start.nextMonthStart
+        _savingMovements = Query(filter: #Predicate<SavingMovement> { $0.date >= start && $0.date < end })
+    }
+
     @State private var editorRequest: SavingEditorRequest?
     @State private var selectedSaving: SavingAccount?
     @State private var showsClosed = false
@@ -95,7 +101,14 @@ private struct SavingSummaryCard: View {
     let saving: SavingAccount
     let movements: [SavingMovement]
 
-    private var balance: Double { saving.balance(with: movements) }
+    @Environment(\.modelContext) private var modelContext
+
+    private var balance: Double {
+        let id = saving.id
+        return saving.currentBalance(with: (try? modelContext.fetch(FetchDescriptor<SavingMovement>(
+            predicate: #Predicate { $0.savingID == id }
+        ))) ?? movements)
+    }
     private var variation: Double { saving.monthVariation(in: Date().monthStart, movements: movements) }
     private var targetRatio: Double? {
         guard let target = saving.targetAmount, target > 0 else { return nil }
@@ -541,7 +554,7 @@ private struct SavingEditor: View {
     private func deleteSaving() {
         guard let saving = request.saving else { return }
         let balanceBefore = auditBalance
-        let deletedBalance = saving.balance(with: allMovements)
+        let deletedBalance = saving.currentBalance(with: allMovements)
 
         insertAuditLog(
             action: .savingDeleted,
@@ -582,11 +595,17 @@ struct SavingDetailView: View {
 
     let saving: SavingAccount
 
+    init(saving: SavingAccount) {
+        self.saving = saving
+        let id = saving.id
+        _allMovements = Query(filter: #Predicate<SavingMovement> { $0.savingID == id })
+    }
+
     @State private var savingEditorRequest: SavingEditorRequest?
     @State private var movementEditorRequest: SavingMovementEditorRequest?
 
     private var movements: [SavingMovement] { saving.movements(from: allMovements) }
-    private var balance: Double { saving.balance(with: allMovements) }
+    private var balance: Double { saving.currentBalance(with: allMovements) }
     private var monthStart: Date { Date().monthStart }
     private var monthDeposits: Double { saving.monthDeposits(in: monthStart, movements: allMovements) }
     private var monthWithdrawals: Double { saving.monthWithdrawals(in: monthStart, movements: allMovements) }
@@ -596,7 +615,7 @@ struct SavingDetailView: View {
             spendAccounts: spendAccounts,
             accountMovements: accountMovements,
             savingAccounts: savingAccounts,
-            savingMovements: allMovements,
+            savingMovements: (try? modelContext.fetch(FetchDescriptor<SavingMovement>())) ?? allMovements,
             creditAccounts: creditAccounts,
             creditMovements: creditMovements
         )
@@ -766,17 +785,17 @@ struct SavingDetailView: View {
                 .font(.headline.bold())
                 .foregroundStyle(AppPalette.background)
 
-            if movementGroups.isEmpty {
+            if movementMonths.isEmpty {
                 ContentUnavailableView(SavingsStrings.text(.noMovements), systemImage: "list.bullet.rectangle")
                     .foregroundStyle(AppPalette.background)
                     .frame(maxWidth: .infinity, minHeight: 150)
             } else {
-                ForEach(movementGroups) { group in
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(group.month.monthTitle)
+                ForEach(movementMonths, id: \.self) { month in
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        Text(month.monthTitle)
                             .font(.subheadline.bold())
                             .foregroundStyle(AppPalette.mutedText)
-                        ForEach(group.movements) { movement in
+                        LedgerHistoryRows(descriptor: LedgerHistoryQueries.savings(saving.id, month: month)) { movement in
                             SavingMovementRow(
                                 movement: movement,
                                 onEdit: { movementEditorRequest = SavingMovementEditorRequest(saving: saving, movement: movement) },
@@ -791,10 +810,8 @@ struct SavingDetailView: View {
         .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 20))
     }
 
-    private var movementGroups: [SavingMovementGroup] {
-        Dictionary(grouping: movements, by: { $0.date.monthStart })
-            .map { SavingMovementGroup(month: $0.key, movements: $0.value.sorted { $0.date > $1.date }) }
-            .sorted { $0.month > $1.month }
+    private var movementMonths: [Date] {
+        Set(allMovements.map(\.date.monthStart)).sorted(by: >)
     }
 
     private var balancePoints: [SavingBalancePoint] {
@@ -856,13 +873,6 @@ struct SavingDetailView: View {
         }
         modelContext.delete(movement)
     }
-}
-
-private struct SavingMovementGroup: Identifiable {
-    let month: Date
-    let movements: [SavingMovement]
-
-    var id: Date { month }
 }
 
 private struct SavingMovementRow: View {
@@ -1139,7 +1149,7 @@ private struct SavingMovementEditor: View {
 
     private func accountSelectionButton(_ account: SpendAccount) -> some View {
         let isSelected = (selectedAccountID ?? primarySpendAccountID) == account.id
-        let balance = account.balance(with: accountMovements)
+        let balance = account.currentBalance(with: accountMovements)
 
         return Button {
             selectedAccountID = account.id

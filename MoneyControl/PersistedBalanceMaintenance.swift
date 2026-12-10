@@ -3,7 +3,7 @@ import SwiftData
 
 /// Derived values only. Ledger entries remain the source of truth.
 /// Call in the same context before saving a financial mutation.
-/// Reads must not rely on these fields until all mutation paths are integrated.
+/// Live reads fall back to the ledger while there are unsaved changes.
 @MainActor
 enum PersistedBalanceMaintenance {
     static func reconcileSpendAccount(_ id: UUID, in context: ModelContext) throws {
@@ -96,5 +96,78 @@ enum PersistedBalanceMaintenance {
         for id in spendIDs { try reconcileSpendAccount(id, in: context) }
         for id in creditIDs { try reconcileCreditAccount(id, in: context) }
         for id in savingIDs { try reconcileSavingAccount(id, in: context) }
+    }
+}
+
+/// Both explicit saves and SwiftData autosaves go through the same hook.
+/// A separate, read-only view of the committed store supplies the old owners.
+@MainActor
+final class LedgerMaintenance: NSObject {
+    private weak var context: ModelContext?
+
+    init(context: ModelContext) {
+        self.context = context
+        super.init()
+        NotificationCenter.default.addObserver(self, selector: #selector(prepareSave),
+                                               name: ModelContext.willSave, object: context)
+    }
+
+    @objc private func prepareSave(_ notification: Notification) {
+        guard let context else { return }
+        do {
+            try Self.prepare(context)
+        } catch {
+            // Never serve stale derived values if a maintenance fetch fails.
+            Self.readsEnabled = false
+            print("Ledger maintenance: \(error)")
+        }
+    }
+
+    static var readsEnabled = true
+
+    static func prepare(_ context: ModelContext) throws {
+        var affected = PersistedBalanceMaintenance.affected(in: context)
+        let updated = context.changedModelsArray + context.deletedModelsArray
+        var changes = context.insertedModelsArray + updated
+        let committed = ModelContext(context.container)
+        let inserted = Set(context.insertedModelsArray.map(\.persistentModelID))
+        for model in updated where !inserted.contains(model.persistentModelID) {
+            switch model {
+            case is AccountMovement, is CreditMovement, is SavingMovement,
+                 is MoneyTransaction, is ExpensePayment, is RecurrenceExclusion:
+                let old = committed.model(for: model.persistentModelID)
+                switch old {
+                case let entry as AccountMovement: affected.spend.insert(entry.accountID)
+                case let entry as CreditMovement: affected.credit.insert(entry.creditID)
+                case let entry as SavingMovement: affected.saving.insert(entry.savingID)
+                default: changes.append(old)
+                }
+            default: break
+            }
+        }
+        try MonthlyStore.invalidate(changes, in: context)
+        try PersistedBalanceMaintenance.reconcile(affected, in: context)
+    }
+}
+
+/// Only for complete, present-day balances. Historical slices and editor
+/// previews must always evaluate the supplied subset directly.
+@MainActor
+protocol LedgerAccount: PersistentModel {
+    associatedtype Entry
+    var persistedBalance: Double? { get }
+    func balance(with movements: [Entry]) -> Double
+}
+
+extension SpendAccount: LedgerAccount { typealias Entry = AccountMovement }
+extension SavingAccount: LedgerAccount { typealias Entry = SavingMovement }
+extension CreditAccount: LedgerAccount { typealias Entry = CreditMovement }
+
+extension LedgerAccount {
+    func currentBalance(with entries: @autoclosure () -> [Entry]) -> Double {
+        if LedgerMaintenance.readsEnabled, modelContext?.hasChanges == false, let persistedBalance {
+            return persistedBalance
+        }
+        return balance(with: entries())
     }
 }

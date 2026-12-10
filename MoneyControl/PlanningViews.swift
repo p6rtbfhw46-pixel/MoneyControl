@@ -467,6 +467,14 @@ struct PlanningDetailView: View {
 
     let planning: Planning
 
+    init(planning: Planning) {
+        self.planning = planning
+        let id = planning.id
+        _allItemTypes = Query(filter: #Predicate<PlanningItemType> { $0.planningId == id })
+        _allItems = Query(filter: #Predicate<PlanningItem> { $0.planningId == id })
+        _allMovements = Query(filter: #Predicate<PlanningMovement> { $0.planningId == id })
+    }
+
     @State private var planningEditorRequest: PlanningEditorRequest?
     @State private var itemTypeEditorRequest: PlanningItemTypeEditorRequest?
     @State private var itemEditorRequest: PlanningItemEditorRequest?
@@ -1321,6 +1329,15 @@ struct PlanningItemDetailView: View {
 
     let item: PlanningItem
 
+    init(item: PlanningItem) {
+        self.item = item
+        let owner = item.planningId
+        let id = item.id
+        _plannings = Query(filter: #Predicate<Planning> { $0.id == owner })
+        _allItems = Query(filter: #Predicate<PlanningItem> { $0.planningId == owner })
+        _allMovements = Query(filter: #Predicate<PlanningMovement> { $0.itemId == id })
+    }
+
     @State private var movementEditorRequest: PlanningMovementEditorRequest?
     @State private var movementConfirmation: PlanningMovementConfirmation?
     @State private var movementToDelete: PlanningMovement?
@@ -1342,14 +1359,8 @@ struct PlanningItemDetailView: View {
         max((planning?.totalBudget ?? item.plannedAmount) - otherItemsBudget, 0)
     }
 
-    private var itemMovements: [PlanningMovement] {
-        allMovements
-            .filter { $0.itemId == item.id }
-            .sorted { $0.date == $1.date ? $0.title < $1.title : $0.date > $1.date }
-    }
-
     private var realAmount: Double {
-        itemMovements.reduce(0) { $0 + abs($1.amount) }
+        allMovements.reduce(0) { $0 + abs($1.amount) }
     }
 
     private var remainingAmount: Double {
@@ -1401,7 +1412,7 @@ struct PlanningItemDetailView: View {
                         .font(.title2.bold())
                         .foregroundStyle(AppPalette.background)
 
-                    if itemMovements.isEmpty {
+                    if allMovements.isEmpty {
                         Text(planningText(
                             "Ainda não existem movimentos neste item.",
                             "There are no movements in this item yet."
@@ -1409,8 +1420,8 @@ struct PlanningItemDetailView: View {
                         .font(.subheadline)
                         .foregroundStyle(AppPalette.mutedText)
                     } else {
-                        VStack(spacing: 12) {
-                            ForEach(itemMovements) { movement in
+                        LazyVStack(spacing: 12) {
+                            LedgerHistoryRows(descriptor: LedgerHistoryQueries.planning(item.id)) { movement in
                                 PlanningMovementRow(
                                     movement: movement,
                                     accountName: movement.linkedAccountID.flatMap { id in spendAccounts.first(where: { $0.id == id })?.displayName },

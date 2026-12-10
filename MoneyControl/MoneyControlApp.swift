@@ -17,7 +17,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 #endif
 
 private enum ModelContainerLoadState {
-    case loaded(ModelContainer)
+    case loaded(ModelContainer, LedgerMaintenance)
     case failed(String)
 }
 
@@ -45,6 +45,7 @@ struct MoneyControlApp: App {
 
     private static func makeModelContainerState() -> ModelContainerLoadState {
         let schema = Schema([
+            MonthlyProjection.self,
             MoneyTransaction.self,
             ExpensePayment.self,
             PaymentHistoryEntry.self,
@@ -61,15 +62,24 @@ struct MoneyControlApp: App {
             PlanningItem.self,
             PlanningMovement.self,
         ])
+        #if DEBUG
+        let isolated = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+            || ProcessInfo.processInfo.arguments.contains("-SpendWiseIsolatedStore")
+        #else
+        let isolated = false
+        #endif
         let modelConfiguration = ModelConfiguration(
             schema: schema,
-            isStoredInMemoryOnly: false,
+            isStoredInMemoryOnly: isolated,
             cloudKitDatabase: .none
         )
 
         do {
             let container = try ModelContainer(for: schema, configurations: [modelConfiguration])
-            return .loaded(container)
+            let context = container.mainContext
+            try PersistedBalanceMaintenance.reconcileAll(in: context)
+            if context.hasChanges { try context.save() }
+            return .loaded(container, LedgerMaintenance(context: context))
         } catch {
             return .failed(String(describing: error))
         }
@@ -78,7 +88,7 @@ struct MoneyControlApp: App {
     var body: some Scene {
         WindowGroup {
             switch modelContainerState {
-            case .loaded(let container):
+            case .loaded(let container, _):
                 appRoot
                     .modelContainer(container)
             case .failed(let errorMessage):
@@ -96,16 +106,10 @@ struct MoneyControlApp: App {
             Group {
                 if hasSeenOnboarding && hasCompletedInitialSetup {
                     authenticatedAppContent
-                } else if hasSeenOnboarding {
-                    InitialSetupWizardView {
-                        hasCompletedInitialSetup = true
-                    }
-                    .transition(.opacity)
-                    .onAppear(perform: markLaunchContentReady)
                 } else {
                     OnboardingView {
-                        hasCompletedInitialSetup = false
                         hasSeenOnboarding = true
+                        hasCompletedInitialSetup = true
                     }
                     .transition(.opacity)
                     .onAppear(perform: markLaunchContentReady)

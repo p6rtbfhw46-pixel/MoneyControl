@@ -8,23 +8,46 @@
 - Migração dos dados antigos não é requisito; nunca apagar dados automaticamente. Testar com stores isoladas.
 - Continuar tarefas independentes quando houver bloqueios. Registar alterações, evidências e próxima ação antes de terminar uma sessão.
 
-## Estado atual
-| Tarefa | Estado | Evidência |
-|---|---|---|
-| Auditoria por intervalo | Implementado, não compilado | be6d5b8f224f426d0d283d4e1136a31a0b71177d |
-| Remover consulta inútil de movimentos de planeamentos no root | Implementado, não compilado | 58fde2562e21601affdcadf715c50c6bba9ac785 |
-| Histórico de pagamentos por mês/ID | Implementado no ContentView, não compilado | 66a49bced6b258737e4da6035770c37395fea511 — lista/calendário por mês, detalhes por transação e mês, fallback de análises por data de pagamento, mutações por ID, reparação em lotes de 200 |
-| Transações/pagamentos/exclusões por período | Parcial, não compilado | cb3d65e87096f79d99817187998646e4b9e6a249 — lista/calendário consultam candidatos do mês, pagamentos, exclusões e recebimentos do período via ScopedCurrentAccountMonth; serviço e componentes existentes. Consultas globais ainda necessárias noutros consumidores. |
-| Editor por ID | Implementado, não compilado | 63fe237725a6207ca5abd06c4d97dc58196c44ca + 92ce42f41ce2c0d8cd5e4c2b7bb129d028d225eb — pagamentos, exclusões, histórico e movimentos ligados; valor transferido explicitamente ao destacar ocorrência. |
-| Paginação de listas extensas | Parcial | Reparação de histórico em lotes de 200 com enumerate; listas interativas ainda sem paginação. Teste de 450 pagamentos em três páginas adicionado, não executado |
-| Saldos persistidos | Parcial, não compilado | 03e09e7a6b929db45fafba1938c762ff36edcc02 — campos opcionais e índices de movimentos. aa2ab04e24022e828927750b44729df1d30c3774 — PersistedBalanceMaintenance com reconciliação por ID e rebuild, reutilizando fórmulas originais. Ainda não ligado a todas as escritas nem utilizado nos ecrãs. |
-| Resumos mensais persistidos | Pendente | Invalidar períodos efetivamente afetados |
-| Recorrências materializadas | Pendente | Evitar contagem dupla, preservar pagamentos automáticos |
-| Índices SwiftData | Implementado, não compilado | 4bdccfd95dd93f92df1dcc83e02b790e4e9a283a — data de auditoria, mês de transações, mês/ID de pagamentos e exclusões, data de pagamento | 
-| Xcode, regressão e benchmarks | Pendente | Acesso GitHub apenas; não foi executado build. Teste de consulta/paginação 4e760e8c829baf2118643db282ef430269627adc |
+## Conversão de 9 e 10 de dezembro de 2026
 
-## Próxima ação
-Confirmar build e testes no Xcode quando disponível. ContentView mantém 10 queries globais para consumidores ainda não migrados; a lista/calendário já tem queries de âmbito mensal, mas isto não elimina ainda o carregamento global. Verificar paridade dos filtros, ordenação e callbacks de calendário, inclusive recorrências antigas e rendimento deslocado de mês. Migrar os restantes consumidores, começando pelos resumos mensais e cálculos de rendimento atribuído; integrar PersistedBalanceMaintenance nas operações de escrita, incluindo IDs antigos e novos quando se muda a conta de um movimento, antes de ativar leituras de persistedBalance. Garantir gravação no mesmo contexto, incluindo operações atualmente dependentes de autosave. Reconciliar no arranque/importação e testar reversões. Inventário inicial: ContentView, TransactionEditor, AccountsViews, CreditViews, SavingsViews, PlanningViews, SettingsEditor e InitialSetupWizardView. Materializar ocorrências com ID estável e relação a pagamentos sem duplicação, mantendo ExpensePayment e PaymentHistoryEntry até validar equivalência. Implementar paginação real de listas com agregados completos independentes. Não alterar UI, textos, traduções, navegação, regras de negócio nem requisitos não funcionais existentes.
+A referência local é `main` em `81acf34e4f4a071bb345e5054b42da15ef540e0e`. A branch de trabalho incorpora o onboarding simplificado, a confirmação de saldo zero e o cálculo independente dos cartões que foram acrescentados à referência depois da separação. O projeto Xcode passou a incluir `CurrentAccountCardCalculator.swift` no lugar da referência ao assistente removido na main. Os textos e as traduções mantêm-se na versão da main.
 
-## Validação
-Comparar com main em stores fictícias: pagamentos parciais, reversões, recorrências semanais, despesas em atraso, rendimentos para outros meses, transferências, créditos, poupanças e planeamentos. Verificar listas com mais de uma página. Medir arranque, mudança de mês e save com históricos crescentes. Nenhum resultado de compilação ou performance foi confirmado.
+### Persistência e leitura
+
+- O contexto principal conserva um observador de `ModelContext.willSave` para gravações explícitas e automáticas. A manutenção identifica as contas antigas pelo estado já gravado e as novas pelo estado pendente. Reconcilia as contas afetadas com as fórmulas de domínio. O arranque reconcilia os três tipos de saldo. Enquanto existem alterações pendentes, os cálculos usam movimentos. As simulações e os gráficos históricos continuam a calcular o subconjunto respetivo.
+- `MonthlyProjection` guarda uma linha por mês com rendimentos imputados, despesas, valor em falta e ocorrências identificadas pela transação, mês e dia. O calendário e o fuso horário fazem parte da validade. A lista e o calendário materializam o mês a pedido. Não se geram transações financeiras em duplicado. Os pagamentos e o histórico continuam a ser a fonte de verdade.
+- Pagamentos invalidam o mês de referência. Exclusões abrangem também o orçamento de destino do rendimento. Nas alterações de séries, verificam-se os meses já materializados contra a definição anterior e a nova. A próxima leitura reconstrói o período em falta. As cópias de segurança incluem os registos de origem e excluem os dados derivados.
+- A conta corrente consulta candidatos do mês, pagamentos, exclusões, recebimentos e histórico por período. O editor e os detalhes usam os identificadores relevantes. Os lembretes usam a janela de cinco meses da main. O cálculo automático verifica cada mês até hoje e só entrega à rotina original de gravação os valores em falta, após concluir as leituras.
+- Os históricos de contas, créditos, poupanças e itens de planeamento aplicam limites progressivos de 100 linhas à consulta SwiftData, com uma linha de antecipação. A data, o desempate original por nota ou título quando aplicável e o UUID dão uma ordenação estável. O histórico de crédito mantém o filtro do tipo de utilização, incluindo a categoria residual. As consultas dos totais e as operações de eliminação continuam a abranger todos os movimentos relevantes. Nas listas mensais que expandem uma transação em vários dias, a paginação visual é feita depois da expansão e dos filtros.
+- O root deixou de observar permanentemente seis tabelas históricas. Os relatórios cumulativos que exigem todo o histórico partilham as leituras durante o cálculo síncrono e libertam os resultados no ciclo seguinte. Exportação, reposição, reparações e alguns editores ainda precisam de conjuntos completos. A reconciliação de uma conta tem custo proporcional ao seu histórico.
+
+### Validação reproduzível
+
+Usar o esquema `MoneyControl Full Tests`. O esquema `MoneyControl` omite a interface. O alvo usado foi iOS, porque o código da aplicação importa UIKit. O Xcode 27 foi selecionado apenas no processo de compilação.
+
+```sh
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild \
+  -project MoneyControl.xcodeproj -scheme 'MoneyControl Full Tests' \
+  -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.0' \
+  -derivedDataPath /private/tmp/SpendWiseIncrementalBuild \
+  -parallel-testing-enabled NO test
+```
+
+Os testes de interface passam o argumento de depuração `-SpendWiseIsolatedStore`. A regressão de persistência cria uma base SQLite temporária com URL exclusiva, fecha-a e volta a abri-la. Os restantes testes de dados usam bases em memória. Não é necessário utilizar nem apagar a base pessoal.
+
+A suíte de 44 testes unitários passou. Abrange os testes da main, o percurso de 450 pagamentos, transferências e reversões, mudança de titular, rollback, pagamentos semanais parciais, exclusões, imputação futura, resumos após reabertura, alterações e remoção de séries, repetição do processamento automático, planeamentos e paginação com empates de data.
+
+### Medições no simulador
+
+Cada dimensão contém o número indicado de transações e igual número de movimentos, em 60 meses, numa conta. Tempos em milissegundos de uma execução Debug em memória. As colunas de meses medem o conjunto de 12 meses. A última coluna inclui inserir um movimento e gravar.
+
+| Registos por tipo | Reconciliação de arranque | 12 meses sem resumo | 12 meses com resumo | Gravação |
+|---:|---:|---:|---:|---:|
+| 250 | 1,81 | 6,49 | 0,65 | 2,48 |
+| 1 500 | 8,80 | 16,26 | 0,60 | 12,11 |
+
+A reconciliação mede apenas a componente de persistência do arranque. A medição de lançamento da interface usa uma base vazia isolada. Os resultados não constituem uma comparação de velocidade com a main nem uma medição num dispositivo físico. O compilador assinala avisos de isolamento de atores nas rotinas de cálculo em segundo plano.
+
+### Resultado do esquema completo
+
+O Xcode concluiu o esquema `MoneyControl Full Tests` com `TEST SUCCEEDED` no iPhone 18 Pro com iOS 27.0. Passaram 44 testes unitários e 7 execuções de interface, sem falhas. A média de cinco lançamentos foi 1,917 s. O resultado local desta execução ficou em `/private/tmp/SpendWiseIncrementalBuild/Logs/Test/Test-MoneyControl Full Tests-2026.12.10_10-12-39-+0000.xcresult`.

@@ -15,6 +15,7 @@ final class MoneyControlUITests: XCTestCase {
 
         app = XCUIApplication()
         app.launchArguments = [
+            "-SpendWiseIsolatedStore",
             "-hasSeenOnboarding", "YES",
             "-hasCompletedInitialSetup", "YES",
             "-appLockEnabled", "NO",

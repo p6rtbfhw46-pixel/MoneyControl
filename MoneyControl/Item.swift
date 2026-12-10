@@ -10,7 +10,7 @@ import SwiftData
 
 @Model
 final class MoneyTransaction {
-    #Index<MoneyTransaction>([\.monthStart])
+    #Index<MoneyTransaction>([\.monthStart], [\.id], [\.accountID])
 
     var id: UUID
     var title: String
@@ -129,7 +129,7 @@ final class ExpensePayment {
 
 @Model
 final class PaymentHistoryEntry {
-    #Index<PaymentHistoryEntry>([\.monthStart], [\.transactionID, \.monthStart], [\.paidAt])
+    #Index<PaymentHistoryEntry>([\.monthStart], [\.transactionID, \.monthStart], [\.paidAt], [\.accountID])
 
     var id: UUID
     var transactionID: UUID
@@ -184,7 +184,7 @@ final class SpendAccount {
 
 @Model
 final class AccountMovement {
-    #Index<AccountMovement>([\.accountID], [\.accountID, \.date])
+    #Index<AccountMovement>([\.accountID], [\.accountID, \.date], [\.date], [\.id], [\.transactionID], [\.paymentHistoryID])
 
     var id: UUID
     var accountID: UUID
@@ -304,7 +304,7 @@ final class CreditAccount {
 
 @Model
 final class CreditMovement {
-    #Index<CreditMovement>([\.creditID], [\.creditID, \.date])
+    #Index<CreditMovement>([\.creditID], [\.creditID, \.date], [\.date], [\.id], [\.linkedTransactionID])
 
     var id: UUID
     var creditID: UUID
@@ -376,7 +376,7 @@ final class SavingAccount {
 
 @Model
 final class SavingMovement {
-    #Index<SavingMovement>([\.savingID], [\.savingID, \.date])
+    #Index<SavingMovement>([\.savingID], [\.savingID, \.date], [\.date], [\.id], [\.linkedTransactionID])
 
     var id: UUID
     var savingID: UUID
@@ -446,6 +446,7 @@ final class Planning {
 
 @Model
 final class PlanningItemType {
+    #Index<PlanningItemType>([\.planningId])
     var id: UUID
     var name: String
     var icon: String?
@@ -474,6 +475,7 @@ final class PlanningItemType {
 
 @Model
 final class PlanningItem {
+    #Index<PlanningItem>([\.planningId])
     var id: UUID
     var planningId: UUID
     var itemTypeId: UUID?
@@ -511,6 +513,7 @@ final class PlanningItem {
 
 @Model
 final class PlanningMovement {
+    #Index<PlanningMovement>([\.planningId], [\.itemId])
     var id: UUID
     var planningId: UUID
     var itemId: UUID
