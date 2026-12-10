@@ -121,6 +121,48 @@ struct DatabaseV2BackupServiceTests {
     }
 
     @Test
+    func restoreReconcilesAggregatePaymentAndPreviouslyCreditedSalary() throws {
+        let calendar = Calendar.current
+        let month = try #require(calendar.date(from: DateComponents(year: 2020, month: 1, day: 1)))
+        let account = SpendAccount(name: "Conta", initialBalance: 200, isPrimary: true)
+        let salary = MoneyTransaction(title: "Vencimento", day: 1, monthStart: month, amount: 100,
+            kind: "income", accountID: account.id)
+        let bill = MoneyTransaction(title: "Fatura", day: 1, monthStart: month, amount: 50,
+            kind: "expense", accountID: account.id)
+        let payment = ExpensePayment(transactionID: bill.id, monthStart: month, amountPaid: 20, occurrenceDay: nil)
+        let credit = AccountMovement(accountID: account.id, transactionID: salary.id, date: month,
+            type: "income", amount: 100, note: "")
+        let source = SpendWiseBackup(transactions: [salary, bill].map(BackupTransaction.init),
+            payments: [BackupPayment(payment: payment)], paymentHistory: [], exclusions: [],
+            spendAccounts: [BackupSpendAccount(account: account)], accountMovements: [BackupAccountMovement(movement: credit)])
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let container = try SpendWiseV2PreviewContainer.makeInMemory()
+        let context = ModelContext(container)
+        let restore = SpendWiseV2BackupService(context: context)
+        try restore.importData(encoder.encode(source))
+        func assertRestored() throws {
+            let reopened = ModelContext(container)
+            let rows = try reopened.fetch(FetchDescriptor<MonthlyTransactionV2>())
+            let income = try #require(rows.first { $0.kind == "income" })
+            let expense = try #require(rows.first { $0.kind == "expense" })
+            #expect(income.paidOrReceivedAmountMinorUnits == 10_000)
+            #expect(income.status == "paid")
+            #expect(expense.paidOrReceivedAmountMinorUnits == 2_000)
+            #expect(expense.status == "partiallyPaid")
+            #expect(try reopened.fetch(FetchDescriptor<SpendAccountV2>()).first?.currentBalanceMinorUnits == 28_000)
+            #expect(try reopened.fetchCount(FetchDescriptor<AccountMovementV2>()) == 2)
+            let summary = try #require(reopened.fetch(FetchDescriptor<MonthlySummaryV2>()).first { $0.periodKey == 202001 })
+            #expect(summary.unpaidExpensesMinorUnits == 3_000)
+        }
+        try assertRestored()
+        try restore.importData(restore.exportData())
+        try assertRestored()
+        try MonthlyTransactionServiceV2(context: context).delete(transactionID: salary.id)
+        #expect(try context.fetch(FetchDescriptor<SpendAccountV2>()).first?.currentBalanceMinorUnits == 18_000)
+    }
+
+    @Test
     func deleteAllDataRemovesTheV2Store() throws {
         let container = try SpendWiseV2PreviewContainer.makeInMemory()
         let context = ModelContext(container)
