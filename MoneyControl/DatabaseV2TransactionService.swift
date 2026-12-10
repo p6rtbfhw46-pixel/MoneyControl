@@ -31,7 +31,8 @@ final class MonthlyTransactionServiceV2 {
         accountID: UUID? = nil,
         recurringTransactionID: UUID? = nil,
         revisionID: String? = nil,
-        budgetPeriodKey: Int? = nil
+        budgetPeriodKey: Int? = nil,
+        markAsPaid: Bool = false
     ) throws -> MonthlyTransactionV2 {
         guard amountMinorUnits > 0 else { throw MonthlyTransactionServiceV2Error.invalidAmount }
         guard try period(periodKey: periodKey)?.id == periodID else {
@@ -64,11 +65,20 @@ final class MonthlyTransactionServiceV2 {
             customIconBrandDomain: customIconBrandDomain,
             customIconURL: customIconURL,
             accountID: accountID,
-            budgetPeriodKey: budgetPeriodKey
+            budgetPeriodKey: budgetPeriodKey,
+            isAutomatic: autoMarkPaidOnDay
         )
         context.insert(transaction)
         do {
-            try AutomaticPaymentServiceV2(context: context).settle(transaction)
+            if markAsPaid && kind == "expense", let accountID {
+                let effect = "expense-ui::\(transaction.id.uuidString)"
+                try PaymentServiceV2(context: context).recordPayment(transactionID: transaction.id, accountID: accountID,
+                    amountMinorUnits: amountMinorUnits, operationID: effect, effectID: effect,
+                    occurredAt: scheduledDate, persist: false)
+            } else {
+                try AutomaticPaymentServiceV2(context: context).settle(transaction)
+            }
+            try rebuildBudgetPeriod(transaction.budgetPeriodKey, excluding: periodKey)
             try rebuildAndSave(periodKey: periodKey)
         } catch {
             context.rollback()
@@ -92,7 +102,8 @@ final class MonthlyTransactionServiceV2 {
         customIconBrandDomain: String? = nil,
         customIconURL: String? = nil,
         scheduledDate: Date,
-        accountID: UUID?
+        accountID: UUID?,
+        budgetPeriodKey: Int? = nil
     ) throws {
         guard amountMinorUnits > 0 else { throw MonthlyTransactionServiceV2Error.invalidAmount }
         guard let transaction = try transaction(id: transactionID) else {
@@ -103,6 +114,7 @@ final class MonthlyTransactionServiceV2 {
         }
 
         do {
+            let oldBudgetPeriod = transaction.budgetPeriodKey
             let oldPeriod = transaction.periodKey
             if transaction.kind == "income", transaction.paidOrReceivedAmountMinorUnits > 0,
                transaction.scheduledAmountMinorUnits != amountMinorUnits || transaction.accountID != accountID
@@ -119,6 +131,7 @@ final class MonthlyTransactionServiceV2 {
             transaction.linkedCreditID = linkedCreditID
             transaction.linkedSavingID = linkedSavingID
             transaction.autoMarkPaidOnDay = autoMarkPaidOnDay
+            transaction.isAutomatic = autoMarkPaidOnDay
             transaction.customIconBrandName = customIconBrandName
             transaction.customIconBrandDomain = customIconBrandDomain
             transaction.customIconURL = customIconURL
@@ -140,7 +153,10 @@ final class MonthlyTransactionServiceV2 {
                 if transaction.budgetPeriodKey == oldPeriod { transaction.budgetPeriodKey = period.rawValue }
                 try MonthlySummaryServiceV2(context: context).rebuildSummary(periodKey: oldPeriod, persist: false)
             }
+            if let budgetPeriodKey { transaction.budgetPeriodKey = budgetPeriodKey }
             try AutomaticPaymentServiceV2(context: context).settle(transaction)
+            try rebuildBudgetPeriod(oldBudgetPeriod, excluding: transaction.periodKey)
+            try rebuildBudgetPeriod(transaction.budgetPeriodKey, excluding: transaction.periodKey)
             try rebuildAndSave(periodKey: transaction.periodKey)
         } catch {
             context.rollback()
@@ -183,6 +199,7 @@ final class MonthlyTransactionServiceV2 {
         }
 
         let periodKey = transaction.periodKey
+        let budget = transaction.budgetPeriodKey
         do {
             try removePostings(for: transactionID)
             if transaction.recurringTransactionID != nil {
@@ -194,6 +211,7 @@ final class MonthlyTransactionServiceV2 {
             } else {
                 context.delete(transaction)
             }
+            try rebuildBudgetPeriod(budget, excluding: periodKey)
             try rebuildAndSave(periodKey: periodKey)
         } catch {
             context.rollback()
@@ -251,6 +269,13 @@ final class MonthlyTransactionServiceV2 {
         context.delete(movement)
 
         try rebuildAndSave(periodKey: transaction.periodKey)
+    }
+
+    private func rebuildBudgetPeriod(_ key: Int?, excluding periodKey: Int) throws {
+        guard let key, key != periodKey else { return }
+        let period = V2PeriodKey(rawValue: key)
+        _ = try MonthlyPeriodV2Repository(context: context).periodOrCreate(periodKey: key, year: period.year, month: period.month)
+        try MonthlySummaryServiceV2(context: context).rebuildSummary(periodKey: key, persist: false)
     }
 
     private func rebuildAndSave(periodKey: Int) throws {

@@ -945,6 +945,7 @@ struct V2TransactionEditorRequest: Identifiable, Equatable {
     let periodKey: Int
     let title: String
     let amountMinorUnits: Int64
+    let budgetPeriodKey: Int?
     let paidAmountMinorUnits: Int64
     let currencyCode: String
     let minorUnitScale: Int
@@ -974,6 +975,7 @@ struct V2TransactionEditorRequest: Identifiable, Equatable {
         title: String,
         amountMinorUnits: Int64,
         paidAmountMinorUnits: Int64 = 0,
+        budgetPeriodKey: Int? = nil,
         currencyCode: String,
         minorUnitScale: Int,
         kind: String,
@@ -1001,6 +1003,7 @@ struct V2TransactionEditorRequest: Identifiable, Equatable {
         self.periodKey = periodKey
         self.title = title
         self.amountMinorUnits = amountMinorUnits
+        self.budgetPeriodKey = budgetPeriodKey
         self.paidAmountMinorUnits = paidAmountMinorUnits
         self.currencyCode = currencyCode
         self.minorUnitScale = minorUnitScale

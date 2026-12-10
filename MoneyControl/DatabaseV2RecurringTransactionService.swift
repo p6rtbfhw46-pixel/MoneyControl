@@ -65,7 +65,8 @@ final class RecurringTransactionServiceV2 {
             customIconBrandDomain: customIconBrandDomain,
             customIconURL: customIconURL,
             accountID: accountID,
-            budgetPeriodRule: budgetPeriodRule
+            budgetPeriodRule: budgetPeriodRule,
+            isAutomatic: autoMarkPaidOnDay
         )
         context.insert(recurring)
         try RecurrenceGenerationServiceV2(context: context, calendar: calendar)
@@ -119,6 +120,7 @@ final class RecurringTransactionServiceV2 {
         recurring.linkedCreditID = linkedCreditID
         recurring.linkedSavingID = linkedSavingID
         recurring.autoMarkPaidOnDay = autoMarkPaidOnDay
+        recurring.isAutomatic = autoMarkPaidOnDay
         recurring.customIconBrandName = customIconBrandName
         recurring.customIconBrandDomain = customIconBrandDomain
         recurring.customIconURL = customIconURL

@@ -93,4 +93,44 @@ struct DatabaseV2TransactionServiceTests {
         #expect(try reopened.fetchCount(FetchDescriptor<AccountMovementV2>()) == 0)
         #expect(try reopened.fetchCount(FetchDescriptor<PaymentHistoryEntryV2>()) == 0)
     }
+
+    @Test
+    func recurringSalarySurvivesReopeningAndMovingAnOccurrence() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("isolated.sqlite")
+        let today = Calendar.current.startOfDay(for: .now)
+        let future = try #require(Calendar.current.date(byAdding: .month, value: 1, to: today))
+        let key = V2PeriodKey(date: today, calendar: .current).rawValue
+        let identity: String
+        do {
+            let container = try SpendWiseV2PreviewContainer.makePersistent(at: url)
+            let context = ModelContext(container)
+            let account = SpendAccountV2(name: "Conta", currencyCode: "EUR", minorUnitScale: 2)
+            context.insert(account)
+            try context.save()
+            _ = try RecurringTransactionServiceV2(context: context).create(startsAt: today, endsAt: nil,
+                frequency: "monthly", occurrenceDay: Calendar.current.component(.day, from: today),
+                occurrenceWeekday: nil, description: "Vencimento", amountMinorUnits: 10_000,
+                currencyCode: "EUR", kind: "income", category: nil, accountID: account.id, budgetPeriodRule: nil)
+            let row = try #require(context.fetch(FetchDescriptor<MonthlyTransactionV2>()).first { $0.periodKey == key })
+            identity = row.occurrenceIdentity
+            #expect(row.status == "paid")
+            #expect(account.currentBalanceMinorUnits == 10_000)
+            try MonthlyTransactionServiceV2(context: context).update(transactionID: row.id,
+                description: "Vencimento", amountMinorUnits: 13_000, kind: "income", category: nil,
+                scheduledDate: future, accountID: account.id)
+        }
+        let container = try SpendWiseV2PreviewContainer.makePersistent(at: url)
+        let context = ModelContext(container)
+        try RecurrenceGenerationServiceV2(context: context).ensureCurrentWindow(now: today)
+        #expect(try AutomaticPaymentServiceV2(context: context).settleDueTransactions(now: today) == 0)
+        let occurrences = try context.fetch(FetchDescriptor<MonthlyTransactionV2>())
+        #expect(occurrences.count == 13)
+        let edited = try #require(occurrences.first { $0.occurrenceIdentity == identity })
+        #expect(edited.periodKey == V2PeriodKey(date: future, calendar: .current).rawValue)
+        #expect(edited.scheduledAmountMinorUnits == 13_000)
+        #expect(try context.fetch(FetchDescriptor<SpendAccountV2>()).first?.currentBalanceMinorUnits == 0)
+    }
 }

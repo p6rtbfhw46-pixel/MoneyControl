@@ -130,6 +130,7 @@ final class RecurrenceGenerationServiceV2 {
                         customIconBrandDomain: recurringTransaction.customIconBrandDomain,
                         customIconURL: recurringTransaction.customIconURL,
                         accountID: recurringTransaction.accountID,
+                        budgetPeriodKey: recurringTransaction.budgetPeriodRule == "nextMonth" ? period.addingMonths(1).rawValue : nil,
                         isAutomatic: recurringTransaction.isAutomatic
                     )
                     context.insert(transaction)

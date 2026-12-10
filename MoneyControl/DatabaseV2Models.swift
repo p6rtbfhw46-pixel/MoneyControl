@@ -5,6 +5,7 @@ import SwiftData
 /// container until the migration plan and compatibility checks are complete.
 @Model
 final class MonthlyPeriodV2 {
+    #Index<MonthlyPeriodV2>([\.id])
     @Attribute(.unique) var periodKey: Int
     var id: UUID
     var year: Int
@@ -116,6 +117,7 @@ final class RecurringTransactionV2 {
 
 @Model
 final class MonthlyTransactionV2 {
+    #Index<MonthlyTransactionV2>([\.periodKey, \.scheduledDate, \.id], [\.budgetPeriodKey], [\.id], [\.scheduledDate, \.status], [\.isIndividuallyModified, \.recurringTransactionID])
     @Attribute(.unique) var occurrenceIdentity: String
     var id: UUID
     var periodID: UUID
@@ -298,6 +300,7 @@ final class SpendAccountV2 {
 
 @Model
 final class AccountMovementV2 {
+    #Index<AccountMovementV2>([\.transactionID], [\.accountID, \.occurredAt])
     @Attribute(.unique) var effectID: String
     var operationID: String
     var effectRole: String
@@ -560,6 +563,7 @@ final class RecurrenceGenerationMarkerV2 {
 
 @Model
 final class PaymentHistoryEntryV2 {
+    #Index<PaymentHistoryEntryV2>([\.transactionID], [\.effectID])
     @Attribute(.unique) var id: UUID
     var transactionID: UUID
     var periodKey: Int
@@ -636,6 +640,7 @@ final class RecurrenceExclusionV2 {
 
 @Model
 final class AuditLogEntryV2 {
+    #Index<AuditLogEntryV2>([\.transactionID], [\.date])
     @Attribute(.unique) var eventIdentity: String
     @Attribute(.unique) var id: UUID
     var date: Date

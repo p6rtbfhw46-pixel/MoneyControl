@@ -29,6 +29,8 @@ struct PaymentEditorV2: View {
         request: V2PaymentEditorRequest,
         onSaved: @escaping (SaveResultNotice) -> Void = { _ in }
     ) {
+        let id = request.transactionID
+        _paymentHistory = Query(filter: #Predicate<PaymentHistoryEntryV2> { $0.transactionID == id }, sort: \.paidAt, order: .reverse)
         self.request = request
         self.onSaved = onSaved
         _selectedAmount = State(initialValue: 0)
@@ -55,8 +57,6 @@ struct PaymentEditorV2: View {
 
     private var visibleHistory: [PaymentHistoryEntryV2] {
         paymentHistory
-            .filter { $0.transactionID == request.transactionID }
-            .sorted { $0.paidAt > $1.paidAt }
     }
 
     private var selectedAccountName: String {

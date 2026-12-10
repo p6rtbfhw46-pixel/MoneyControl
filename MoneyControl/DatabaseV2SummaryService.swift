@@ -28,8 +28,12 @@ final class MonthlySummaryServiceV2 {
         if let openingBalanceMinorUnits {
             summary.openingBalanceMinorUnits = openingBalanceMinorUnits
         }
-        summary.projectedIncomeMinorUnits = transactions
-            .filter { $0.kind.lowercased() == "income" }
+        let attributedIncome = try context.fetch(FetchDescriptor<MonthlyTransactionV2>(
+            predicate: #Predicate { $0.kind == "income" && $0.budgetPeriodKey == periodKey &&
+                $0.periodKey != periodKey && !$0.isExcluded && !$0.isCancelled }
+        ))
+        summary.projectedIncomeMinorUnits = (transactions + attributedIncome)
+            .filter { $0.kind.lowercased() == "income" && ($0.budgetPeriodKey ?? $0.periodKey) == periodKey }
             .reduce(0) { $0 + $1.scheduledAmountMinorUnits }
         summary.receivedIncomeMinorUnits = transactions
             .filter { $0.kind.lowercased() == "income" }

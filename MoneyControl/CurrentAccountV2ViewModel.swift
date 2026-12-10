@@ -158,13 +158,14 @@ final class CurrentAccountV2ViewModel {
             try fetchRecurringTransaction(id: id)
         }
         return V2TransactionEditorRequest(
-            transactionID: recurring == nil ? transaction.id : nil,
+            transactionID: transaction.id,
             recurringTransactionID: recurring?.id,
             mode: transaction.kind.lowercased() == "income" ? .income : .expense,
             periodKey: snapshot.periodKey,
             title: transaction.descriptionText,
             amountMinorUnits: transaction.scheduledAmountMinorUnits,
             paidAmountMinorUnits: transaction.paidOrReceivedAmountMinorUnits,
+            budgetPeriodKey: transaction.budgetPeriodKey,
             currencyCode: account?.currencyCode ?? "EUR",
             minorUnitScale: account?.minorUnitScale ?? 2,
             kind: transaction.kind,

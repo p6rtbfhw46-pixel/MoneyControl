@@ -141,9 +141,9 @@ final class CurrentAccountV2Repository {
             status: status
         )
         let summary = try fetchSummary(periodKey: periodKey)
-        let recurrences = try allRecurringTransactions()
-        let creditNames = try allCreditNames()
-        let savingNames = try allSavingNames()
+        let recurrences = try allRecurringTransactions(ids: Array(Set(transactions.compactMap(\.recurringTransactionID))))
+        let creditNames = try allCreditNames(ids: Array(Set(transactions.compactMap(\.linkedCreditID))))
+        let savingNames = try allSavingNames(ids: Array(Set(transactions.compactMap(\.linkedSavingID))))
         let historyTransactionIDs = try paymentHistoryTransactionIDs(for: transactions)
         // Include accounts without a transaction in the selected month so a
         // newly created account still appears in the current-account cards.
@@ -181,24 +181,27 @@ final class CurrentAccountV2Repository {
         ))
     }
 
-    private func allRecurringTransactions() throws -> [UUID: RecurringTransactionV2] {
-        Dictionary(uniqueKeysWithValues: try context.fetch(FetchDescriptor<RecurringTransactionV2>()).map { ($0.id, $0) })
+    private func allRecurringTransactions(ids: [UUID]) throws -> [UUID: RecurringTransactionV2] {
+        guard !ids.isEmpty else { return [:] }
+        return Dictionary(uniqueKeysWithValues: try context.fetch(FetchDescriptor<RecurringTransactionV2>(predicate: #Predicate { ids.contains($0.id) })).map { ($0.id, $0) })
     }
 
-    private func allCreditNames() throws -> [UUID: String] {
-        Dictionary(uniqueKeysWithValues: try context.fetch(FetchDescriptor<CreditAccountV2>()).map { ($0.id, $0.name) })
+    private func allCreditNames(ids: [UUID]) throws -> [UUID: String] {
+        guard !ids.isEmpty else { return [:] }
+        return Dictionary(uniqueKeysWithValues: try context.fetch(FetchDescriptor<CreditAccountV2>(predicate: #Predicate { ids.contains($0.id) })).map { ($0.id, $0.name) })
     }
 
-    private func allSavingNames() throws -> [UUID: String] {
-        Dictionary(uniqueKeysWithValues: try context.fetch(FetchDescriptor<SavingAccountV2>()).map { ($0.id, $0.name) })
+    private func allSavingNames(ids: [UUID]) throws -> [UUID: String] {
+        guard !ids.isEmpty else { return [:] }
+        return Dictionary(uniqueKeysWithValues: try context.fetch(FetchDescriptor<SavingAccountV2>(predicate: #Predicate { ids.contains($0.id) })).map { ($0.id, $0.name) })
     }
 
     private func paymentHistoryTransactionIDs(for transactions: [MonthlyTransactionV2]) throws -> Set<UUID> {
-        let ids = Set(transactions.map(\.id))
+        let ids = transactions.map(\.id)
         guard !ids.isEmpty else { return [] }
-        return Set(try context.fetch(FetchDescriptor<PaymentHistoryEntryV2>()).compactMap { entry in
-            ids.contains(entry.transactionID) ? entry.transactionID : nil
-        })
+        return Set(try context.fetch(FetchDescriptor<PaymentHistoryEntryV2>(
+            predicate: #Predicate { ids.contains($0.transactionID) }
+        )).map(\.transactionID))
     }
 
     private func fetchTransactions(
@@ -213,23 +216,23 @@ final class CurrentAccountV2Repository {
         case let (.some(kind), .some(status)):
             if status == "unpaid" {
                 predicate = #Predicate {
-                    $0.periodKey == periodKey && $0.kind == kind && $0.status != "paid"
+                    !$0.isCancelled && !$0.isExcluded && $0.periodKey == periodKey && $0.kind == kind && $0.status != "paid"
                 }
             } else {
                 predicate = #Predicate {
-                    $0.periodKey == periodKey && $0.kind == kind && $0.status == status
+                    !$0.isCancelled && !$0.isExcluded && $0.periodKey == periodKey && $0.kind == kind && $0.status == status
                 }
             }
         case let (.some(kind), nil):
-            predicate = #Predicate { $0.periodKey == periodKey && $0.kind == kind }
+            predicate = #Predicate { !$0.isCancelled && !$0.isExcluded && $0.periodKey == periodKey && $0.kind == kind }
         case let (nil, .some(status)):
             if status == "unpaid" {
-                predicate = #Predicate { $0.periodKey == periodKey && $0.status != "paid" }
+                predicate = #Predicate { !$0.isCancelled && !$0.isExcluded && $0.periodKey == periodKey && $0.status != "paid" }
             } else {
-                predicate = #Predicate { $0.periodKey == periodKey && $0.status == status }
+                predicate = #Predicate { !$0.isCancelled && !$0.isExcluded && $0.periodKey == periodKey && $0.status == status }
             }
         case (nil, nil):
-            predicate = #Predicate { $0.periodKey == periodKey }
+            predicate = #Predicate { !$0.isCancelled && !$0.isExcluded && $0.periodKey == periodKey }
         }
 
         var descriptor = FetchDescriptor<MonthlyTransactionV2>(
@@ -260,21 +263,21 @@ final class CurrentAccountV2Repository {
         case let (.some(kind), .some(status)):
             if status == "unpaid" {
                 return #Predicate {
-                    $0.periodKey == periodKey && $0.kind == kind && $0.status != "paid"
+                    !$0.isCancelled && !$0.isExcluded && $0.periodKey == periodKey && $0.kind == kind && $0.status != "paid"
                 }
             }
             return #Predicate {
-                $0.periodKey == periodKey && $0.kind == kind && $0.status == status
+                !$0.isCancelled && !$0.isExcluded && $0.periodKey == periodKey && $0.kind == kind && $0.status == status
             }
         case let (.some(kind), nil):
-            return #Predicate { $0.periodKey == periodKey && $0.kind == kind }
+            return #Predicate { !$0.isCancelled && !$0.isExcluded && $0.periodKey == periodKey && $0.kind == kind }
         case let (nil, .some(status)):
             if status == "unpaid" {
-                return #Predicate { $0.periodKey == periodKey && $0.status != "paid" }
+                return #Predicate { !$0.isCancelled && !$0.isExcluded && $0.periodKey == periodKey && $0.status != "paid" }
             }
-            return #Predicate { $0.periodKey == periodKey && $0.status == status }
+            return #Predicate { !$0.isCancelled && !$0.isExcluded && $0.periodKey == periodKey && $0.status == status }
         case (nil, nil):
-            return #Predicate { $0.periodKey == periodKey }
+            return #Predicate { !$0.isCancelled && !$0.isExcluded && $0.periodKey == periodKey }
         }
     }
 
