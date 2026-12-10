@@ -7,7 +7,7 @@ import Testing
 struct IncrementalStoreTests {
     private func makeContainer() throws -> ModelContainer {
         try ModelContainer(for: MoneyTransaction.self, ExpensePayment.self, RecurrenceExclusion.self,
-            MonthlyProjection.self, SpendAccount.self, AccountMovement.self, CreditAccount.self,
+            MonthlyProjection.self, ProjectionWindowState.self, SpendAccount.self, AccountMovement.self, CreditAccount.self,
             CreditMovement.self, SavingAccount.self, SavingMovement.self,
             PlanningItem.self, PlanningMovement.self, PaymentHistoryEntry.self, AuditLogEntry.self,
             configurations: ModelConfiguration(isStoredInMemoryOnly: true))
@@ -182,7 +182,7 @@ struct IncrementalStoreTests {
         let url = folder.appendingPathComponent("regression.store")
         func open() throws -> ModelContainer {
             try ModelContainer(for: MoneyTransaction.self, ExpensePayment.self, RecurrenceExclusion.self,
-                MonthlyProjection.self, SpendAccount.self, AccountMovement.self, CreditAccount.self,
+                MonthlyProjection.self, ProjectionWindowState.self, SpendAccount.self, AccountMovement.self, CreditAccount.self,
                 CreditMovement.self, SavingAccount.self, SavingMovement.self,
                 configurations: ModelConfiguration(url: url, cloudKitDatabase: .none))
         }
@@ -295,5 +295,48 @@ extension IncrementalStoreTests {
         try verify(LedgerHistoryQueries.credit(owner, month: date, matching: selected), expected: 129)
         try verify(LedgerHistoryQueries.savings(owner, month: date), expected: 258)
         try verify(LedgerHistoryQueries.planning(owner), expected: 259)
+    }
+}
+
+extension IncrementalStoreTests {
+    @Test func rollingWindowRepairsAfterAnAbsenceWithoutPostingCash() throws {
+        let container = try makeContainer()
+        let context = container.mainContext
+        let now = Date.monthStart(month: 2, year: 2026)
+        let cost = MoneyTransaction(title: "Renewal", day: 28, monthStart: now, amount: 25,
+            kind: TransactionKind.expense.rawValue, repeatsEveryMonth: true)
+        context.insert(cost)
+        try context.save()
+        try MonthlyStore.ensureWindow(at: now, in: context)
+        #expect(try context.fetchCount(FetchDescriptor<MonthlyProjection>()) == 13)
+        let resumed = Calendar.current.date(byAdding: .month, value: 17, to: now)!
+        try MonthlyStore.ensureWindow(at: resumed, in: context)
+        try MonthlyStore.ensureWindow(at: resumed, in: context)
+        let all = try context.fetch(FetchDescriptor<MonthlyProjection>())
+        #expect(all.count == 30)
+        #expect(Set(all.map(\.month)).count == all.count)
+        #expect(all.allSatisfy { $0.expenses == 25 })
+        #expect(try context.fetchCount(FetchDescriptor<AccountMovement>()) == 0)
+        #expect(try context.fetchCount(FetchDescriptor<ExpensePayment>()) == 0)
+    }
+
+    @Test func financialUnitRollsBackOnFailureKeepingEarlierEdits() throws {
+        enum Rejected: Error { case invalid }
+        let container = try makeContainer()
+        let context = container.mainContext
+        let account = SpendAccount(name: "Cash", initialBalance: 120)
+        context.insert(account)
+        do {
+            try LedgerMaintenance.transaction(in: context) {
+                context.insert(AccountMovement(accountID: account.id, type: "expensePayment", amount: -12, note: ""))
+                context.insert(ExpensePayment(transactionID: UUID(), monthStart: Date().monthStart, amountPaid: 12))
+                throw Rejected.invalid
+            }
+            Issue.record("Expected failure")
+        } catch Rejected.invalid {}
+        let check = ModelContext(container)
+        #expect(try check.fetchCount(FetchDescriptor<AccountMovement>()) == 0)
+        #expect(try check.fetchCount(FetchDescriptor<ExpensePayment>()) == 0)
+        #expect(try check.fetch(FetchDescriptor<SpendAccount>()).first?.persistedBalance == 120)
     }
 }

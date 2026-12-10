@@ -113,17 +113,41 @@ final class LedgerMaintenance: NSObject {
     }
 
     @objc private func prepareSave(_ notification: Notification) {
-        guard let context else { return }
+        guard let context, !Self.prepared.contains(ObjectIdentifier(context)) else { return }
         do {
             try Self.prepare(context)
         } catch {
-            // Never serve stale derived values if a maintenance fetch fails.
+            // Autosave has no throwing delegate. Discard its pending financial
+            // unit if maintenance fails, so a partial ledger cannot commit.
+            context.rollback()
             Self.readsEnabled = false
             print("Ledger maintenance: \(error)")
         }
     }
 
     static var readsEnabled = true
+    private static var prepared = Set<ObjectIdentifier>()
+
+    /// Commit principal rows, history and projections as one financial unit.
+    /// Flush unrelated pending edits before opening this operation.
+    static func transaction(in context: ModelContext, _ change: () throws -> Void) throws {
+        if context.hasChanges { try save(context) }
+        do {
+            try change()
+            if context.hasChanges { try save(context) }
+        } catch {
+            context.rollback()
+            throw error
+        }
+    }
+
+    private static func save(_ context: ModelContext) throws {
+        try prepare(context)
+        let id = ObjectIdentifier(context)
+        prepared.insert(id)
+        defer { prepared.remove(id) }
+        try context.save()
+    }
 
     static func prepare(_ context: ModelContext) throws {
         var affected = PersistedBalanceMaintenance.affected(in: context)

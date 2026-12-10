@@ -51,3 +51,7 @@ A reconciliação mede apenas a componente de persistência do arranque. A medi�
 ### Resultado do esquema completo
 
 O Xcode concluiu o esquema `MoneyControl Full Tests` com `TEST SUCCEEDED` no iPhone 18 Pro com iOS 27.0. Passaram 44 testes unitários e 7 execuções de interface, sem falhas. A média de cinco lançamentos foi 1,917 s. O resultado local desta execução ficou em `/private/tmp/SpendWiseIncrementalBuild/Logs/Test/Test-MoneyControl Full Tests-2026.12.10_10-12-39-+0000.xcresult`.
+
+## Auditoria posterior de 10 de dezembro
+
+A revisão identificou a ausência da janela móvel e a reconciliação duplicada no editor. A branch passou a garantir o mês corrente e os doze seguintes, a recuperar lacunas desde o último mês confirmado e a gravar a âncora juntamente com as projeções. Os testes da validação integral e as limitações são registados em `docs/DATABASE_VALIDATION_REPORT.md`.

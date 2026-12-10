@@ -45,6 +45,7 @@ struct MoneyControlApp: App {
 
     private static func makeModelContainerState() -> ModelContainerLoadState {
         let schema = Schema([
+            ProjectionWindowState.self,
             MonthlyProjection.self,
             MoneyTransaction.self,
             ExpensePayment.self,

@@ -189,3 +189,38 @@ extension MonthlyStore {
         return result
     }
 }
+
+@Model
+final class ProjectionWindowState {
+    @Attribute(.unique) var key: String
+    var lastMonth: Date
+
+    init(month: Date) {
+        key = "monthly"
+        lastMonth = month
+    }
+}
+
+extension MonthlyStore {
+    /// Guarantee this month and the following twelve. A returning user also
+    /// gets every intervening month. Advance the anchor in the same commit.
+    static func ensureWindow(at date: Date, in context: ModelContext) throws {
+        let now = date.monthStart
+        let state = try context.fetch(FetchDescriptor<ProjectionWindowState>()).first
+        let start = min(now, state?.lastMonth ?? now)
+        guard let end = Calendar.current.date(byAdding: .month, value: 12, to: now) else { return }
+        let existing = try context.fetch(FetchDescriptor<MonthlyProjection>(predicate: #Predicate {
+            $0.month >= start && $0.month <= end
+        }))
+        let ready = Set(existing.filter { $0.calendarKey == MonthlyProjection.currentKey }.map(\.month))
+        for month in MoneyCalculationService.months(from: start, through: end) where !ready.contains(month) {
+            _ = try materialize(month, in: context)
+        }
+        if let state {
+            if state.lastMonth != now { state.lastMonth = now }
+        } else {
+            context.insert(ProjectionWindowState(month: now))
+        }
+        if context.hasChanges { try context.save() }
+    }
+}

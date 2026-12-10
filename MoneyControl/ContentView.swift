@@ -522,6 +522,7 @@ struct ContentView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
     @State private var reports = ReportReads()
+    @State private var windowRevision = 0
 
     private func report<Row: PersistentModel>(_ type: Row.Type) -> [Row] {
         do { return try reports.all(type, in: modelContext) }
@@ -1861,7 +1862,11 @@ struct ContentView: View {
                         }
                     },
                     onDeleteHistoryEntry: { entry in
-                        deletePaymentHistoryEntry(entry, for: request.transaction, in: request.month, occurrenceDay: occurrenceDay)
+                        do {
+                            try LedgerMaintenance.transaction(in: modelContext) {
+                                deletePaymentHistoryEntry(entry, for: request.transaction, in: request.month, occurrenceDay: occurrenceDay)
+                            }
+                        } catch { showHistoryReadError(error) }
                     }
                 )
             }
@@ -1944,12 +1949,19 @@ struct ContentView: View {
         }
         .onChange(of: scenePhase) { _, newPhase in
             guard newPhase == .active, didFinishStartupMaintenance else { return }
+            windowRevision &+= 1
             Task { @MainActor in
                 await refreshDueAutomaticMovements()
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave, object: modelContext)) { _ in
             reports = ReportReads()
+            windowRevision &+= 1
+        }
+        .task(id: windowRevision) {
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            refreshProjectionWindow()
         }
         .task(id: notificationScheduleSignature) {
             await refreshExpensePaymentNotifications()
@@ -1995,7 +2007,11 @@ struct ContentView: View {
 
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(250))
-            change()
+            do {
+                try LedgerMaintenance.transaction(in: modelContext, change)
+            } catch {
+                showHistoryReadError(error)
+            }
             await Task.yield()
             isProcessingPaymentChange = false
         }
@@ -4451,9 +4467,22 @@ struct ContentView: View {
     }
 
     @MainActor
+    private func refreshProjectionWindow() {
+        // This context owns only derived writes. Never commit an editor's draft.
+        let writer = ModelContext(modelContext.container)
+        writer.autosaveEnabled = false
+        do {
+            try MonthlyStore.ensureWindow(at: Date(), in: writer)
+        } catch {
+            writer.rollback()
+            showHistoryReadError(error)
+        }
+    }
+
     private func monitorCalendarDayChanges() async {
         for await _ in NotificationCenter.default.notifications(named: .NSCalendarDayChanged) {
             guard !Task.isCancelled else { return }
+            refreshProjectionWindow()
             await refreshDueAutomaticMovements()
         }
     }
@@ -6130,7 +6159,7 @@ private extension Array where Element == String {
 #Preview {
     ContentView()
         .modelContainer(for: [MoneyTransaction.self, ExpensePayment.self, RecurrenceExclusion.self,
-            PaymentHistoryEntry.self, MonthlyProjection.self, SavingAccount.self, SavingMovement.self,
+            PaymentHistoryEntry.self, MonthlyProjection.self, ProjectionWindowState.self, SavingAccount.self, SavingMovement.self,
             CreditAccount.self, CreditMovement.self, SpendAccount.self, AccountMovement.self,
             Planning.self, PlanningItem.self, PlanningItemType.self, PlanningMovement.self, AuditLogEntry.self],
             inMemory: true)
