@@ -3,7 +3,6 @@ import SwiftUI
 
 struct OnboardingView: View {
     @Environment(\.modelContext) private var modelContext
-    @Query private var accounts: [SpendAccount]
     @AppStorage(AppPreferences.selectedCurrencyCodeKey) private var currencyCode = ""
     let onFinish: () -> Void
 
@@ -24,6 +23,11 @@ struct OnboardingView: View {
                 }
                 .tag(0)
 
+                EssentialsPage {
+                    withAnimation(.snappy) { page = 2 }
+                }
+                .tag(1)
+
                 BalancePage(
                     amountText: $amountText,
                     amountFocused: $amountFocused,
@@ -34,9 +38,14 @@ struct OnboardingView: View {
                     onFinish: { requestCompletion(with: balance) },
                     onZero: { requestCompletion(with: 0) }
                 )
-                .tag(1)
+                .tag(2)
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                PageIndicator(page: page)
+                    .padding(.top, 12)
+                    .padding(.bottom, 10)
+            }
         }
         .preferredColorScheme(.light)
         .id(currencyCode)
@@ -80,16 +89,17 @@ struct OnboardingView: View {
         amountFocused = false
         isSaving = true
         do {
-            if accounts.isEmpty {
-                modelContext.insert(SpendAccount(
+            _ = try SpendAccountV2Service(context: modelContext)
+                .createInitialPrimaryAccountIfNeeded(
                     name: AppStrings.text(.currentAccount),
-                    iconName: "wallet.pass.fill",
-                    colorName: SpendAccountColor.blue.rawValue,
-                    initialBalance: max(initialBalance, 0),
-                    isPrimary: true
-                ))
-            }
-            try modelContext.save()
+                    currencyCode: currencyCode.isEmpty ? "EUR" : currencyCode,
+                    minorUnitScale: 2,
+                    initialBalance: MoneyV2Value(
+                        legacyDouble: max(initialBalance, 0),
+                        currencyCode: currencyCode.isEmpty ? "EUR" : currencyCode,
+                        minorUnitScale: 2
+                    )
+                )
             onFinish()
         } catch {
             isSaving = false
@@ -128,9 +138,91 @@ private struct WelcomePage: View {
             .padding(.top, 38)
             Spacer(minLength: 24)
             PrimaryButton(title: "Começar", action: onContinue)
-            PageIndicator(page: 0).padding(.top, 22).padding(.bottom, 10)
         }
         .padding(.horizontal, 24)
+    }
+}
+
+private struct EssentialsPage: View {
+    let onContinue: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: 18)
+            ZStack {
+                RoundedRectangle(cornerRadius: 22)
+                    .fill(AppPalette.surface)
+                    .frame(width: 112, height: 82)
+                    .shadow(color: AppPalette.background.opacity(0.10), radius: 12, y: 6)
+                Image(systemName: "calendar")
+                    .font(.system(size: 28, weight: .semibold))
+                    .foregroundStyle(AppPalette.background)
+                    .offset(x: -28, y: -14)
+                Image(systemName: "arrow.triangle.2.circlepath")
+                    .font(.system(size: 25, weight: .semibold))
+                    .foregroundStyle(AppPalette.primary)
+                    .offset(x: 28, y: -14)
+                Image(systemName: "target")
+                    .font(.system(size: 29, weight: .semibold))
+                    .foregroundStyle(AppPalette.secondary)
+                    .offset(y: 23)
+            }
+            .frame(height: 92)
+
+            Text("Comece pelo essencial")
+                .font(.system(size: 27, weight: .bold))
+                .foregroundStyle(AppPalette.background)
+                .multilineTextAlignment(.center)
+                .padding(.top, 20)
+
+            Text("A SpendWise ajuda-o a organizar o presente e a preparar o futuro.")
+                .font(.system(size: 17))
+                .foregroundStyle(AppPalette.bodyText)
+                .multilineTextAlignment(.center)
+                .lineSpacing(3)
+                .padding(.top, 14)
+
+            VStack(spacing: 12) {
+                essentialsRow("Organize o mês", "Registe despesas, rendimentos e pagamentos.", "calendar")
+                essentialsRow("Automatize as rotinas", "Configure o ordenado, subscrições e recorrências.", "arrow.triangle.2.circlepath")
+                essentialsRow("Acompanhe os seus objetivos", "Controle poupanças, créditos e planeamentos.", "target")
+            }
+            .padding(.top, 22)
+
+            Text("Não precisa de configurar tudo agora. Pode voltar a cada área quando precisar.")
+                .font(.system(size: 14))
+                .foregroundStyle(AppPalette.mutedText)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 12)
+                .padding(.top, 18)
+
+            Spacer(minLength: 18)
+            PrimaryButton(title: "Continuar", action: onContinue)
+        }
+        .padding(.horizontal, 24)
+    }
+
+    private func essentialsRow(_ title: String, _ message: String, _ image: String) -> some View {
+        HStack(alignment: .top, spacing: 13) {
+            Image(systemName: image)
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(AppPalette.background)
+                .frame(width: 38, height: 38)
+                .background(AppPalette.secondary.opacity(0.28), in: Circle())
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(AppPalette.background)
+                Text(message)
+                    .font(.system(size: 14))
+                    .foregroundStyle(AppPalette.bodyText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 16))
     }
 }
 
@@ -197,7 +289,6 @@ private struct BalancePage: View {
                 .foregroundStyle(AppPalette.bodyText)
                 .disabled(isSaving)
                 .padding(.top, 18)
-            PageIndicator(page: 1).padding(.top, 22).padding(.bottom, 10)
         }
         .padding(.horizontal, 24)
         .toolbar {
@@ -279,14 +370,14 @@ private struct PageIndicator: View {
     let page: Int
     var body: some View {
         HStack(spacing: 8) {
-            ForEach(0..<2, id: \.self) { index in
+            ForEach(0..<3, id: \.self) { index in
                 Circle().fill(index == page ? AppPalette.bodyText : Color.clear)
                     .frame(width: 10, height: 10)
                     .overlay { Circle().stroke(AppPalette.bodyText, lineWidth: 1.5) }
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Página \(page + 1) de 2")
+        .accessibilityLabel("Página \(page + 1) de 3")
     }
 }
 

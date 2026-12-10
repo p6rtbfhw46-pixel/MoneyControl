@@ -743,7 +743,7 @@ enum ExpenseTypeIcon {
     }
 }
 
-enum TransactionEditorMode: String {
+enum TransactionEditorMode: String, Equatable {
     case expense
     case income
     case monthlyExpense
@@ -848,7 +848,20 @@ struct TransactionEditorRequest: Identifiable {
     let initialTitle: String?
     let initialAmount: Double?
     let initialDate: Date?
+    let initialPaidAmountForEditing: Double?
     let startsMarkedAsPaid: Bool
+    let initialAccountID: UUID?
+    let initialIncomeDescription: String?
+    let initialLinkedCreditID: UUID?
+    let initialLinkedSavingID: UUID?
+    let initialAutoMarkPaidOnDay: Bool
+    let initialCustomIconBrandName: String?
+    let initialCustomIconBrandDomain: String?
+    let initialCustomIconURL: String?
+    /// Stable V2 occurrence identity for the migration path. The legacy
+    /// transaction remains optional so the original editor can be replaced
+    /// without resolving V2 rows through title/date heuristics.
+    let v2TransactionID: UUID?
 
     init(
         mode: TransactionEditorMode,
@@ -861,7 +874,17 @@ struct TransactionEditorRequest: Identifiable {
         initialTitle: String? = nil,
         initialAmount: Double? = nil,
         initialDate: Date? = nil,
-        startsMarkedAsPaid: Bool = false
+        initialPaidAmountForEditing: Double? = nil,
+        startsMarkedAsPaid: Bool = false,
+        initialAccountID: UUID? = nil,
+        initialIncomeDescription: String? = nil,
+        initialLinkedCreditID: UUID? = nil,
+        initialLinkedSavingID: UUID? = nil,
+        initialAutoMarkPaidOnDay: Bool = false,
+        initialCustomIconBrandName: String? = nil,
+        initialCustomIconBrandDomain: String? = nil,
+        initialCustomIconURL: String? = nil,
+        v2TransactionID: UUID? = nil
     ) {
         self.mode = mode
         self.month = month
@@ -873,7 +896,17 @@ struct TransactionEditorRequest: Identifiable {
         self.initialTitle = initialTitle
         self.initialAmount = initialAmount
         self.initialDate = initialDate
+        self.initialPaidAmountForEditing = initialPaidAmountForEditing
         self.startsMarkedAsPaid = startsMarkedAsPaid
+        self.initialAccountID = initialAccountID
+        self.initialIncomeDescription = initialIncomeDescription
+        self.initialLinkedCreditID = initialLinkedCreditID
+        self.initialLinkedSavingID = initialLinkedSavingID
+        self.initialAutoMarkPaidOnDay = initialAutoMarkPaidOnDay
+        self.initialCustomIconBrandName = initialCustomIconBrandName
+        self.initialCustomIconBrandDomain = initialCustomIconBrandDomain
+        self.initialCustomIconURL = initialCustomIconURL
+        self.v2TransactionID = v2TransactionID
     }
 
     init(transaction: MoneyTransaction, month: Date, editScope: TransactionEditScope = .normal) {
@@ -887,7 +920,166 @@ struct TransactionEditorRequest: Identifiable {
         self.initialTitle = nil
         self.initialAmount = nil
         self.initialDate = nil
+        self.initialPaidAmountForEditing = nil
         self.startsMarkedAsPaid = false
+        self.initialAccountID = transaction.accountID
+        self.initialIncomeDescription = transaction.incomeDescription
+        self.initialLinkedCreditID = transaction.linkedCreditID
+        self.initialLinkedSavingID = transaction.linkedSavingID
+        self.initialAutoMarkPaidOnDay = transaction.autoMarkPaidOnDay
+        self.initialCustomIconBrandName = transaction.customIconBrandName
+        self.initialCustomIconBrandDomain = transaction.customIconBrandDomain
+        self.initialCustomIconURL = transaction.customIconURL
+        self.v2TransactionID = nil
+    }
+}
+
+/// Request used by the V2-only editor path. It intentionally contains no
+/// legacy SwiftData entity, so it remains valid when the production schema no
+/// longer registers V1 models.
+struct V2TransactionEditorRequest: Identifiable, Equatable {
+    let id: UUID
+    let transactionID: UUID?
+    let recurringTransactionID: UUID?
+    let mode: TransactionEditorMode
+    let periodKey: Int
+    let title: String
+    let amountMinorUnits: Int64
+    let paidAmountMinorUnits: Int64
+    let currencyCode: String
+    let minorUnitScale: Int
+    let kind: String
+    let category: String?
+    let expenseName: String?
+    let incomeDescription: String?
+    let linkedCreditID: UUID?
+    let linkedSavingID: UUID?
+    let autoMarkPaidOnDay: Bool
+    let customIconBrandName: String?
+    let customIconBrandDomain: String?
+    let customIconURL: String?
+    let scheduledDate: Date
+    let paymentDate: Date
+    let accountID: UUID?
+    let frequency: String
+    let occurrenceDay: Int?
+    let occurrenceWeekday: Int?
+    let endsAt: Date?
+
+    init(
+        transactionID: UUID? = nil,
+        recurringTransactionID: UUID? = nil,
+        mode: TransactionEditorMode,
+        periodKey: Int,
+        title: String,
+        amountMinorUnits: Int64,
+        paidAmountMinorUnits: Int64 = 0,
+        currencyCode: String,
+        minorUnitScale: Int,
+        kind: String,
+        category: String? = nil,
+        expenseName: String? = nil,
+        incomeDescription: String? = nil,
+        linkedCreditID: UUID? = nil,
+        linkedSavingID: UUID? = nil,
+        autoMarkPaidOnDay: Bool = false,
+        customIconBrandName: String? = nil,
+        customIconBrandDomain: String? = nil,
+        customIconURL: String? = nil,
+        scheduledDate: Date,
+        paymentDate: Date = .now,
+        accountID: UUID? = nil
+        , frequency: String = "monthly",
+        occurrenceDay: Int? = nil,
+        occurrenceWeekday: Int? = nil,
+        endsAt: Date? = nil
+    ) {
+        self.id = transactionID ?? UUID()
+        self.transactionID = transactionID
+        self.recurringTransactionID = recurringTransactionID
+        self.mode = mode
+        self.periodKey = periodKey
+        self.title = title
+        self.amountMinorUnits = amountMinorUnits
+        self.paidAmountMinorUnits = paidAmountMinorUnits
+        self.currencyCode = currencyCode
+        self.minorUnitScale = minorUnitScale
+        self.kind = kind
+        self.category = category
+        self.expenseName = expenseName
+        self.incomeDescription = incomeDescription
+        self.linkedCreditID = linkedCreditID
+        self.linkedSavingID = linkedSavingID
+        self.autoMarkPaidOnDay = autoMarkPaidOnDay
+        self.customIconBrandName = customIconBrandName
+        self.customIconBrandDomain = customIconBrandDomain
+        self.customIconURL = customIconURL
+        self.scheduledDate = scheduledDate
+        self.paymentDate = paymentDate
+        self.accountID = accountID
+        self.frequency = frequency
+        self.occurrenceDay = occurrenceDay
+        self.occurrenceWeekday = occurrenceWeekday
+        self.endsAt = endsAt
+    }
+}
+
+struct V2PaymentEditorRequest: Identifiable, Equatable {
+    let id = UUID()
+    let transactionID: UUID
+    let accountID: UUID
+    let operationID: String
+    let effectID: String
+    let currencyCode: String
+    let minorUnitScale: Int
+    let remainingAmountMinorUnits: Int64
+    let initialAmountMinorUnits: Int64
+    let paidAmountMinorUnits: Int64
+    let title: String
+    let expenseName: String?
+    let brandIconURL: String?
+    let brandDomain: String?
+    let savingDestinationName: String?
+    let incomeDescription: String?
+    let paymentDate: Date
+    let latestEffectID: String?
+
+    init(
+        transactionID: UUID,
+        accountID: UUID,
+        operationID: String,
+        effectID: String,
+        currencyCode: String,
+        minorUnitScale: Int,
+        remainingAmountMinorUnits: Int64,
+        initialAmountMinorUnits: Int64 = 0,
+        paidAmountMinorUnits: Int64 = 0,
+        title: String,
+        expenseName: String? = nil,
+        brandIconURL: String? = nil,
+        brandDomain: String? = nil,
+        savingDestinationName: String? = nil,
+        incomeDescription: String? = nil,
+        paymentDate: Date = .now,
+        latestEffectID: String? = nil
+    ) {
+        self.transactionID = transactionID
+        self.accountID = accountID
+        self.operationID = operationID
+        self.effectID = effectID
+        self.currencyCode = currencyCode
+        self.minorUnitScale = minorUnitScale
+        self.remainingAmountMinorUnits = remainingAmountMinorUnits
+        self.initialAmountMinorUnits = initialAmountMinorUnits
+        self.paidAmountMinorUnits = paidAmountMinorUnits
+        self.title = title
+        self.expenseName = expenseName
+        self.brandIconURL = brandIconURL
+        self.brandDomain = brandDomain
+        self.savingDestinationName = savingDestinationName
+        self.incomeDescription = incomeDescription
+        self.paymentDate = paymentDate
+        self.latestEffectID = latestEffectID
     }
 }
 

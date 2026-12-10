@@ -1,0 +1,189 @@
+import Foundation
+import SwiftData
+
+@MainActor
+final class SpendAccountV2Service {
+    private let repository: SpendAccountV2Repository
+    private let context: ModelContext
+
+    init(context: ModelContext) {
+        self.context = context
+        self.repository = SpendAccountV2Repository(context: context)
+    }
+
+    /// Creates the account requested by the original onboarding exactly once.
+    /// Repeated calls are idempotent and never overwrite an existing balance.
+    func createInitialPrimaryAccountIfNeeded(
+        name: String,
+        currencyCode: String,
+        minorUnitScale: Int,
+        initialBalance: MoneyV2Value,
+        now: Date = .now
+    ) throws -> SpendAccountV2 {
+        if let primary = try repository.primaryAccount() {
+            return primary
+        }
+
+        if let existing = try repository.accounts(limit: 1).first {
+            existing.isPrimary = true
+            existing.balanceUpdatedAt = now
+            try context.save()
+            return existing
+        }
+
+        let account = SpendAccountV2(
+            name: name,
+            currencyCode: currencyCode,
+            minorUnitScale: minorUnitScale,
+            initialBalanceMinorUnits: initialBalance.minorUnits,
+            currentBalanceMinorUnits: initialBalance.minorUnits,
+            isPrimary: true,
+            now: now
+        )
+        context.insert(account)
+        try context.save()
+        return account
+    }
+
+    func createAccount(
+        name: String,
+        currencyCode: String,
+        minorUnitScale: Int,
+        iconName: String,
+        colorName: String,
+        initialBalance: MoneyV2Value,
+        isPrimary: Bool,
+        now: Date = .now
+    ) throws -> SpendAccountV2 {
+        if isPrimary {
+            for account in try repository.accounts(limit: 10_000) {
+                account.isPrimary = false
+            }
+        }
+        let account = SpendAccountV2(
+            name: name,
+            currencyCode: currencyCode,
+            minorUnitScale: minorUnitScale,
+            iconName: iconName,
+            colorName: colorName,
+            initialBalanceMinorUnits: initialBalance.minorUnits,
+            currentBalanceMinorUnits: initialBalance.minorUnits,
+            isPrimary: isPrimary,
+            now: now
+        )
+        context.insert(account)
+        try context.save()
+        return account
+    }
+
+    func updateAccount(
+        id: UUID,
+        name: String,
+        iconName: String,
+        colorName: String,
+        isPrimary: Bool,
+        operationID: String,
+        now: Date = .now
+    ) throws {
+        guard let account = try repository.account(id: id) else { return }
+        if isPrimary {
+            for other in try repository.accounts(limit: 10_000) where other.id != id {
+                other.isPrimary = false
+            }
+        }
+        account.name = name
+        account.iconName = iconName
+        account.colorName = colorName
+        account.isPrimary = isPrimary
+        account.balanceVersion += 1
+        account.balanceUpdatedAt = now
+        try AuditLogServiceV2(context: context).append(
+            eventIdentity: "account-update::\(operationID)",
+            date: now,
+            action: "accountUpdated",
+            title: name,
+            balanceAfterMinorUnits: account.currentBalanceMinorUnits,
+            accountID: id,
+            operationID: operationID
+        )
+        try context.save()
+    }
+
+    func adjustBalance(
+        accountID: UUID,
+        differenceMinorUnits: Int64,
+        operationID: String,
+        note: String? = nil,
+        occurredAt: Date = .now
+    ) throws {
+        guard differenceMinorUnits != 0 else { return }
+        let effectID = "account-adjustment::\(operationID)"
+        if try context.fetch(FetchDescriptor<AccountMovementV2>(predicate: #Predicate { $0.effectID == effectID })).first != nil {
+            return
+        }
+        guard let account = try repository.account(id: accountID) else { return }
+        account.currentBalanceMinorUnits += differenceMinorUnits
+        account.balanceVersion += 1
+        account.balanceUpdatedAt = occurredAt
+        context.insert(AccountMovementV2(
+            effectID: effectID,
+            operationID: operationID,
+            effectRole: "balanceAdjustment",
+            accountID: accountID,
+            amountMinorUnits: differenceMinorUnits,
+            currencyCode: account.currencyCode,
+            occurredAt: occurredAt,
+            kind: "adjustment",
+            note: note
+        ))
+        try AuditLogServiceV2(context: context).append(
+            eventIdentity: "account-adjustment-audit::\(operationID)",
+            date: occurredAt,
+            action: "accountBalanceAdjusted",
+            title: account.name,
+            note: note,
+            amountMinorUnits: differenceMinorUnits,
+            balanceAfterMinorUnits: account.currentBalanceMinorUnits,
+            accountID: accountID,
+            operationID: operationID
+        )
+        try context.save()
+    }
+
+    func deleteAccount(id: UUID, operationID: String, occurredAt: Date = .now) throws {
+        guard let account = try repository.account(id: id) else { return }
+        guard !account.isPrimary else { throw SpendAccountV2ServiceError.primaryAccountCannotBeDeleted }
+        guard account.currentBalanceMinorUnits == 0 else {
+            throw SpendAccountV2ServiceError.accountHasBalance
+        }
+
+        let allMovements = try context.fetch(FetchDescriptor<AccountMovementV2>())
+        if allMovements.contains(where: {
+            $0.relatedAccountID == id && $0.accountID != id
+        }) {
+            throw SpendAccountV2ServiceError.accountHasRelatedTransfers
+        }
+
+        try AuditLogServiceV2(context: context).append(
+            eventIdentity: "account-delete::\(operationID)",
+            date: occurredAt,
+            action: "accountDeleted",
+            title: account.name,
+            balanceAfterMinorUnits: account.currentBalanceMinorUnits,
+            accountID: id,
+            operationID: operationID
+        )
+        let descriptor = FetchDescriptor<AccountMovementV2>(predicate: #Predicate { $0.accountID == id })
+        for movement in try context.fetch(descriptor) {
+            context.delete(movement)
+        }
+        context.delete(account)
+        try context.save()
+    }
+}
+
+enum SpendAccountV2ServiceError: Error, Equatable {
+    case primaryAccountCannotBeDeleted
+    case accountHasBalance
+    case accountHasRelatedTransfers
+}

@@ -17,7 +17,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 #endif
 
 private enum ModelContainerLoadState {
-    case loaded(ModelContainer, LedgerMaintenance)
+    case loaded(ModelContainer)
     case failed(String)
 }
 
@@ -37,64 +37,39 @@ struct MoneyControlApp: App {
 
     private let appLockGracePeriod: TimeInterval = 30
 
-    @State private var modelContainerState = MoneyControlApp.makeModelContainerState()
+    @State private var modelContainerState = MoneyControlApp.makeV2ModelContainerState()
 
     private var shouldRequireUnlock: Bool {
         hasSeenOnboarding && hasCompletedInitialSetup && appLockEnabled && AppLockService.hasPIN && !isAppUnlocked
     }
 
-    private static func makeModelContainerState() -> ModelContainerLoadState {
-        let schema = Schema([
-            ProjectionWindowState.self,
-            MonthlyProjection.self,
-            MoneyTransaction.self,
-            ExpensePayment.self,
-            PaymentHistoryEntry.self,
-            RecurrenceExclusion.self,
-            CreditAccount.self,
-            CreditMovement.self,
-            SavingAccount.self,
-            SavingMovement.self,
-            SpendAccount.self,
-            AccountMovement.self,
-            AuditLogEntry.self,
-            Planning.self,
-            PlanningItemType.self,
-            PlanningItem.self,
-            PlanningMovement.self,
-        ])
-        #if DEBUG
-        let isolated = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
-            || ProcessInfo.processInfo.arguments.contains("-SpendWiseIsolatedStore")
-        #else
-        let isolated = false
-        #endif
-        let modelConfiguration = ModelConfiguration(
-            schema: schema,
-            isStoredInMemoryOnly: isolated,
-            cloudKitDatabase: .none
-        )
-
+    private static func makeV2ModelContainerState() -> ModelContainerLoadState {
         do {
-            let container = try ModelContainer(for: schema, configurations: [modelConfiguration])
-            let context = container.mainContext
-            try PersistedBalanceMaintenance.reconcileAll(in: context)
-            if context.hasChanges { try context.save() }
-            return .loaded(container, LedgerMaintenance(context: context))
+            #if DEBUG
+            if NSClassFromString("XCTestCase") != nil || ProcessInfo.processInfo.arguments.contains("-SpendWiseIsolatedStore") {
+                return .loaded(try SpendWiseV2PreviewContainer.makeInMemory())
+            }
+            #endif
+            let container = try SpendWiseV2ProductionContainer.makePersistent()
+            return .loaded(container)
         } catch {
             return .failed(String(describing: error))
         }
     }
 
+    static func makeV2Schema() -> Schema {
+        Schema(versionedSchema: SpendWiseSchemaV2.self)
+    }
+
     var body: some Scene {
         WindowGroup {
             switch modelContainerState {
-            case .loaded(let container, _):
+            case .loaded(let container):
                 appRoot
                     .modelContainer(container)
             case .failed(let errorMessage):
                 ModelContainerErrorView(errorMessage: errorMessage) {
-                    modelContainerState = MoneyControlApp.makeModelContainerState()
+                    modelContainerState = MoneyControlApp.makeV2ModelContainerState()
                 }
                 .tint(AppPalette.primary)
                 .preferredColorScheme(.light)

@@ -416,7 +416,6 @@ struct MonthPage: View {
     let payments: [ExpensePayment]
     let paymentHistory: [PaymentHistoryEntry]
     let exclusions: [RecurrenceExclusion]
-    var materialized: [UUID: [MonthlyProjection.Occurrence]] = [:]
     let receivedIncomeKeys: Set<IncomeReceiptKey>
     var paymentFilter: CurrentAccountPaymentFilter = .all
     var incomeFilter: CurrentAccountIncomeFilter = .all
@@ -552,7 +551,7 @@ struct MonthPage: View {
                     }
 
                     if !sections.remaining.isEmpty {
-                        PagedRows(sections.remaining) { occurrence in
+                        ForEach(sections.remaining) { occurrence in
                             transactionCard(for: occurrence, includesHorizontalPadding: false, renderData: renderData)
                                 .listRowSeparator(.hidden)
                                 .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
@@ -721,7 +720,7 @@ struct MonthPage: View {
 
     private func orderedOccurrences(paymentsByKey: [PaymentLookupKey: [ExpensePayment]]) -> [MonthTransactionOccurrence] {
         transactions.flatMap { transaction in
-            (materialized[transaction.id]?.map(\.day) ?? transaction.occurrenceDays(in: month, exclusions: exclusions)).map {
+            transaction.occurrenceDays(in: month, exclusions: exclusions).map {
                 MonthTransactionOccurrence(transaction: transaction, day: $0)
             }
         }
@@ -747,7 +746,7 @@ struct MonthPage: View {
             if sortOrder == .nameAscending {
                 let nameComparison = freeTextSortValue(for: first).localizedCaseInsensitiveCompare(freeTextSortValue(for: second))
                 if nameComparison != .orderedSame { return nameComparison == .orderedAscending }
-                return first.day == second.day ? first.id < second.id : first.day > second.day
+                return first.day > second.day
             }
 
             let firstRank = displayRank(for: first, paymentsByKey: paymentsByKey)
@@ -768,7 +767,7 @@ struct MonthPage: View {
                 return first.transaction.kind == TransactionKind.expense.rawValue
             }
 
-            return compareNames(first, second)
+            return first.transaction.displayName.localizedCaseInsensitiveCompare(second.transaction.displayName) == .orderedAscending
         }
     }
 
@@ -780,8 +779,7 @@ struct MonthPage: View {
     }
 
     private func compareNames(_ first: MonthTransactionOccurrence, _ second: MonthTransactionOccurrence) -> Bool {
-        let comparison = first.transaction.displayName.localizedCaseInsensitiveCompare(second.transaction.displayName)
-        return comparison == .orderedSame ? first.id < second.id : comparison == .orderedAscending
+        first.transaction.displayName.localizedCaseInsensitiveCompare(second.transaction.displayName) == .orderedAscending
     }
 
     private func freeTextSortValue(for occurrence: MonthTransactionOccurrence) -> String {
@@ -980,7 +978,7 @@ struct MonthPage: View {
         paymentsByKey: [PaymentLookupKey: [ExpensePayment]]
     ) -> Double {
         if transaction.recurrence == .weekly {
-            return (materialized[transaction.id]?.map(\.day) ?? transaction.occurrenceDays(in: month, exclusions: exclusions))
+            return transaction.occurrenceDays(in: month, exclusions: exclusions)
                 .reduce(0) { total, occurrenceDay in
                     total + recordedAmountPaid(for: transaction, occurrenceDay: occurrenceDay, paymentsByKey: paymentsByKey)
                 }
@@ -3154,6 +3152,7 @@ private struct RecurringListSection: Identifiable {
 struct RecurringList: View {
     let emptyTitle: String
     let transactions: [MoneyTransaction]
+    let payments: [ExpensePayment]
     let onEdit: (MoneyTransaction) -> Void
     let onSetEnabled: (MoneyTransaction, Bool) -> Void
     let onDelete: (MoneyTransaction) -> Void
@@ -3168,8 +3167,7 @@ struct RecurringList: View {
                     if first.day != second.day {
                         return first.day < second.day
                     }
-                    let result = first.displayName.localizedCaseInsensitiveCompare(second.displayName)
-                    return result == .orderedSame ? first.id < second.id : result == .orderedAscending
+                    return first.displayName.localizedCaseInsensitiveCompare(second.displayName) == .orderedAscending
                 }
 
             guard !sectionTransactions.isEmpty else { return nil }
@@ -3186,13 +3184,13 @@ struct RecurringList: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
                     ForEach(sections) { section in
-                        LazyVStack(alignment: .leading, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 10) {
                             Text(section.kind.title)
                                 .font(.headline)
                                 .foregroundStyle(AppPalette.background)
                                 .padding(.horizontal, 2)
 
-                            PagedRows(section.transactions) { transaction in
+                            ForEach(section.transactions, id: \.id) { transaction in
                                 SettingsTransactionCard(
                                     transaction: transaction,
                                     isExpanded: expandedTransactionID == transaction.id,

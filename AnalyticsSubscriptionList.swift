@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct AnalyticsSubscriptionList: View {
-    let transactions: [MoneyTransaction]
+    let transactions: [RecurringTransactionV2]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -15,10 +15,10 @@ struct AnalyticsSubscriptionList: View {
             } else {
                 ForEach(transactions) { transaction in
                     AnalyticsRow(
-                        icon: ExpenseTypeIcon.name(for: transaction.displayName),
-                        title: analyticsTransactionTitle(for: transaction),
+                        icon: ExpenseTypeIcon.name(for: transaction.descriptionText),
+                        title: transaction.descriptionText,
                         subtitle: subtitle(for: transaction),
-                        value: transaction.amount.currencyText,
+                        value: NSDecimalNumber(decimal: MoneyV2Value(minorUnits: transaction.amountMinorUnits, currencyCode: transaction.currencyCode, minorUnitScale: transaction.minorUnitScale).decimalValue).doubleValue.currencyText,
                         tint: AppPalette.primary
                     )
                 }
@@ -26,29 +26,12 @@ struct AnalyticsSubscriptionList: View {
         }
     }
 
-    private func subtitle(for transaction: MoneyTransaction) -> String {
-        let displayMonth = transaction.recurrence == .yearlyMonth
-            ? Date.monthStart(forMonthNumber: transaction.recurrenceMonth)
-            : transaction.monthStart
-        var parts = [transaction.dayDescription()]
-
-        switch transaction.recurrence {
-        case .weekly:
-            parts.append(RecurrenceType.weekly.title)
-        case .monthly:
-            parts.append(RecurrenceType.monthly.title)
-        case .quarterly, .semiannual, .annual:
-            parts.append(Date.monthName(forMonthNumber: displayMonth.monthNumber))
-            if let recurrence = transaction.recurrence {
-                parts.append(recurrence.title)
-            }
-        case .yearlyMonth:
-            parts.append(Date.monthName(forMonthNumber: transaction.recurrenceMonth))
-            parts.append(AppStrings.text(.annualRecurrence))
-        case nil:
-            break
+    private func subtitle(for transaction: RecurringTransactionV2) -> String {
+        var parts = [transaction.startsAt.formatted(date: .abbreviated, time: .omitted)]
+        parts.append(transaction.frequency.capitalized)
+        if let day = transaction.occurrenceDay {
+            parts.append("Dia \(day)")
         }
-
         return parts.joined(separator: " - ")
     }
 }

@@ -55,3 +55,7 @@ O Xcode concluiu o esquema `MoneyControl Full Tests` com `TEST SUCCEEDED` no iPh
 ## Auditoria posterior de 10 de dezembro
 
 A revisão identificou a ausência da janela móvel e a reconciliação duplicada no editor. A branch passou a garantir o mês corrente e os doze seguintes, a recuperar lacunas desde o último mês confirmado e a gravar a âncora juntamente com as projeções. Os testes da validação integral e as limitações são registados em `docs/DATABASE_VALIDATION_REPORT.md`.
+
+## Direção definida pelo utilizador em 10 de dezembro
+
+A implementação ativa passa a ser a da worktree V2 original, incluindo as alterações locais desta. A aplicação abre o schema V2. A validação anterior da implementação incremental com entidades originais fica como registo histórico. A nova validação usa serviços V2 e permite dados V1 apenas na entrada de restauro. Os resultados da implementação anterior não certificam esta versão.

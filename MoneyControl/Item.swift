@@ -10,8 +10,6 @@ import SwiftData
 
 @Model
 final class MoneyTransaction {
-    #Index<MoneyTransaction>([\.monthStart], [\.id], [\.accountID])
-
     var id: UUID
     var title: String
     var day: Int
@@ -97,8 +95,6 @@ final class MoneyTransaction {
 
 @Model
 final class RecurrenceExclusion {
-    #Index<RecurrenceExclusion>([\.monthStart], [\.transactionID, \.monthStart])
-
     var transactionID: UUID
     var monthStart: Date
     var occurrenceDay: Int?
@@ -112,8 +108,6 @@ final class RecurrenceExclusion {
 
 @Model
 final class ExpensePayment {
-    #Index<ExpensePayment>([\.monthStart], [\.transactionID, \.monthStart])
-
     var transactionID: UUID
     var monthStart: Date
     var amountPaid: Double?
@@ -129,8 +123,6 @@ final class ExpensePayment {
 
 @Model
 final class PaymentHistoryEntry {
-    #Index<PaymentHistoryEntry>([\.monthStart], [\.transactionID, \.monthStart], [\.paidAt], [\.accountID])
-
     var id: UUID
     var transactionID: UUID
     var monthStart: Date
@@ -159,8 +151,6 @@ final class SpendAccount {
     var iconName: String
     var colorName: String
     var initialBalance: Double
-    // Derived from the original ledger formula; nil means not reconciled yet.
-    var persistedBalance: Double? = nil
     var isPrimary: Bool
     var createdAt: Date
 
@@ -184,8 +174,6 @@ final class SpendAccount {
 
 @Model
 final class AccountMovement {
-    #Index<AccountMovement>([\.accountID], [\.accountID, \.date], [\.date], [\.id], [\.transactionID], [\.paymentHistoryID])
-
     var id: UUID
     var accountID: UUID
     var relatedAccountID: UUID?
@@ -220,8 +208,6 @@ final class AccountMovement {
 
 @Model
 final class AuditLogEntry {
-    #Index<AuditLogEntry>([\.date])
-
     var id: UUID
     var date: Date
     var action: String
@@ -276,8 +262,6 @@ final class CreditAccount {
     var details: String = ""
     var type: String
     var initialDebt: Double
-    // Derived from the original ledger formula; nil means not reconciled yet.
-    var persistedBalance: Double? = nil
     var creditLimit: Double?
     var createdAt: Date
     var status: String
@@ -304,8 +288,6 @@ final class CreditAccount {
 
 @Model
 final class CreditMovement {
-    #Index<CreditMovement>([\.creditID], [\.creditID, \.date], [\.date], [\.id], [\.linkedTransactionID])
-
     var id: UUID
     var creditID: UUID
     var date: Date
@@ -350,8 +332,6 @@ final class SavingAccount {
     var name: String
     var details: String = ""
     var initialAmount: Double
-    // Derived from the original ledger formula; nil means not reconciled yet.
-    var persistedBalance: Double? = nil
     var targetAmount: Double?
     var createdAt: Date
     var status: String
@@ -376,8 +356,6 @@ final class SavingAccount {
 
 @Model
 final class SavingMovement {
-    #Index<SavingMovement>([\.savingID], [\.savingID, \.date], [\.date], [\.id], [\.linkedTransactionID])
-
     var id: UUID
     var savingID: UUID
     var date: Date
@@ -446,7 +424,6 @@ final class Planning {
 
 @Model
 final class PlanningItemType {
-    #Index<PlanningItemType>([\.planningId])
     var id: UUID
     var name: String
     var icon: String?
@@ -475,7 +452,6 @@ final class PlanningItemType {
 
 @Model
 final class PlanningItem {
-    #Index<PlanningItem>([\.planningId])
     var id: UUID
     var planningId: UUID
     var itemTypeId: UUID?
@@ -513,7 +489,6 @@ final class PlanningItem {
 
 @Model
 final class PlanningMovement {
-    #Index<PlanningMovement>([\.planningId], [\.itemId])
     var id: UUID
     var planningId: UUID
     var itemId: UUID

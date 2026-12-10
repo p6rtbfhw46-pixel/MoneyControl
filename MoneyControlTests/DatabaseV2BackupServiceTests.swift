@@ -1,0 +1,151 @@
+import Foundation
+import SwiftData
+import Testing
+@testable import MoneyControl
+
+@MainActor
+struct DatabaseV2BackupServiceTests {
+    @Test
+    func v2BackupRoundTripPreservesCoreRecords() throws {
+        let container = try SpendWiseV2PreviewContainer.makeInMemory()
+        let context = ModelContext(container)
+        let account = SpendAccountV2(name: "Main", currencyCode: "EUR", minorUnitScale: 2, initialBalanceMinorUnits: 1_000)
+        context.insert(account)
+        let period = MonthlyPeriodV2(periodKey: 202612, year: 2026, month: 12)
+        context.insert(period)
+        context.insert(MonthlyTransactionV2(
+            occurrenceIdentity: "manual::backup",
+            periodID: period.id,
+            periodKey: period.periodKey,
+            occurrenceKey: "manual::backup",
+            scheduledDate: .now,
+            descriptionText: "Expense",
+            scheduledAmountMinorUnits: 250,
+            currencyCode: "EUR",
+            kind: "expense",
+            accountID: account.id
+        ))
+        try context.save()
+
+        let data = try SpendWiseV2BackupService(context: context).exportData()
+        try SpendWiseV2BackupService(context: context).importData(data)
+
+        #expect(try context.fetch(FetchDescriptor<SpendAccountV2>()).count == 1)
+        #expect(try context.fetch(FetchDescriptor<MonthlyPeriodV2>()).count == 1)
+        #expect(try context.fetch(FetchDescriptor<MonthlyTransactionV2>()).count == 1)
+        #expect(try context.fetch(FetchDescriptor<MonthlyTransactionV2>()).first?.occurrenceIdentity == "manual::backup")
+    }
+
+    @Test
+    func failedV2RestoreRollsBackBeforeReplacingTheExistingStore() throws {
+        let container = try SpendWiseV2PreviewContainer.makeInMemory()
+        let context = ModelContext(container)
+        let account = SpendAccountV2(name: "Existing", currencyCode: "EUR", minorUnitScale: 2, initialBalanceMinorUnits: 1_000)
+        context.insert(account)
+        try context.save()
+
+        let envelope = SpendWiseV2BackupEnvelope(
+            format: SpendWiseV2BackupEnvelope.formatIdentifier,
+            version: SpendWiseV2BackupEnvelope.currentVersion,
+            createdAt: .now,
+            records: [SpendWiseV2BackupRecord(type: "unsupported", fields: [:])]
+        )
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let data = try encoder.encode(envelope)
+
+        do {
+            try SpendWiseV2BackupService(context: context).importData(data)
+            #expect(Bool(false), "O restore inválido deveria falhar")
+        } catch {
+            #expect(error as? SpendWiseV2BackupError == .unknownRecord("unsupported"))
+        }
+
+        let accounts = try context.fetch(FetchDescriptor<SpendAccountV2>())
+        #expect(accounts.count == 1)
+        #expect(accounts.first?.name == "Existing")
+        #expect(accounts.first?.currentBalanceMinorUnits == 1_000)
+    }
+
+    @Test
+    func legacyImportKeepsPaidRecurringOccurrenceAndDoesNotDuplicateIt() throws {
+        let container = try SpendWiseV2PreviewContainer.makeInMemory()
+        let context = ModelContext(container)
+        let calendar = Calendar.autoupdatingCurrent
+        let monthStart = calendar.date(from: calendar.dateComponents([.year, .month], from: .now))!
+
+        let account = SpendAccount(name: "Principal", initialBalance: 1_000, isPrimary: true)
+        let legacyTransaction = MoneyTransaction(
+            title: "Renda",
+            day: 5,
+            monthStart: monthStart,
+            amount: 100,
+            kind: "income",
+            repeatsEveryMonth: true,
+            isPaid: false,
+            recurrenceType: "monthly",
+            recurrenceMonth: 5,
+            accountID: account.id
+        )
+        let legacyPayment = PaymentHistoryEntry(
+            transactionID: legacyTransaction.id,
+            monthStart: monthStart,
+            occurrenceDay: 5,
+            amount: 100,
+            paidAt: monthStart,
+            accountID: account.id
+        )
+        let source = SpendWiseBackup(
+            transactions: [BackupTransaction(transaction: legacyTransaction)],
+            payments: [],
+            paymentHistory: [BackupPaymentHistoryEntry(entry: legacyPayment)],
+            exclusions: [],
+            spendAccounts: [BackupSpendAccount(account: account)]
+        )
+
+        try SpendWiseV2BackupService(context: context).importLegacyData(source)
+
+        let recurring = try context.fetch(FetchDescriptor<RecurringTransactionV2>())
+        let transactions = try context.fetch(FetchDescriptor<MonthlyTransactionV2>())
+        let currentPeriod = V2PeriodKey(date: monthStart, calendar: calendar).rawValue
+        let current = try #require(transactions.first { $0.periodKey == currentPeriod })
+        let histories = try context.fetch(FetchDescriptor<PaymentHistoryEntryV2>())
+
+        #expect(recurring.count == 1)
+        #expect(transactions.count == 13)
+        #expect(Set(transactions.map(\.occurrenceIdentity)).count == transactions.count)
+        #expect(current.paidOrReceivedAmountMinorUnits == 10_000)
+        #expect(current.status == "paid")
+        #expect(histories.count == 1)
+        #expect(histories.first?.transactionID == current.id)
+    }
+
+    @Test
+    func deleteAllDataRemovesTheV2Store() throws {
+        let container = try SpendWiseV2PreviewContainer.makeInMemory()
+        let context = ModelContext(container)
+        let account = SpendAccountV2(name: "Principal", currencyCode: "EUR", minorUnitScale: 2)
+        context.insert(account)
+        context.insert(RecurringTransactionV2(
+            stableIdentity: "recurring::delete",
+            revisionID: "revision-1",
+            startsAt: .now,
+            frequency: "monthly",
+            occurrenceDay: 1,
+            descriptionText: "Recorrente",
+            amountMinorUnits: 1_000,
+            currencyCode: "EUR",
+            minorUnitScale: 2,
+            kind: "expense",
+            accountID: account.id
+        ))
+        try context.save()
+
+        try SpendWiseV2BackupService(context: context).deleteAllData()
+
+        #expect(try context.fetch(FetchDescriptor<SpendAccountV2>()).isEmpty)
+        #expect(try context.fetch(FetchDescriptor<RecurringTransactionV2>()).isEmpty)
+        #expect(try context.fetch(FetchDescriptor<MonthlyTransactionV2>()).isEmpty)
+        #expect(try context.fetch(FetchDescriptor<MonthlyPeriodV2>()).isEmpty)
+    }
+}

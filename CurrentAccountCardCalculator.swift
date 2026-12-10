@@ -48,7 +48,6 @@ struct CurrentAccountCardSnapshot: Sendable {
     let exclusions: [Exclusion]
     let accounts: [Account]
     let movements: [Movement]
-    var reconciledTotal: Double? = nil
 }
 
 struct CurrentAccountPlanningResult: Sendable, Equatable {
@@ -89,14 +88,14 @@ enum CurrentAccountCardCalculator {
                 return MonthRemainingCalculation(base: 0, income: 0, unpaidExpenses: 0)
             }
 
-            let totalBalance = snapshot.reconciledTotal ?? (snapshot.accounts.isEmpty
+            let totalBalance = snapshot.accounts.isEmpty
                 ? legacyAvailableBalance(until: snapshot.now)
                 : snapshot.accounts.reduce(0) { $0 + $1.initialBalance }
                     + snapshot.movements.reduce(0) { total, movement in
                         snapshot.accounts.contains { $0.id == movement.accountID }
                             ? total + movement.amount
                             : total
-                    })
+                    }
             let byID = Dictionary(uniqueKeysWithValues: snapshot.transactions.map { ($0.id, $0) })
             let reserved = snapshot.movements.reduce(0.0) { total, movement in
                 guard movement.kind == "income", movement.date <= snapshot.now,

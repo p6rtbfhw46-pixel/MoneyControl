@@ -61,7 +61,7 @@ struct AnalyticsHistoryContent: View {
                 .frame(maxWidth: .infinity, minHeight: 180)
             } else {
                 LazyVStack(alignment: .leading, spacing: 10) {
-                    PagedRows(lines) { line in
+                    ForEach(lines) { line in
                         AnalyticsHistoryRow(line: line)
                     }
                 }

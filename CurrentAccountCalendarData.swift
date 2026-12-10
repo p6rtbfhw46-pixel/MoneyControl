@@ -49,15 +49,14 @@ enum CurrentAccountCalendarData {
     static func transactionsByDay(
         transactions: [MoneyTransaction],
         month: Date,
-        exclusions: [RecurrenceExclusion],
-        materialized: [UUID: [MonthlyProjection.Occurrence]] = [:]
+        exclusions: [RecurrenceExclusion]
     ) -> [Int: [MoneyTransaction]] {
         var result: [Int: [MoneyTransaction]] = [:]
 
         for transaction in transactions {
             let days: [Int]
             if transaction.recurrence == .weekly {
-                days = materialized[transaction.id]?.map(\.day) ?? transaction.occurrenceDays(in: month, exclusions: exclusions)
+                days = transaction.occurrenceDays(in: month, exclusions: exclusions)
             } else {
                 days = [transaction.effectiveDay(in: month)]
             }

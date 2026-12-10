@@ -354,11 +354,7 @@ extension CreditAccount {
     func movements(from allMovements: [CreditMovement]) -> [CreditMovement] {
         allMovements
             .filter { $0.creditID == id }
-            .sorted {
-                if $0.date != $1.date { return $0.date > $1.date }
-                if $0.note != $1.note { return $0.note < $1.note }
-                return $0.id < $1.id
-            }
+            .sorted { $0.date == $1.date ? $0.note < $1.note : $0.date > $1.date }
     }
 
     func balance(with allMovements: [CreditMovement]) -> Double {

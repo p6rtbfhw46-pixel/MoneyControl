@@ -521,44 +521,20 @@ private struct ExpensePaymentReminder: Sendable {
 struct ContentView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
-    @State private var reports = ReportReads()
-    @State private var windowRevision = 0
-
-    private func report<Row: PersistentModel>(_ type: Row.Type) -> [Row] {
-        do { return try reports.all(type, in: modelContext) }
-        catch {
-            print("Report read failed: \(error)")
-            return []
-        }
-    }
-
-    private func scoped<Row: PersistentModel>(_ predicate: Predicate<Row>, fallback: @autoclosure () -> [Row]) -> [Row] {
-        do { return try modelContext.fetch(FetchDescriptor(predicate: predicate)) }
-        catch { return fallback() }
-    }
-
-    private func monthlyCalculator(_ month: Date) -> MoneyCalculationService {
-        let start = month.monthStart
-        let end = start.nextMonthStart
-        return MoneyCalculationService(
-            transactions: scoped(#Predicate<MoneyTransaction> {
-                $0.monthStart < end && ($0.monthStart >= start || $0.repeatsEveryMonth || $0.recurrenceType != nil)
-            }, fallback: transactions),
-            payments: scoped(#Predicate<ExpensePayment> { $0.monthStart >= start && $0.monthStart < end }, fallback: payments),
-            exclusions: scoped(#Predicate<RecurrenceExclusion> { $0.monthStart >= start && $0.monthStart < end }, fallback: exclusions)
-        )
-    }
-
-    private var transactions: [MoneyTransaction] { report(MoneyTransaction.self) }
-    private var payments: [ExpensePayment] { report(ExpensePayment.self) }
-    private var exclusions: [RecurrenceExclusion] { report(RecurrenceExclusion.self) }
-    @Query private var creditAccounts: [CreditAccount]
-    private var creditMovements: [CreditMovement] { report(CreditMovement.self) }
-    @Query private var savingAccounts: [SavingAccount]
-    private var savingMovements: [SavingMovement] { report(SavingMovement.self) }
-    @Query private var spendAccounts: [SpendAccount]
-    private var accountMovements: [AccountMovement] { report(AccountMovement.self) }
-    @Query private var plannings: [Planning]
+    // V1 collections are no longer queried by the original root. V2 ViewModels
+    // own normal reads; these empty compatibility values are only used by legacy
+    // helper code that is being removed area by area.
+    private let transactions: [MoneyTransaction] = []
+    private let payments: [ExpensePayment] = []
+    private let paymentHistory: [PaymentHistoryEntry] = []
+    private let exclusions: [RecurrenceExclusion] = []
+    private let creditAccounts: [CreditAccount] = []
+    private let creditMovements: [CreditMovement] = []
+    private let savingAccounts: [SavingAccount] = []
+    private let savingMovements: [SavingMovement] = []
+    private let spendAccounts: [SpendAccount] = []
+    private let accountMovements: [AccountMovement] = []
+    private let plannings: [Planning] = []
 
     @AppStorage(AppPreferences.selectedCurrencyCodeKey) private var selectedCurrencyCode = ""
     @AppStorage(AppColorPalette.storageKey) private var selectedColorPalette = AppColorPalette.original.rawValue
@@ -606,14 +582,14 @@ struct ContentView: View {
     @State private var showsAnnualAllocationMonths = false
     @State private var excludedAnnualAllocationMonths: Set<Int> = []
     @State private var annualAllocationDetailsKind: AnnualAllocationSimulationKind?
-    @State private var editorRequest: TransactionEditorRequest?
+    @State private var v2TransactionEditorRequest: V2TransactionEditorRequest?
     @State private var saveNoticeCenter = SaveResultNoticeCenter.shared
-    @State private var paymentEditorRequest: PaymentEditorRequest?
+    @State private var v2PaymentEditorRequest: V2PaymentEditorRequest?
+    @State private var v2CalendarDetailRow: CurrentAccountV2DisplayRow?
+    @State private var v2CalendarDayRequest: CurrentAccountV2CalendarDayRequest?
     @State private var isProcessingPaymentChange = false
     @State private var currentAccountCreditMovementRequest: CurrentAccountCreditMovementRequest?
     @State private var selectedPlanningShortcut: Planning?
-    @State private var calendarTransactionRequest: CalendarTransactionRequest?
-    @State private var calendarPopoverRequest: CalendarTransactionRequest?
     @State private var calendarDayRequest: CalendarDayRequest?
     @State private var calendarDayExpandedTransactionID: UUID?
     @State private var showsSettings = false
@@ -636,6 +612,14 @@ struct ContentView: View {
     @State private var savingsHistoryRequest: SavingsHistoryRequest?
     @State private var currentAccountSummaryMetrics: CurrentAccountSummaryMetrics?
     @State private var currentAccountSummaryMetricsSignature: Int?
+    @State private var currentAccountV2ViewModel: CurrentAccountV2ViewModel?
+    @State private var managementAccountsV2ViewModel: AccountsV2ViewModel?
+    @State private var managementCreditsV2ViewModel: CreditAccountsV2ViewModel?
+    @State private var managementSavingsV2ViewModel: SavingAccountsV2ViewModel?
+    @State private var managementPlanningV2ViewModel: PlanningV2ViewModel?
+    @State private var managementRecurringV2ViewModel: RecurringTransactionsV2ViewModel?
+    @State private var analyticsV2ViewModel: AnalyticsV2ViewModel?
+    @State private var v2AuditHistoryRows: [AuditHistoryV2Row] = []
     @State private var didLoadStoredFilters = false
     @State private var didCheckOverdueExpenses = false
     @State private var didRunStartupMaintenance = false
@@ -643,28 +627,76 @@ struct ContentView: View {
 
     private let monthOffsets = Array(-12...12)
     private var selectedMonth: Date { Calendar.current.date(byAdding: .month, value: selectedMonthOffset, to: Date().monthStart) ?? Date().monthStart }
+    private var selectedMonthV2PeriodKey: Int {
+        let components = Calendar.current.dateComponents([.year, .month], from: selectedMonth)
+        return (components.year ?? 0) * 100 + (components.month ?? 0)
+    }
+
+    private var currentAccountV2KindFilter: String? {
+        switch (paymentFilter, incomeFilter) {
+        case (.all, .all):
+            return nil
+        case (.all, _):
+            return "income"
+        case (_, .all):
+            return "expense"
+        default:
+            return nil
+        }
+    }
+
+    private var currentAccountV2StatusFilter: String? {
+        switch (paymentFilter, incomeFilter) {
+        case (.paid, .all), (.all, .received):
+            return "paid"
+        case (.unpaid, .all), (.all, .pending):
+            return "unpaid"
+        default:
+            return nil
+        }
+    }
+
+    private var currentAccountV2ReloadSignature: String {
+        let kind = currentAccountV2KindFilter ?? "all"
+        let status = currentAccountV2StatusFilter ?? "all"
+        return "\(selectedMonthV2PeriodKey)-\(kind)-\(status)"
+    }
+
+    private func v2PeriodKey(for date: Date) -> Int {
+        let components = Calendar.current.dateComponents([.year, .month], from: date)
+        return (components.year ?? 0) * 100 + (components.month ?? 0)
+    }
     private var currentMonth: Date { Date().monthStart }
     private var managementRecurringMonthlyBalance: Double {
-        let currentMonthIncome = transactions
-            .filter { $0.kind == TransactionKind.income.rawValue && $0.isRecurring && $0.isActiveForSettingsList && $0.recurrence == .monthly }
-            .reduce(0) { $0 + $1.scheduledAmount(in: currentMonth) }
-        let currentMonthExpenses = transactions
-            .filter { $0.kind == TransactionKind.expense.rawValue && $0.isRecurring && $0.isActiveForSettingsList && $0.recurrence == .monthly }
-            .reduce(0) { $0 + $1.scheduledAmount(in: currentMonth) }
-        return currentMonthIncome - currentMonthExpenses
+        if let rows = managementRecurringV2ViewModel?.rows {
+            let income = rows
+                .filter { $0.status == "active" && $0.kind == TransactionKind.income.rawValue && $0.frequency == "monthly" }
+                .reduce(Int64.zero) { $0 + $1.amountMinorUnits }
+            let expenses = rows
+                .filter { $0.status == "active" && $0.kind == TransactionKind.expense.rawValue && $0.frequency == "monthly" }
+                .reduce(Int64.zero) { $0 + $1.amountMinorUnits }
+            let scale = rows.first?.minorUnitScale ?? 2
+            return NSDecimalNumber(decimal: MoneyV2Value(minorUnits: income - expenses, currencyCode: rows.first?.currencyCode ?? "EUR", minorUnitScale: scale).decimalValue).doubleValue
+        }
+        return 0
     }
     private var managementTotalSaved: Double {
-        savingAccounts
-            .filter { $0.savingStatus == .active }
-            .reduce(0) { $0 + $1.currentBalance(with: savingMovements) }
+        if let rows = managementSavingsV2ViewModel?.rows {
+            return NSDecimalNumber(decimal: rows.reduce(Decimal.zero) { $0 + $1.balance.decimalValue }).doubleValue
+        }
+        return 0
     }
     private var managementTotalDebt: Double {
-        creditAccounts
-            .filter { $0.creditStatus == .active }
-            .reduce(0) { $0 + $1.currentBalance(with: creditMovements) }
+        if let rows = managementCreditsV2ViewModel?.rows {
+            return NSDecimalNumber(decimal: rows.reduce(Decimal.zero) { $0 + $1.balance.decimalValue }).doubleValue
+        }
+        return 0
     }
     private var managementActivePlanningCount: Int {
-        plannings.filter { $0.planningStatus == .active }.count
+        if let rows = managementPlanningV2ViewModel?.rows {
+            return rows.filter { $0.status == "active" }.count
+        }
+        return 0
     }
 
     private var activePlanningShortcuts: [Planning] {
@@ -689,10 +721,19 @@ struct ContentView: View {
         spendAccounts.first(where: \.isPrimary) ?? spendAccounts.first
     }
     private var totalSpendAccountsBalance: Double {
-        spendAccounts.reduce(0) { $0 + $1.currentBalance(with: accountMovements) }
+        if let rows = managementAccountsV2ViewModel?.rows, !rows.isEmpty,
+           let first = rows.first {
+            let total = MoneyV2Value(
+                minorUnits: managementAccountsV2ViewModel?.totalBalanceMinorUnits ?? 0,
+                currencyCode: first.currencyCode,
+                minorUnitScale: first.minorUnitScale
+            )
+            return NSDecimalNumber(decimal: total.decimalValue).doubleValue
+        }
+        return 0
     }
     private var primarySpendAccountBalance: Double? {
-        primarySpendAccount?.currentBalance(with: accountMovements)
+        primarySpendAccount?.balance(with: accountMovements)
     }
     private var hasMultipleSpendAccounts: Bool {
         spendAccounts.count > 1
@@ -709,9 +750,9 @@ struct ContentView: View {
     private var calculator: MoneyCalculationService {
         MoneyCalculationService(transactions: transactions, payments: payments, exclusions: exclusions)
     }
-    private var selectedTransactions: [MoneyTransaction] { monthlyCalculator(selectedMonth).visibleTransactions(in: selectedMonth) }
+    private var selectedTransactions: [MoneyTransaction] { calculator.visibleTransactions(in: selectedMonth) }
     private var selectedFilteredTransactions: [MoneyTransaction] { filteredTransactions(in: selectedMonth) }
-    private var currentMonthTransactions: [MoneyTransaction] { monthlyCalculator(currentMonth).visibleTransactions(in: currentMonth) }
+    private var currentMonthTransactions: [MoneyTransaction] { calculator.visibleTransactions(in: currentMonth) }
     private var currentYear: Int { Calendar.current.component(.year, from: Date()) }
     private var currentYearMonths: [Date] {
         MoneyCalculationService.monthsInYear(currentYear)
@@ -719,46 +760,9 @@ struct ContentView: View {
     private var notificationScheduleSignature: Int {
         var hasher = Hasher()
         hasher.combine(notificationsEnabled)
-        guard notificationsEnabled else { return hasher.finalize() }
-        let start = currentMonth
-        let end = Calendar.current.date(byAdding: .month, value: 5, to: start) ?? start.nextMonthStart
-        let expense = TransactionKind.expense.rawValue
-        let transactions = scoped(#Predicate<MoneyTransaction> {
-            $0.kind == expense && $0.monthStart < end &&
-                ($0.monthStart >= start || $0.repeatsEveryMonth || $0.recurrenceType != nil)
-        }, fallback: self.transactions)
-        let payments = scoped(#Predicate<ExpensePayment> {
-            $0.monthStart >= start && $0.monthStart < end
-        }, fallback: self.payments)
-        let exclusions = scoped(#Predicate<RecurrenceExclusion> {
-            $0.monthStart >= start && $0.monthStart < end
-        }, fallback: self.exclusions)
-
-        transactions.forEach { transaction in
-            hasher.combine(transaction.id)
-            hasher.combine(transaction.title)
-            hasher.combine(transaction.displayName)
-            hasher.combine(transaction.kind)
-            hasher.combine(transaction.day)
-            hasher.combine(transaction.amount)
-            hasher.combine(transaction.monthStart)
-            hasher.combine(transaction.recurrenceType)
-            hasher.combine(transaction.recurrenceMonth)
-            hasher.combine(transaction.recurrenceEndMonthStart)
-        }
-
-        payments.forEach { payment in
-            hasher.combine(payment.transactionID)
-            hasher.combine(payment.monthStart)
-            hasher.combine(payment.occurrenceDay)
-            hasher.combine(payment.amountPaid)
-        }
-
-        exclusions.forEach { exclusion in
-            hasher.combine(exclusion.transactionID)
-            hasher.combine(exclusion.monthStart)
-        }
-
+        hasher.combine(Calendar.current.component(.year, from: Date()))
+        hasher.combine(Calendar.current.component(.month, from: Date()))
+        hasher.combine(currentAccountV2ViewModel?.presentation?.rows.count ?? 0)
         return hasher.finalize()
     }
 
@@ -893,15 +897,16 @@ struct ContentView: View {
     private var selectedMonthExpenseTypeOptions: [ExpenseTypePoint] {
         var options: [String: ExpenseTypePoint] = [:]
 
-        selectedTransactions
-            .filter { $0.kind == TransactionKind.expense.rawValue }
-            .forEach { transaction in
-                guard !transaction.displayName.isEmpty,
-                      let category = ExpenseCategory(rawValue: transaction.expenseCategory ?? "")
-                else { return }
-
-                let key = "\(category.rawValue)-\(transaction.displayName)"
-                options[key] = ExpenseTypePoint(title: transaction.displayName, category: category, amount: 0)
+        // The V2 current-account screen is no longer backed by the legacy
+        // transaction query. Keep the original filter populated from the V2
+        // presentation rows so newly created expense types remain selectable.
+        currentAccountV2ViewModel?.presentation?.rows
+            .filter { !$0.isIncome && !($0.expenseName ?? $0.title).isEmpty }
+            .forEach { row in
+                let category = ExpenseCategory(rawValue: row.category ?? "") ?? .needs
+                let expenseName = row.expenseName ?? row.title
+                let key = "\(category.rawValue)-\(expenseName)"
+                options[key] = ExpenseTypePoint(title: expenseName, category: category, amount: 0)
             }
 
         return options.values.sorted { first, second in
@@ -983,7 +988,7 @@ struct ContentView: View {
     }
 
     private func unpaidExpenses(in month: Date) -> Double {
-        budgetSummary(in: month).unpaidExpenses
+        calculator.monthSummary(in: month).unpaidExpenses
     }
 
     private var unpaidExpenseLines: [UnpaidExpenseLine] {
@@ -1040,11 +1045,11 @@ struct ContentView: View {
     }
 
     private var monthIncome: Double {
-        budgetSummary(in: selectedMonth).income
+        calculator.monthSummary(in: selectedMonth).income
     }
 
     private var monthExpenses: Double {
-        budgetSummary(in: selectedMonth).expenses
+        calculator.monthSummary(in: selectedMonth).expenses
     }
 
     private var incomeUntilToday: Double {
@@ -1082,21 +1087,37 @@ struct ContentView: View {
         savingID: UUID? = nil,
         date: Date = Date()
     ) {
-        modelContext.insert(AuditLogEntry(
+        let currencyCode = selectedCurrencyCode.isEmpty ? "EUR" : selectedCurrencyCode
+        let amountValue = MoneyV2Value(legacyDouble: amount, currencyCode: currencyCode, minorUnitScale: 2)
+        let balanceValue = MoneyV2Value(
+            legacyDouble: balanceAfter ?? auditBalanceAfter(),
+            currencyCode: currencyCode,
+            minorUnitScale: 2
+        )
+        let eventIdentity = [
+            "ui-audit",
+            action.rawValue,
+            transactionID?.uuidString ?? "none",
+            paymentHistoryID?.uuidString ?? "none",
+            String(date.timeIntervalSince1970)
+        ].joined(separator: "::")
+
+        try? AuditLogServiceV2(context: modelContext).append(
+            eventIdentity: eventIdentity,
             date: date,
             action: action.rawValue,
             title: title,
             details: details,
             note: note,
-            amount: amount,
-            balanceAfter: balanceAfter ?? auditBalanceAfter(),
+            amountMinorUnits: amountValue.minorUnits,
+            balanceAfterMinorUnits: balanceValue.minorUnits,
             accountID: accountID,
             relatedAccountID: relatedAccountID,
             transactionID: transactionID,
             paymentHistoryID: paymentHistoryID,
             creditID: creditID,
             savingID: savingID
-        ))
+        )
     }
     private var isSelectedMonthInSpendableWindow: Bool {
         guard let maximumMonth = Calendar.current.date(byAdding: .month, value: 2, to: currentMonth) else {
@@ -1125,7 +1146,7 @@ struct ContentView: View {
 
         var projectedMonth = calendar.date(byAdding: .month, value: 1, to: currentMonthStart)?.monthStart
         while let month = projectedMonth, month <= selectedMonthStart {
-            let summary = budgetSummary(in: month)
+            let summary = calculator.monthSummary(in: month)
             projectedRemaining += summary.income - summary.unpaidExpenses
             projectedMonth = calendar.date(byAdding: .month, value: 1, to: month)?.monthStart
         }
@@ -1240,7 +1261,7 @@ struct ContentView: View {
             SpendAccountBalanceMetric(
                 id: account.id,
                 name: account.name,
-                balance: account.currentBalance(with: accountMovements)
+                balance: account.balance(with: accountMovements)
             )
         }
         let totalBalance = accountBalances.reduce(0) { $0 + $1.balance }
@@ -1284,12 +1305,12 @@ struct ContentView: View {
             SpendAccountBalanceMetric(
                 id: account.id,
                 name: account.name,
-                balance: account.currentBalance(with: accountMovements)
+                balance: account.balance(with: accountMovements)
             )
         }
-        let totalSpendAccountsBalance = spendAccounts.reduce(0) { $0 + $1.currentBalance(with: accountMovements) }
+        let totalSpendAccountsBalance = spendAccounts.reduce(0) { $0 + $1.balance(with: accountMovements) }
         let primarySpendAccount = spendAccounts.first(where: \.isPrimary) ?? spendAccounts.first
-        let primarySpendAccountBalance = primarySpendAccount?.currentBalance(with: accountMovements)
+        let primarySpendAccountBalance = primarySpendAccount?.balance(with: accountMovements)
         let inAccount = primarySpendAccountBalance ?? accountSummary.availableBalance
         let totalAvailableBalance = spendAccounts.isEmpty ? accountSummary.availableBalance : totalSpendAccountsBalance
         let futureBudgetReservations = accountSummary.reservedForFutureBudgets
@@ -1473,9 +1494,7 @@ struct ContentView: View {
     private func previousMonthsUnpaidExpensesTotal(
         backgroundResult: MoneyCalculationBackgroundResult
     ) -> Double {
-        var request = FetchDescriptor<MoneyTransaction>(sortBy: [SortDescriptor(\.monthStart)])
-        request.fetchLimit = 1
-        guard let firstMonth = (try? modelContext.fetch(request))?.first?.monthStart.monthStart,
+        guard let firstMonth = transactions.map(\.monthStart.monthStart).min(),
               let previousMonth = Calendar.current.date(byAdding: .month, value: -1, to: currentMonth)?.monthStart,
               firstMonth <= previousMonth
         else { return 0 }
@@ -1492,14 +1511,14 @@ struct ContentView: View {
         selectedAnalyticsPeriod == .month ? [selectedAnalyticsMonth] : currentYearMonths
     }
     private var analyticsCategoryExpenses: [CategoryExpensePoint] {
-        calculator.categoryExpenses(in: analyticsMonths, paidOnly: false)
+        (analyticsV2ViewModel?.categoryExpenses(in: analyticsMonths) ?? [])
             .map { CategoryExpensePoint(category: $0.category, amount: sanitizedChartAmount($0.amount)) }
     }
     private var analyticsExpenseTotal: Double {
         analyticsCategoryExpenses.reduce(0) { $0 + $1.amount }
     }
     private var analyticsExpenseTypePoints: [ExpenseTypePoint] {
-        expenseTypePoints(in: analyticsMonths)
+        (analyticsV2ViewModel?.expenseTypePoints(in: analyticsMonths) ?? [])
             .map { ExpenseTypePoint(title: $0.title, category: $0.category, amount: sanitizedChartAmount($0.amount)) }
             .filter { $0.amount > 0 }
     }
@@ -1507,33 +1526,11 @@ struct ContentView: View {
     private func analyticsExpenseDetailLines(
         for request: AnalyticsExpenseDetailRequest
     ) -> [AnalyticsExpenseDetailLine] {
-        request.months
-            .flatMap { month in
-                calculator.visibleTransactions(in: month)
-                    .filter { transaction in
-                        transaction.kind == TransactionKind.expense.rawValue
-                            && transaction.displayName == request.title
-                            && transaction.expenseCategory == request.category.rawValue
-                    }
-                    .flatMap { transaction in
-                        transaction.occurrenceDays(in: month, exclusions: exclusions).map { day in
-                            let occurrenceDay = transaction.recurrence == .weekly ? day : nil
-                            return AnalyticsExpenseDetailLine(
-                                id: "\(transaction.id.uuidString)-\(month.notificationIdentifierDate)-\(day)",
-                                name: analyticsTransactionTitle(for: transaction),
-                                date: month.date(day: day),
-                                amount: transaction.scheduledAmount(in: month, occurrenceDay: occurrenceDay),
-                                icon: ExpenseTypeIcon.name(for: transaction.displayName),
-                                tint: request.category.color
-                            )
-                        }
-                    }
-                }
-            .filter { $0.amount > 0 }
-            .sorted { first, second in
-                if first.date != second.date { return first.date < second.date }
-                return first.name.localizedCaseInsensitiveCompare(second.name) == .orderedAscending
-            }
+        analyticsV2ViewModel?.expenseDetailLines(
+            title: request.title,
+            category: request.category,
+            months: request.months
+        ) ?? []
     }
     private var budgetReferencePoints: [CategoryExpensePoint] {
         [
@@ -1542,25 +1539,24 @@ struct ContentView: View {
             CategoryExpensePoint(category: .savingsAndDebt, amount: 20)
         ]
     }
-    private var configuredSubscriptions: [MoneyTransaction] {
-        return transactions
-            .filter { transaction in
-                transaction.kind == TransactionKind.expense.rawValue
-                    && transaction.isRecurring
-                    && transaction.isActiveForSettingsList
-                    && normalized(transaction.displayName).contains("subscr")
+    private var configuredSubscriptions: [RecurringTransactionV2] {
+        return (managementRecurringV2ViewModel?.rows ?? [])
+            .filter { row in
+                row.kind.lowercased() != "income"
+                    && row.status == "active"
+                    && normalized(row.descriptionText).contains("subscr")
             }
-            .sorted { first, second in
-                if first.displayName != second.displayName {
-                    return first.displayName.localizedCaseInsensitiveCompare(second.displayName) == .orderedAscending
+            .sorted {
+                if $0.descriptionText != $1.descriptionText {
+                    return $0.descriptionText.localizedCaseInsensitiveCompare($1.descriptionText) == .orderedAscending
                 }
-                return first.monthStart < second.monthStart
+                return $0.startsAt < $1.startsAt
             }
     }
-    private var displayedConfiguredSubscriptions: [MoneyTransaction] {
+    private var displayedConfiguredSubscriptions: [RecurringTransactionV2] {
         switch selectedSubscriptionAnalysisScope {
         case .monthly:
-            configuredSubscriptions.filter { $0.recurrence == .monthly }
+            configuredSubscriptions.filter { $0.frequency.lowercased() == "monthly" }
         case .all:
             configuredSubscriptions
         }
@@ -1657,17 +1653,8 @@ struct ContentView: View {
         amount.isFinite ? max(amount, 0) : 0
     }
 
-    private func budgetSummary(in month: Date) -> MonthBudgetSummary {
-        if LedgerMaintenance.readsEnabled, !modelContext.hasChanges,
-           let projection = try? MonthlyStore.lookup(month, in: modelContext),
-           projection.calendarKey == MonthlyProjection.currentKey {
-            return projection.summary
-        }
-        return calculator.monthSummary(in: month)
-    }
-
     private func incomeTotal(in month: Date) -> Double {
-        budgetSummary(in: month).income
+        calculator.incomeTotal(in: month)
     }
 
     private func paidExpenseTotal(in month: Date) -> Double {
@@ -1686,30 +1673,27 @@ struct ContentView: View {
         MoneyCalculationService.normalized(value)
     }
 
-    private func filteredTransactions(in month: Date, using scopedCalculator: MoneyCalculationService? = nil, incomeKeys: Set<IncomeReceiptKey>? = nil) -> [MoneyTransaction] {
-        let receivedIncomeKeys = incomeKeys ?? self.receivedIncomeKeys
-        let service = scopedCalculator ?? monthlyCalculator(month)
-        return service
+    private func filteredTransactions(in month: Date) -> [MoneyTransaction] {
+        let receivedIncomeKeys = receivedIncomeKeys
+        return calculator
             .visibleTransactions(in: month)
-            .filter { transactionMatchesCurrentAccountFilters($0, in: month, receivedIncomeKeys: receivedIncomeKeys, using: service) }
+            .filter { transactionMatchesCurrentAccountFilters($0, in: month, receivedIncomeKeys: receivedIncomeKeys) }
     }
 
     private func transactionMatchesCurrentAccountFilters(
         _ transaction: MoneyTransaction,
         in month: Date,
-        receivedIncomeKeys: Set<IncomeReceiptKey>,
-        using scopedCalculator: MoneyCalculationService? = nil
+        receivedIncomeKeys: Set<IncomeReceiptKey>
     ) -> Bool {
-        let service = scopedCalculator ?? monthlyCalculator(month)
         if transaction.kind == TransactionKind.expense.rawValue,
            paymentFilter != .all,
-           !transactionHasOccurrenceMatchingPaymentFilter(transaction, in: month, using: service) {
+           !transactionHasOccurrenceMatchingPaymentFilter(transaction, in: month) {
             return false
         }
 
         if transaction.kind == TransactionKind.income.rawValue,
            incomeFilter != .all,
-           !transactionHasOccurrenceMatchingIncomeFilter(transaction, in: month, receivedIncomeKeys: receivedIncomeKeys, exclusions: service.exclusions) {
+           !transactionHasOccurrenceMatchingIncomeFilter(transaction, in: month, receivedIncomeKeys: receivedIncomeKeys) {
             return false
         }
 
@@ -1735,11 +1719,11 @@ struct ContentView: View {
         return true
     }
 
-    private func transactionHasOccurrenceMatchingPaymentFilter(_ transaction: MoneyTransaction, in month: Date, using service: MoneyCalculationService) -> Bool {
-        transaction.occurrenceDays(in: month, exclusions: service.exclusions).contains { day in
+    private func transactionHasOccurrenceMatchingPaymentFilter(_ transaction: MoneyTransaction, in month: Date) -> Bool {
+        transaction.occurrenceDays(in: month, exclusions: exclusions).contains { day in
             let occurrenceDay = transaction.recurrence == .weekly ? day : nil
             let scheduledAmount = transaction.scheduledAmount(in: month, occurrenceDay: occurrenceDay)
-            let paidAmount = service.paidAmount(for: transaction, in: month, occurrenceDay: occurrenceDay)
+            let paidAmount = paidAmount(for: transaction, in: month, occurrenceDay: occurrenceDay)
             let isPaid = paidAmount >= scheduledAmount
 
             switch paymentFilter {
@@ -1756,8 +1740,7 @@ struct ContentView: View {
     private func transactionHasOccurrenceMatchingIncomeFilter(
         _ transaction: MoneyTransaction,
         in month: Date,
-        receivedIncomeKeys: Set<IncomeReceiptKey>,
-        exclusions: [RecurrenceExclusion]
+        receivedIncomeKeys: Set<IncomeReceiptKey>
     ) -> Bool {
         transaction.occurrenceDays(in: month, exclusions: exclusions).contains { day in
             let receivedDate = month.monthStart.date(day: transaction.recurrence == .weekly ? day : transaction.effectiveDay(in: month))
@@ -1784,14 +1767,13 @@ struct ContentView: View {
     private func incomeWasReceived(
         _ transaction: MoneyTransaction,
         in month: Date,
-        occurrenceDay: Int?,
-        incomeKeys: Set<IncomeReceiptKey>? = nil
+        occurrenceDay: Int?
     ) -> Bool {
         guard transaction.kind == TransactionKind.income.rawValue else { return false }
         let day = transaction.recurrence == .weekly
             ? (occurrenceDay ?? transaction.effectiveDay(in: month))
             : transaction.effectiveDay(in: month)
-        return (incomeKeys ?? receivedIncomeKeys).contains(
+        return receivedIncomeKeys.contains(
             IncomeReceiptKey(transactionID: transaction.id, date: month.monthStart.date(day: day))
         )
     }
@@ -1815,70 +1797,35 @@ struct ContentView: View {
             }
         }
         .accessibilityIdentifier("app.main")
-        .sheet(item: $editorRequest) { request in
-            TransactionEditor(request: request, onSaved: showSaveToast)
+        .sheet(item: $v2TransactionEditorRequest) { request in
+            TransactionEditorV2(request: request, onSaved: showSaveToast)
         }
-        .sheet(item: $paymentEditorRequest) { request in
-            let occurrenceDay = normalizedPaymentOccurrenceDay(for: request.transaction, occurrenceDay: request.occurrenceDay)
-            ScopedPaymentHistory(month: request.month, transactionID: request.transaction.id) { historyEntries in
-                PaymentAmountPicker(
-                    title: request.transaction.displayName,
-                    freeTextTitle: request.transaction.title,
-                    brandIconURL: request.transaction.customIconURL,
-                    brandDomain: request.transaction.customIconBrandDomain,
-                    totalAmount: request.transaction.scheduledAmount(in: request.month, occurrenceDay: occurrenceDay),
-                    initialAmount: request.initialAmount,
-                    paymentDate: request.month.date(day: request.occurrenceDay ?? request.transaction.effectiveDay(in: request.month)),
-                    futureFlexiblePaymentMonth: request.transaction.isWholeMonthExpense ? request.month.monthTitle : nil,
-                    history: paymentHistoryEntries(for: request.transaction, in: request.month, occurrenceDay: occurrenceDay, entries: historyEntries),
-                    accounts: spendAccounts,
-                    accountMovements: accountMovements,
-                    transactionAccountID: request.transaction.accountID,
-                    savingDestinationName: request.transaction.linkedSavingID.flatMap { savingID in
-                        savingAccounts.first(where: { $0.id == savingID })?.displayName
-                    },
-                    isProcessing: $isProcessingPaymentChange,
-                    onConfirm: { amount, note, accountID in
-                        performPaymentChange {
-                            addPaymentAmount(request.transaction, in: request.month, occurrenceDay: occurrenceDay, amount: amount, note: note, accountID: accountID)
-                        }
-                    },
-                    onConfirmAndCloseBudgetWithConsumedValue: { amount, note, accountID, consumedValue in
-                        performPaymentChange {
-                            closeBudgetWithConsumedValue(
-                                request.transaction,
-                                in: request.month,
-                                occurrenceDay: occurrenceDay,
-                                consumedValue: consumedValue,
-                                additionalPaymentAmount: amount,
-                                note: note,
-                                accountID: accountID
-                            )
-                        }
-                    },
-                    onCloseBudgetWithConsumedValue: { consumedValue in
-                        performPaymentChange {
-                            closeBudgetWithConsumedValue(request.transaction, in: request.month, occurrenceDay: occurrenceDay, consumedValue: consumedValue)
-                        }
-                    },
-                    onDeleteHistoryEntry: { entry in
-                        do {
-                            try LedgerMaintenance.transaction(in: modelContext) {
-                                deletePaymentHistoryEntry(entry, for: request.transaction, in: request.month, occurrenceDay: occurrenceDay)
-                            }
-                        } catch { showHistoryReadError(error) }
-                    }
-                )
-            }
+        .sheet(item: $v2PaymentEditorRequest) { request in
+            PaymentEditorV2(request: request, onSaved: showSaveToast)
+        }
+        .sheet(item: $v2CalendarDetailRow) { row in
+            CurrentAccountV2CalendarDetailView(
+                row: row,
+                onEdit: { openV2TransactionEditor(row.id) },
+                onPay: { openV2PaymentEditor(row.id) }
+            )
+        }
+        .sheet(item: $v2CalendarDayRequest) { request in
+            CurrentAccountV2CalendarDayView(
+                day: request.day,
+                month: selectedMonth,
+                rows: currentAccountV2ViewModel?.presentation?.rows.filter {
+                    Calendar.current.component(.day, from: $0.date) == request.day
+                } ?? [],
+                onSelect: openV2CalendarDetail,
+                onPay: openV2PaymentEditor
+            )
         }
         .sheet(item: $currentAccountCreditMovementRequest) { request in
             CurrentAccountCreditMovementEditor(request: request)
         }
-        .sheet(item: $calendarTransactionRequest) { request in
-            calendarTransactionDetailSheet(for: request)
-        }
         .sheet(isPresented: $showsSettings) {
-            SettingsEditor(openingTab: settingsInitialTab)
+            SettingsEditor()
         }
         .sheet(isPresented: $showsFilters) {
             CurrentAccountFilterView(
@@ -1944,24 +1891,60 @@ struct ContentView: View {
         .task {
             await handleStartupMaintenance()
         }
+        .task(id: currentAccountV2ReloadSignature) {
+            if currentAccountV2ViewModel == nil {
+                currentAccountV2ViewModel = CurrentAccountV2ViewModel(context: modelContext)
+            }
+            currentAccountV2ViewModel?.reload(
+                periodKey: selectedMonthV2PeriodKey,
+                kind: currentAccountV2KindFilter,
+                status: currentAccountV2StatusFilter
+            )
+        }
+        .task {
+            let accounts = AccountsV2ViewModel(context: modelContext)
+            let credits = CreditAccountsV2ViewModel(context: modelContext)
+            let savings = SavingAccountsV2ViewModel(context: modelContext)
+            let planning = PlanningV2ViewModel(context: modelContext)
+            let recurring = RecurringTransactionsV2ViewModel(context: modelContext)
+            accounts.reload()
+            credits.reload()
+            savings.reload()
+            planning.reload()
+            recurring.reload()
+            managementAccountsV2ViewModel = accounts
+            managementCreditsV2ViewModel = credits
+            managementSavingsV2ViewModel = savings
+            managementPlanningV2ViewModel = planning
+            managementRecurringV2ViewModel = recurring
+        }
+        .task {
+            let viewModel = AnalyticsV2ViewModel(context: modelContext)
+            viewModel.reload()
+            analyticsV2ViewModel = viewModel
+        }
+        .task(id: auditHistoryRefreshSignature) {
+            do {
+                v2AuditHistoryRows = try AuditHistoryV2Repository(context: modelContext)
+                    .rows(
+                        startDate: analyticsHistoryDateBounds.start,
+                        endDateExclusive: analyticsHistoryDateBounds.endExclusive
+                    )
+            } catch {
+                v2AuditHistoryRows = []
+            }
+        }
         .task {
             await monitorCalendarDayChanges()
         }
+        .onReceive(NotificationCenter.default.publisher(for: .spendWiseStoreDidRestore)) { _ in
+            reloadV2PresentationAfterRestore()
+        }
         .onChange(of: scenePhase) { _, newPhase in
             guard newPhase == .active, didFinishStartupMaintenance else { return }
-            windowRevision &+= 1
             Task { @MainActor in
                 await refreshDueAutomaticMovements()
             }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave, object: modelContext)) { _ in
-            reports = ReportReads()
-            windowRevision &+= 1
-        }
-        .task(id: windowRevision) {
-            await Task.yield()
-            guard !Task.isCancelled else { return }
-            refreshProjectionWindow()
         }
         .task(id: notificationScheduleSignature) {
             await refreshExpensePaymentNotifications()
@@ -2007,11 +1990,7 @@ struct ContentView: View {
 
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(250))
-            do {
-                try LedgerMaintenance.transaction(in: modelContext, change)
-            } catch {
-                showHistoryReadError(error)
-            }
+            change()
             await Task.yield()
             isProcessingPaymentChange = false
         }
@@ -2019,7 +1998,19 @@ struct ContentView: View {
 
     private func showSaveToast(_ notice: SaveResultNotice) {
         saveNoticeCenter.show(notice)
-        editorRequest = nil
+        v2TransactionEditorRequest = nil
+        reloadCurrentAccountV2()
+    }
+
+    private func reloadCurrentAccountV2() {
+        if currentAccountV2ViewModel == nil {
+            currentAccountV2ViewModel = CurrentAccountV2ViewModel(context: modelContext)
+        }
+        currentAccountV2ViewModel?.reload(
+            periodKey: selectedMonthV2PeriodKey,
+            kind: currentAccountV2KindFilter,
+            status: currentAccountV2StatusFilter
+        )
     }
 
     private var receiptScannerSheet: some View {
@@ -2077,10 +2068,10 @@ struct ContentView: View {
                     showsCreditAction: hasActiveCredits,
                     activePlannings: activePlanningShortcuts,
                     onExpense: {
-                        editorRequest = TransactionEditorRequest(mode: .expense, month: selectedMonth)
+                        openV2NewTransaction(mode: .expense, date: selectedMonth)
                     },
                     onIncome: {
-                        editorRequest = TransactionEditorRequest(mode: .income, month: selectedMonth)
+                        openV2NewTransaction(mode: .income, date: selectedMonth)
                     },
                     onSaving: {
                         openPresetExpense(title: AppStrings.text(.newSavingExpense), expenseName: savingExpenseName)
@@ -2137,6 +2128,9 @@ struct ContentView: View {
     }
 
     private func handlePhoneTabSelection(_ tab: PhoneTab) {
+        if tab == .currentAccount {
+            reloadCurrentAccountV2()
+        }
         if let mainTab = tab.mainTab {
             if tab == .credits && selectedTab != .credits {
                 selectedAnalyticsSidebarTab = .overview
@@ -2228,7 +2222,7 @@ struct ContentView: View {
                     }
                 }
                 .navigationDestination(isPresented: $showsPhoneAccountsManagement) {
-                    AccountsSettingsView()
+                    managementAccountsView
                 }
             },
             leading: {
@@ -2405,14 +2399,26 @@ struct ContentView: View {
     }
 
     private var sidebarSummaryTiles: some View {
-        SidebarSummaryTiles(
-            balance: inAccount,
-            balanceHelpText: balanceHelpText,
-            reservationFootnote: futureBudgetReservationFootnote,
-            hasFutureReservation: futureBudgetReservationTotal > 0,
-            shouldShowMonthUnpaid: shouldShowMonthUnpaidCard,
-            monthUnpaid: monthUnpaidExpenses,
-            monthRemaining: monthRemaining,
+        let presentation = currentAccountV2ViewModel?.presentation
+        let summary = presentation?.summary
+        let primaryBalance = presentation?.accounts.first.map {
+            NSDecimalNumber(decimal: $0.balance).doubleValue
+        } ?? 0
+        let v2MonthRemaining = summary.map {
+            NSDecimalNumber(decimal: $0.openingBalance + $0.projectedIncome - $0.unpaidExpenses).doubleValue
+        }
+        let v2Unpaid = summary.map {
+            NSDecimalNumber(decimal: $0.unpaidExpenses).doubleValue
+        } ?? 0
+
+        return SidebarSummaryTiles(
+            balance: primaryBalance,
+            balanceHelpText: AppStrings.text(.balanceThisMonthHelp),
+            reservationFootnote: "",
+            hasFutureReservation: false,
+            shouldShowMonthUnpaid: selectedMonth.monthStart >= currentMonth.monthStart,
+            monthUnpaid: v2Unpaid,
+            monthRemaining: v2MonthRemaining,
             onMonthUnpaidTap: {
                 showsUnpaidExpensesBreakdown = true
             },
@@ -2441,26 +2447,40 @@ struct ContentView: View {
 
     @ViewBuilder
     private var currentAccountView: some View {
-        ScopedCurrentAccountMonth(month: selectedMonth) { service, monthIncomeMovements in
-            let monthIncomeKeys = Set(monthIncomeMovements.compactMap { movement -> IncomeReceiptKey? in
-                guard movement.kind == .income, let transactionID = movement.transactionID else { return nil }
-                return IncomeReceiptKey(transactionID: transactionID, date: movement.date)
-            })
-            ScopedPaymentHistory(month: selectedMonth) { monthPaymentHistory in
-                if usesSidebarNavigation && selectedCurrentAccountSidebarTab == .calendar {
-                    currentAccountCalendarView(monthPaymentHistory: monthPaymentHistory, service: service, monthIncomeKeys: monthIncomeKeys)
-                } else {
-                    currentAccountMonthlyListView(monthPaymentHistory: monthPaymentHistory, service: service, monthIncomeKeys: monthIncomeKeys)
-                }
-            }
+        if usesSidebarNavigation && selectedCurrentAccountSidebarTab == .calendar {
+            currentAccountCalendarView
+        } else {
+            currentAccountMonthlyListView
         }
     }
 
-    private func currentAccountMonthlyListView(monthPaymentHistory: [PaymentHistoryEntry], service: MoneyCalculationService, monthIncomeKeys: Set<IncomeReceiptKey>) -> some View {
-        let monthPayments = service.payments
-        let monthExclusions = service.exclusions
+    @ViewBuilder
+    private var currentAccountMonthlyListView: some View {
+        if let presentation = currentAccountV2ViewModel?.presentation {
+            currentAccountV2MonthlyListView(presentation)
+        } else {
+            currentAccountV2LoadingView
+        }
+    }
 
-        return VStack(spacing: 0) {
+    private var currentAccountV2LoadingView: some View {
+        VStack(spacing: 0) {
+            currentAccountHero
+            if !usesSidebarNavigation {
+                summaryBar
+            }
+            monthHeader
+            Spacer(minLength: 24)
+            ProgressView()
+                .accessibilityLabel("A carregar a conta corrente")
+            Spacer(minLength: 24)
+        }
+    }
+
+    private func currentAccountV2MonthlyListView(
+        _ presentation: CurrentAccountV2DisplayState
+    ) -> some View {
+        VStack(spacing: 0) {
             currentAccountHero
 
             if !usesSidebarNavigation {
@@ -2469,25 +2489,19 @@ struct ContentView: View {
 
             monthHeader
 
-            MonthPage(
-                month: selectedMonth,
-                transactions: filteredTransactions(in: selectedMonth, using: service, incomeKeys: monthIncomeKeys),
-                payments: monthPayments,
-                paymentHistory: monthPaymentHistory,
-                exclusions: monthExclusions,
-                materialized: service.materialized,
-                receivedIncomeKeys: monthIncomeKeys,
+            CurrentAccountV2ListView(
+                presentation: presentation,
+                usesSidebarNavigation: usesSidebarNavigation,
+                onEdit: openV2TransactionEditor,
+                onPay: openV2PaymentEditor,
+                onDelete: deleteV2Transaction,
+                onExclude: excludeV2Transaction,
                 paymentFilter: paymentFilter,
                 incomeFilter: incomeFilter,
+                filteredCategories: filteredCategories,
+                filteredExpenseType: filteredExpenseType,
+                freeTextFilter: freeTextFilter,
                 sortOrder: sortOrder,
-                hasActiveFilters: activeFilterCount > 0,
-                creditAccounts: creditAccounts,
-                savingAccounts: savingAccounts,
-                onPay: { transaction, month, occurrenceDay, initialAmount in
-                    paymentEditorRequest = PaymentEditorRequest(transaction: transaction, month: month, occurrenceDay: occurrenceDay, initialAmount: initialAmount)
-                },
-                onEdit: { editorRequest = TransactionEditorRequest(transaction: $0, month: selectedMonth, editScope: $0.isRecurring ? .singleMonth : .normal) },
-                onDelete: { deleteTransaction($0, in: selectedMonth, occurrenceDay: $1) },
                 onScrollDirectionChanged: { isScrollingDown in
                     guard currentAccountScrollState.isHidden != isScrollingDown else { return }
                     currentAccountScrollState.isHidden = isScrollingDown
@@ -2499,15 +2513,19 @@ struct ContentView: View {
         }
     }
 
-    private func currentAccountCalendarView(monthPaymentHistory: [PaymentHistoryEntry], service: MoneyCalculationService, monthIncomeKeys: Set<IncomeReceiptKey>) -> some View {
-        let transactionsByDay = CurrentAccountCalendarData.transactionsByDay(
-            transactions: filteredTransactions(in: selectedMonth, using: service, incomeKeys: monthIncomeKeys),
-            month: selectedMonth,
-            exclusions: service.exclusions,
-            materialized: service.materialized
-        )
+    @ViewBuilder
+    private var currentAccountCalendarView: some View {
+        if let presentation = currentAccountV2ViewModel?.presentation {
+            currentAccountV2CalendarView(presentation)
+        } else {
+            currentAccountV2LoadingView
+        }
+    }
 
-        return VStack(spacing: 0) {
+    private func currentAccountV2CalendarView(
+        _ presentation: CurrentAccountV2DisplayState
+    ) -> some View {
+        VStack(spacing: 0) {
             currentAccountHero
 
             if !usesSidebarNavigation {
@@ -2516,39 +2534,16 @@ struct ContentView: View {
 
             monthHeader
 
-            CurrentAccountCalendarGrid(
+            CurrentAccountV2CalendarView(
                 month: selectedMonth,
                 today: Date(),
                 days: monthCalendarDays,
                 weekdaySymbols: calendarWeekdaySymbols,
-                transactionsByDay: transactionsByDay,
-                creditAccounts: creditAccounts,
-                savingAccounts: savingAccounts,
-                dayRequest: $calendarDayRequest,
-                transactionRequest: $calendarPopoverRequest,
-                expandedTransactionID: $calendarDayExpandedTransactionID,
-                paidAmount: { service.paidAmount(for: $0, in: $1, occurrenceDay: $2) },
-                incomeWasReceived: { incomeWasReceived($0, in: $1, occurrenceDay: $2, incomeKeys: monthIncomeKeys) },
-                hasPaymentHistory: { hasPaymentHistory(for: $0, in: $1, occurrenceDay: $2, entries: monthPaymentHistory) },
-                isPaid: { service.paidAmount(for: $0, in: $1, occurrenceDay: $2) >= $0.scheduledAmount(in: $1, occurrenceDay: $2) },
-                onPay: { transaction, month, occurrenceDay, initialAmount in
-                    paymentEditorRequest = PaymentEditorRequest(
-                        transaction: transaction,
-                        month: month,
-                        occurrenceDay: occurrenceDay,
-                        initialAmount: initialAmount
-                    )
-                },
-                onEdit: { transaction, month, _ in
-                    editorRequest = TransactionEditorRequest(
-                        transaction: transaction,
-                        month: month,
-                        editScope: transaction.isRecurring ? .singleMonth : .normal
-                    )
-                },
-                onDelete: { transaction, month, occurrenceDay in
-                    deleteTransaction(transaction, in: month, occurrenceDay: occurrenceDay)
-                }
+                presentation: presentation,
+                onDaySelect: { v2CalendarDayRequest = CurrentAccountV2CalendarDayRequest(day: $0) },
+                onSelect: openV2CalendarDetail,
+                onEdit: openV2TransactionEditor,
+                onPay: openV2PaymentEditor
             )
             .id(selectedMonthOffset)
             .transition(monthPageTransition)
@@ -2568,46 +2563,6 @@ struct ContentView: View {
             in: selectedMonth,
             firstWeekday: Calendar.current.firstWeekday
         )
-    }
-
-    private func calendarTransactionDetailSheet(for request: CalendarTransactionRequest) -> some View {
-        ScopedPaymentHistory(month: request.month, transactionID: request.transaction.id) { historyEntries in
-            CurrentAccountCalendarTransactionDetailSheet(
-                title: CurrentAccountCalendarData.transactionTitle(request.transaction),
-                transaction: request.transaction,
-                month: request.month,
-                occurrenceDay: request.occurrenceDay,
-                amountPaid: paidAmount(for: request.transaction, in: request.month, occurrenceDay: request.occurrenceDay),
-                incomeWasReceived: incomeWasReceived(request.transaction, in: request.month, occurrenceDay: request.occurrenceDay),
-                hasPaymentHistory: hasPaymentHistory(for: request.transaction, in: request.month, occurrenceDay: request.occurrenceDay, entries: historyEntries),
-                creditAccounts: creditAccounts,
-                savingAccounts: savingAccounts,
-                onClose: {
-                    calendarTransactionRequest = nil
-                },
-                onPay: {
-                    calendarTransactionRequest = nil
-                    paymentEditorRequest = PaymentEditorRequest(
-                        transaction: request.transaction,
-                        month: request.month,
-                        occurrenceDay: request.occurrenceDay,
-                        initialAmount: paidAmount(for: request.transaction, in: request.month, occurrenceDay: request.occurrenceDay)
-                    )
-                },
-                onEdit: {
-                    calendarTransactionRequest = nil
-                    editorRequest = TransactionEditorRequest(
-                        transaction: request.transaction,
-                        month: request.month,
-                        editScope: request.transaction.isRecurring ? .singleMonth : .normal
-                    )
-                },
-                onDelete: {
-                    calendarTransactionRequest = nil
-                    deleteTransaction(request.transaction, in: request.month, occurrenceDay: request.occurrenceDay)
-                }
-            )
-        }
     }
 
     private var monthPageTransition: AnyTransition {
@@ -2822,7 +2777,7 @@ struct ContentView: View {
             netWorthTotal: analyticsNetWorthTotal,
             netWorthVariationRatio: analyticsNetWorthVariationRatio,
             trendHelpMessage: analyticsNetWorthTrendHelpMessage,
-            currentAccountBalance: inAccount,
+            currentAccountBalance: analyticsCurrentAccountBalance,
             savingsTotal: analyticsSavingsTotal,
             creditDebtTotal: analyticsCreditDebtTotal,
             usesWideLayout: usesSidebarNavigation,
@@ -2947,14 +2902,14 @@ struct ContentView: View {
     private var analyticsSavingsCreditsContent: some View {
         VStack(spacing: 16) {
             if analyticsSavingsCreditsFilter != .credits {
-                if !activeRecurringPlans.isEmpty {
+                if !(managementRecurringV2ViewModel?.rows ?? []).isEmpty {
                     annualAllocationSimulationCard(for: .savings)
                 }
                 analyticsSavingsCard
             }
 
             if analyticsSavingsCreditsFilter != .savings {
-                if !activeRecurringPlans.isEmpty {
+                if !(managementRecurringV2ViewModel?.rows ?? []).isEmpty {
                     annualAllocationSimulationCard(for: .credits)
                 }
                 analyticsCreditsCard
@@ -2991,19 +2946,15 @@ struct ContentView: View {
     private var selectedManagementSidebarContent: some View {
         switch selectedManagementSidebarTab {
         case .accounts:
-            AccountsSettingsView()
+            managementAccountsView
         case .recurringExpenses:
-            BudgetSettingsView(openingList: 0, showsListControls: false)
+            BudgetSettingsView(openingList: 0)
         case .recurringIncome:
-            BudgetSettingsView(openingList: 1, showsListControls: false)
+            BudgetSettingsView(openingList: 1)
         case .savings:
             SavingsSettingsView()
-                .navigationTitle(SavingsStrings.text(.settingsTitle))
-                .navigationBarTitleDisplayMode(.inline)
         case .credits:
             CreditsSettingsView()
-                .navigationTitle(CreditStrings.text(.settingsTitle))
-                .navigationBarTitleDisplayMode(.inline)
         case .planning:
             planningManagementView
         }
@@ -3029,26 +2980,21 @@ struct ContentView: View {
     private func managementDestination(for tab: ManagementSidebarTab) -> some View {
         switch tab {
         case .accounts:
-            AccountsSettingsView()
-        case .recurringExpenses:
-            BudgetSettingsView()
-        case .recurringIncome:
-            BudgetSettingsView(openingList: 1, showsListControls: false)
+            managementAccountsView
+        case .recurringExpenses, .recurringIncome:
+            BudgetSettingsView(openingList: tab == .recurringIncome ? 1 : 0)
         case .savings:
             SavingsSettingsView()
-                .navigationTitle(SavingsStrings.text(.settingsTitle))
-                .navigationBarTitleDisplayMode(.inline)
         case .credits:
             CreditsSettingsView()
-                .navigationTitle(CreditStrings.text(.settingsTitle))
-                .navigationBarTitleDisplayMode(.inline)
         case .planning:
             planningManagementView
         }
     }
 
+    @ViewBuilder
     private var planningManagementView: some View {
-        PlanningManagementView()
+        PlanningV2OnlyManagementView()
     }
 
     @ViewBuilder
@@ -3061,7 +3007,9 @@ struct ContentView: View {
     private var analyticsListsCard: some View {
         AnalyticsChartCard(
             title: AppStrings.text(.subscriptionsThisMonth),
-            total: displayedConfiguredSubscriptions.reduce(0) { $0 + $1.amount }
+            total: displayedConfiguredSubscriptions.reduce(0) {
+                $0 + NSDecimalNumber(decimal: MoneyV2Value(minorUnits: $1.amountMinorUnits, currencyCode: $1.currencyCode, minorUnitScale: $1.minorUnitScale).decimalValue).doubleValue
+            }
         ) {
             subscriptionScopePicker
         } content: {
@@ -3081,22 +3029,16 @@ struct ContentView: View {
     }
 
     private var analyticsQuickSummaryCardsGrid: some View {
-        AnalyticsQuickSummaryCards(
-            savingSubtitle: largestSaving?.displayName ?? AppStrings.text(.noSavings),
-            savingValue: largestSaving.map { $0.currentBalance(with: savingMovements).currencyText } ?? Double.zero.currencyText,
-            creditIcon: largestCredit?.creditType.iconName ?? "creditcard",
-            creditSubtitle: largestCredit?.displayName ?? AppStrings.text(.noCredits),
-            creditValue: largestCredit.map { (-$0.currentBalance(with: creditMovements)).currencyText } ?? Double.zero.currencyText,
-            savingsAction: {
-                if let largestSaving {
-                    selectedAnalyticsSavingDetail = largestSaving
-                }
-            },
-            creditsAction: {
-                if let largestCredit {
-                    selectedAnalyticsCreditDetail = largestCredit
-                }
-            }
+        let largestSavingV2 = analyticsV2SavingRows.max { $0.balanceMinorUnits < $1.balanceMinorUnits }
+        let largestCreditV2 = analyticsV2CreditRows.max { $0.balanceMinorUnits < $1.balanceMinorUnits }
+        return AnalyticsQuickSummaryCards(
+            savingSubtitle: largestSavingV2?.name ?? AppStrings.text(.noSavings),
+            savingValue: largestSavingV2.map { NSDecimalNumber(decimal: $0.balance.decimalValue).doubleValue.currencyText } ?? Double.zero.currencyText,
+            creditIcon: "creditcard",
+            creditSubtitle: largestCreditV2?.name ?? AppStrings.text(.noCredits),
+            creditValue: largestCreditV2.map { (-NSDecimalNumber(decimal: $0.balance.decimalValue).doubleValue).currencyText } ?? Double.zero.currencyText,
+            savingsAction: { openAnalyticsTab(.savingsCredits, savingsCreditsFilter: .savings) },
+            creditsAction: { openAnalyticsTab(.savingsCredits, savingsCreditsFilter: .credits) }
         )
         .frame(maxWidth: .infinity)
     }
@@ -3115,21 +3057,58 @@ struct ContentView: View {
     }
 
     private func annualPlannedCreditPayments(for creditID: UUID) -> Double {
-        let linkedPlans = activeRecurringPlans.filter {
-            $0.kind == TransactionKind.expense.rawValue
-                && $0.linkedCreditID == creditID
-        }
+        let linkedPlans = managementRecurringV2ViewModel?.rows.filter {
+            $0.kind.lowercased() != "income" && $0.accountID == creditID && $0.status == "active"
+        } ?? []
 
         return currentYearMonths.reduce(0) { total, month in
             guard !excludedAnnualAllocationMonths.contains(month.monthNumber) else {
                 return total
             }
 
-            let monthlyPayment = linkedPlans.reduce(0.0) {
-                $0 + simulatedRecurringAmount(for: $1, in: month)
-            }
+            let monthlyPayment = linkedPlans.reduce(0.0) { $0 + simulatedRecurringAmountV2(for: $1, in: month) }
             return total + monthlyPayment
         }
+    }
+
+    private func simulatedRecurringAmountV2(
+        for recurring: RecurringTransactionV2,
+        in month: Date
+    ) -> Double {
+        let calendar = Calendar.current
+        guard let interval = calendar.dateInterval(of: .month, for: month),
+              recurring.startsAt < interval.end,
+              recurring.endsAt.map({ $0 >= interval.start }) ?? true
+        else { return 0 }
+
+        let start = calendar.dateComponents([.year, .month], from: recurring.startsAt)
+        let target = calendar.dateComponents([.year, .month], from: month)
+        guard let startYear = start.year, let startMonth = start.month,
+              let targetYear = target.year, let targetMonth = target.month
+        else { return 0 }
+
+        let monthOffset = (targetYear - startYear) * 12 + targetMonth - startMonth
+        let frequency = recurring.frequency.lowercased()
+        let occurs: Bool
+        switch frequency {
+        case "weekly":
+            occurs = true
+        case "quarterly":
+            occurs = monthOffset >= 0 && monthOffset.isMultiple(of: 3)
+        case "semiannual", "semi-annually", "halfyearly":
+            occurs = monthOffset >= 0 && monthOffset.isMultiple(of: 6)
+        case "annual", "yearly":
+            occurs = monthOffset >= 0 && targetMonth == startMonth
+        default:
+            occurs = monthOffset >= 0
+        }
+        guard occurs else { return 0 }
+
+        return NSDecimalNumber(decimal: MoneyV2Value(
+            minorUnits: recurring.amountMinorUnits,
+            currencyCode: recurring.currencyCode,
+            minorUnitScale: recurring.minorUnitScale
+        ).decimalValue).doubleValue
     }
 
     private func annualAllocationRows(
@@ -3139,11 +3118,11 @@ struct ContentView: View {
 
         switch kind {
         case .savings:
-            return analyticsSavingAccounts.map { saving in
-                let startingValue = saving.currentBalance(with: savingMovements)
+            return analyticsV2SavingRows.map { saving in
+                let startingValue = NSDecimalNumber(decimal: saving.balance.decimalValue).doubleValue
                 return AnnualAllocationSimulationRow(
-                    id: String(describing: saving.id),
-                    name: saving.displayName,
+                    id: saving.id.uuidString,
+                    name: saving.name,
                     startingValue: startingValue,
                     plannedRecurringPaymentValue: 0,
                     allocatedValue: allocation,
@@ -3151,14 +3130,14 @@ struct ContentView: View {
                 )
             }
         case .credits:
-            return analyticsCreditAccounts.map { credit in
-                let startingValue = credit.currentBalance(with: creditMovements)
+            return analyticsV2CreditRows.map { credit in
+                let startingValue = NSDecimalNumber(decimal: credit.balance.decimalValue).doubleValue
                 let recurringPayments = annualPlannedCreditPayments(for: credit.id)
                 let debtAfterRecurringPayments = max(startingValue - recurringPayments, 0)
                 let appliedValue = min(debtAfterRecurringPayments, allocation)
                 return AnnualAllocationSimulationRow(
-                    id: String(describing: credit.id),
-                    name: credit.displayName,
+                    id: credit.id.uuidString,
+                    name: credit.name,
                     startingValue: startingValue,
                     plannedRecurringPaymentValue: min(startingValue, recurringPayments),
                     allocatedValue: appliedValue,
@@ -3186,8 +3165,8 @@ struct ContentView: View {
             )
         case .credits:
             let startingValue = analyticsCreditDebtTotal
-            let recurringPayments = analyticsCreditAccounts.reduce(0.0) { total, credit in
-                let creditDebt = credit.currentBalance(with: creditMovements)
+            let recurringPayments = analyticsV2CreditRows.reduce(0.0) { total, credit in
+                let creditDebt = NSDecimalNumber(decimal: credit.balance.decimalValue).doubleValue
                 let plannedPayments = annualPlannedCreditPayments(for: credit.id)
                 return total + min(creditDebt, plannedPayments)
             }
@@ -3333,9 +3312,7 @@ struct ContentView: View {
     private var analyticsSavingsCard: some View {
         AnalyticsChartCard(title: SavingsStrings.text(.settingsTitle), total: analyticsSavingsTotal) {
             AnalyticsSavingsAccountList(
-                accounts: analyticsSavingAccounts,
-                movements: savingMovements,
-                currentMonth: currentMonth
+                accounts: analyticsV2SavingRows
             )
         }
     }
@@ -3343,30 +3320,15 @@ struct ContentView: View {
     private var analyticsCreditsCard: some View {
         AnalyticsChartCard(title: CreditStrings.text(.settingsTitle), total: analyticsCreditDebtTotal) {
             AnalyticsCreditAccountList(
-                accounts: analyticsCreditAccounts,
-                movements: creditMovements,
-                currentMonth: currentMonth
+                accounts: analyticsV2CreditRows
             )
         }
     }
 
     private var analyticsHistoryCard: some View {
-        let bounds = analyticsHistoryDateBounds
-        return ScopedAuditHistory(start: bounds.start, endExclusive: bounds.endExclusive) { auditEntries in
-            if auditEntries.isEmpty {
-                ScopedPaymentHistory(paidFrom: bounds.start, until: bounds.endExclusive) { paymentEntries in
-                    analyticsHistoryCardContent(lines: analyticsHistoryLines(auditEntries: [], paymentEntries: paymentEntries))
-                }
-            } else {
-                analyticsHistoryCardContent(lines: analyticsHistoryLines(auditEntries: auditEntries, paymentEntries: []))
-            }
-        }
-    }
-
-    private func analyticsHistoryCardContent(lines: [AnalyticsHistoryLine]) -> some View {
         AnalyticsChartCard(
             title: AppStrings.text(.movementHistory),
-            total: lines.reduce(0) { $0 + abs($1.amount) }
+            total: analyticsHistoryTotal
         ) {
             AnalyticsHistoryContent(
                 filterMode: $selectedAnalyticsHistoryFilterMode,
@@ -3375,7 +3337,7 @@ struct ContentView: View {
                 endDate: $analyticsHistoryEndDate,
                 monthOffsets: monthOffsets,
                 selectedMonth: selectedAnalyticsHistoryMonth,
-                lines: lines
+                lines: analyticsHistoryLines
             )
         }
     }
@@ -3386,39 +3348,41 @@ struct ContentView: View {
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
+    private var analyticsV2SavingRows: [ManagementV2AssetRow] {
+        managementSavingsV2ViewModel?.rows.filter { $0.status == "active" } ?? []
+    }
+
     private var analyticsCreditAccounts: [CreditAccount] {
         creditAccounts
             .filter { $0.creditStatus == .active }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
+    private var analyticsV2CreditRows: [ManagementV2AssetRow] {
+        managementCreditsV2ViewModel?.rows.filter { $0.status == "active" } ?? []
+    }
+
     private var analyticsSavingsTotal: Double {
-        analyticsSavingAccounts.reduce(0) { $0 + $1.currentBalance(with: savingMovements) }
+        analyticsV2ViewModel?.snapshot?.savings ?? 0
     }
 
     private var analyticsCreditDebtTotal: Double {
-        analyticsCreditAccounts.reduce(0) { $0 + $1.currentBalance(with: creditMovements) }
+        analyticsV2ViewModel?.snapshot?.creditDebt ?? 0
+    }
+
+    private var analyticsCurrentAccountBalance: Double {
+        analyticsV2ViewModel?.snapshot?.currentAccount ?? 0
     }
 
     private var analyticsNetWorthTotal: Double {
-        totalSpendAccountsBalance + analyticsSavingsTotal - analyticsCreditDebtTotal
+        analyticsV2ViewModel?.snapshot?.netWorth ?? 0
     }
 
     private var previousAnalyticsNetWorthTotal: Double? {
-        let previousAccountBalance = spendAccounts.reduce(0) { total, account in
-            let movements = accountMovements.filter { $0.accountID == account.id && $0.date < currentMonth }
-            return total + account.balance(with: movements)
+        guard let previousMonth = Calendar.current.date(byAdding: .month, value: -1, to: currentMonth) else {
+            return nil
         }
-        let previousSavingsTotal = analyticsSavingAccounts.reduce(0) { total, saving in
-            let movements = savingMovements.filter { $0.savingID == saving.id && $0.date < currentMonth }
-            return total + saving.balance(with: movements)
-        }
-        let previousCreditDebtTotal = analyticsCreditAccounts.reduce(0) { total, credit in
-            let movements = creditMovements.filter { $0.creditID == credit.id && $0.date < currentMonth }
-            return total + credit.balance(with: movements)
-        }
-
-        return previousAccountBalance + previousSavingsTotal - previousCreditDebtTotal
+        return analyticsV2ViewModel?.netWorth(for: previousMonth)
     }
 
     private var analyticsNetWorthVariationRatio: Double? {
@@ -3435,18 +3399,6 @@ struct ContentView: View {
 
         let difference = analyticsNetWorthTotal - previousTotal
         return "Património atual: \(analyticsNetWorthTotal.currencyText)\nPatrimónio do mês anterior: \(previousTotal.currencyText)\nDiferença: \(difference.currencyText)\nPercentagem: \(difference.currencyText) ÷ \(abs(previousTotal).currencyText) = \(percentageText(abs(ratio), total: 1))"
-    }
-
-    private var largestSaving: SavingAccount? {
-        analyticsSavingAccounts.max { first, second in
-            first.currentBalance(with: savingMovements) < second.currentBalance(with: savingMovements)
-        }
-    }
-
-    private var largestCredit: CreditAccount? {
-        analyticsCreditAccounts.max { first, second in
-            first.currentBalance(with: creditMovements) < second.currentBalance(with: creditMovements)
-        }
     }
 
     private var lightweightEvolutionSignature: String {
@@ -3698,61 +3650,18 @@ struct ContentView: View {
     }
 
     private func projectedAccountBalance(until date: Date) -> Double {
-        let targetDate = Calendar.current.startOfDay(for: date)
-        guard let firstMonth = transactions.map(\.monthStart.monthStart).min() else { return 0 }
-        let today = Calendar.current.startOfDay(for: Date())
-
-        return MoneyCalculationService.months(from: firstMonth, through: targetDate.monthStart).reduce(0) { total, month in
-            let monthTotal = calculator.visibleTransactions(in: month).reduce(0) { monthResult, transaction in
-                let occurrenceTotal = transaction.occurrenceDays(in: month, exclusions: exclusions).reduce(0) { dayResult, day in
-                    let occurrenceDate = Calendar.current.startOfDay(for: month.date(day: day))
-                    guard occurrenceDate <= targetDate else { return dayResult }
-
-                    let occurrenceDay = transaction.recurrence == .weekly ? day : nil
-                    if transaction.kind == TransactionKind.income.rawValue {
-                        let scheduledAmount = transaction.scheduledAmount(in: month, occurrenceDay: occurrenceDay)
-                        guard scheduledAmount.isFinite else { return dayResult }
-                        return dayResult + scheduledAmount
-                    }
-
-                    if occurrenceDate <= today {
-                        let paidAmount = calculator.paidAmount(for: transaction, in: month, occurrenceDay: occurrenceDay)
-                        guard paidAmount.isFinite else { return dayResult }
-                        return dayResult - paidAmount
-                    }
-
-                    let scheduledAmount = transaction.scheduledAmount(in: month, occurrenceDay: occurrenceDay)
-                    guard scheduledAmount.isFinite else { return dayResult }
-                    return dayResult - scheduledAmount
-                }
-
-                return monthResult + occurrenceTotal
-            }
-
-            return total + monthTotal
-        }
+        // Use the persisted V2 period closing aggregate. Missing periods are
+        // intentionally left without a legacy reconstruction.
+        return analyticsV2ViewModel?.closingBalance(for: date)
+            ?? analyticsCurrentAccountBalance
     }
 
     private func savingsBalance(until date: Date) -> Double {
-        let targetDate = Calendar.current.startOfDay(for: date)
-        return analyticsSavingAccounts.reduce(0) { total, saving in
-            let initialAmount = Calendar.current.startOfDay(for: saving.createdAt) <= targetDate ? saving.initialAmount : 0
-            let movementAmount = savingMovements
-                .filter { $0.savingID == saving.id && Calendar.current.startOfDay(for: $0.date) <= targetDate }
-                .reduce(0) { $0 + $1.balanceEffect }
-            return total + max(initialAmount + movementAmount, 0)
-        }
+        analyticsV2ViewModel?.historicalSavingsBalance(for: date) ?? analyticsSavingsTotal
     }
 
     private func creditDebt(until date: Date) -> Double {
-        let targetDate = Calendar.current.startOfDay(for: date)
-        return analyticsCreditAccounts.reduce(0) { total, credit in
-            let initialDebt = Calendar.current.startOfDay(for: credit.createdAt) <= targetDate ? credit.initialDebt : 0
-            let movementAmount = creditMovements
-                .filter { $0.creditID == credit.id && Calendar.current.startOfDay(for: $0.date) <= targetDate }
-                .reduce(0) { $0 + $1.balanceEffect }
-            return total + max(initialDebt + movementAmount, 0)
-        }
+        analyticsV2ViewModel?.historicalCreditDebt(for: date) ?? analyticsCreditDebtTotal
     }
 
     private func sanitizedLightweightEvolutionPoints(_ points: [LightweightEvolutionPoint]) -> [LightweightEvolutionPoint] {
@@ -3838,6 +3747,10 @@ struct ContentView: View {
         return formatter.string(from: NSNumber(value: displayedValue)) ?? displayedValue.currencyText
     }
 
+    private var auditHistoryRefreshSignature: String {
+        "\(analyticsHistoryDateBounds.start.timeIntervalSince1970)-\(analyticsHistoryDateBounds.endExclusive.timeIntervalSince1970)"
+    }
+
     private var selectedAnalyticsHistoryMonth: Date {
         Calendar.current.date(byAdding: .month, value: selectedAnalyticsHistoryMonthOffset, to: Date().monthStart) ?? Date().monthStart
     }
@@ -3855,28 +3768,43 @@ struct ContentView: View {
         return (start, endExclusive)
     }
 
-    private func analyticsHistoryLines(auditEntries: [AuditLogEntry], paymentEntries: [PaymentHistoryEntry]) -> [AnalyticsHistoryLine] {
+    private var analyticsHistoryLines: [AnalyticsHistoryLine] {
         let bounds = analyticsHistoryDateBounds
-        let auditLines = auditEntries.compactMap { entry -> AnalyticsHistoryLine? in
-            guard entry.date >= bounds.start, entry.date < bounds.endExclusive else { return nil }
-            let action = entry.auditAction
-            let balanceText = AppStrings.currentLanguage == .portuguese
-                ? "Saldo total na altura: \(entry.balanceAfter.currencyText)"
-                : "Total balance at the time: \(entry.balanceAfter.currencyText)"
-            let note = [entry.details, entry.note, balanceText]
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let auditLines = v2AuditHistoryRows.compactMap { row -> AnalyticsHistoryLine? in
+            let action = AuditLogAction(rawValue: row.action) ?? .accountUpdated
+            let value = NSDecimalNumber(
+                decimal: MoneyV2Value(
+                    minorUnits: row.amountMinorUnits,
+                    currencyCode: selectedCurrencyCode.isEmpty ? "EUR" : selectedCurrencyCode,
+                    minorUnitScale: 2
+                ).decimalValue
+            ).doubleValue
+            let balanceText: String? = row.balanceAfterMinorUnits.map { balanceMinorUnits in
+                let balance = NSDecimalNumber(
+                    decimal: MoneyV2Value(
+                        minorUnits: balanceMinorUnits,
+                        currencyCode: selectedCurrencyCode.isEmpty ? "EUR" : selectedCurrencyCode,
+                        minorUnitScale: 2
+                    ).decimalValue
+                ).doubleValue
+                return AppStrings.currentLanguage == .portuguese
+                    ? "Saldo total na altura: \(balance.currencyText)"
+                    : "Total balance at the time: \(balance.currencyText)"
+            }
+            let note = [row.details, balanceText]
+                .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty }
                 .joined(separator: "\n")
 
             return AnalyticsHistoryLine(
-                id: "audit-\(entry.id.uuidString)",
-                date: entry.date,
-                name: entry.title,
+                id: "audit-\(row.id.uuidString)",
+                date: row.date,
+                name: row.title,
                 type: action.title,
                 note: note,
-                amount: entry.amount,
-                amountText: entry.amount.currencyText,
-                amountColor: entry.amount >= 0 ? AppPalette.positive : AppPalette.primary,
+                amount: value,
+                amountText: value.currencyText,
+                amountColor: value >= 0 ? AppPalette.positive : AppPalette.primary,
                 icon: action.iconName,
                 tint: action.tint
             )
@@ -3885,18 +3813,10 @@ struct ContentView: View {
         if !auditLines.isEmpty {
             return auditLines.sorted { first, second in
                 if first.date != second.date { return first.date > second.date }
-                let comparison = first.name.localizedCaseInsensitiveCompare(second.name)
-                return comparison == .orderedSame ? first.id < second.id : comparison == .orderedAscending
+                return first.name.localizedCaseInsensitiveCompare(second.name) == .orderedAscending
             }
         }
 
-        let start = bounds.start
-        let end = bounds.endExclusive
-        let ids = paymentEntries.map(\.transactionID)
-        let transactions = scoped(#Predicate<MoneyTransaction> { ids.contains($0.id) }, fallback: self.transactions)
-        let accountMovements = scoped(#Predicate<AccountMovement> { $0.date >= start && $0.date < end }, fallback: self.accountMovements)
-        let savingMovements = scoped(#Predicate<SavingMovement> { $0.date >= start && $0.date < end }, fallback: self.savingMovements)
-        let creditMovements = scoped(#Predicate<CreditMovement> { $0.date >= start && $0.date < end }, fallback: self.creditMovements)
         let transactionByID = transactions.reduce(into: [UUID: MoneyTransaction]()) { result, transaction in
             result[transaction.id] = transaction
         }
@@ -3910,7 +3830,7 @@ struct ContentView: View {
             result[account.id] = account
         }
 
-        let paymentLines = paymentEntries.compactMap { entry -> AnalyticsHistoryLine? in
+        let paymentLines = paymentHistory.compactMap { entry -> AnalyticsHistoryLine? in
             guard entry.paidAt >= bounds.start, entry.paidAt < bounds.endExclusive else { return nil }
             guard let transaction = transactionByID[entry.transactionID] else { return nil }
             let title = analyticsTransactionTitle(for: transaction)
@@ -4004,6 +3924,10 @@ struct ContentView: View {
             }
     }
 
+    private var analyticsHistoryTotal: Double {
+        analyticsHistoryLines.reduce(0) { $0 + abs($1.amount) }
+    }
+
     private func monthlyAmountList(points: [MonthlyBalancePoint], value: @escaping (MonthlyBalancePoint) -> Double, systemImage: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             let visiblePoints = points.filter { value($0) > 0 }
@@ -4029,58 +3953,28 @@ struct ContentView: View {
             .frame(maxWidth: .infinity, minHeight: 180)
     }
 
-    private var activeRecurringPlans: [MoneyTransaction] {
-        transactions.filter(\.isActiveForSettingsList)
-    }
-
     private var monthlyRecurringSavingsDetails: [SavingsPotentialMonthDetail] {
-        let plans = activeRecurringPlans
+        let plans = managementRecurringV2ViewModel?.rows.filter { $0.status == "active" } ?? []
 
         return currentYearMonths.map { month in
             let recurringIncome = plans
-                .filter { $0.kind == TransactionKind.income.rawValue }
+                .filter { $0.kind.lowercased() == "income" }
                 .reduce(0.0) { total, transaction in
-                    let receivedMonth = transaction.budgetAllocation == .nextMonth
+                    let receivedMonth = transaction.budgetPeriodRule?.lowercased() == "nextmonth"
                         ? month.previousMonthStart
                         : month
-                    return total + simulatedRecurringAmount(for: transaction, in: receivedMonth)
+                    return total + simulatedRecurringAmountV2(for: transaction, in: receivedMonth)
                 }
             let recurringExpenses = plans
-                .filter { $0.kind == TransactionKind.expense.rawValue }
+                .filter { $0.kind.lowercased() != "income" }
                 .reduce(0.0) {
-                    $0 + simulatedRecurringAmount(for: $1, in: month)
+                    $0 + simulatedRecurringAmountV2(for: $1, in: month)
                 }
             return SavingsPotentialMonthDetail(
                 month: month,
                 recurringIncome: recurringIncome,
                 recurringExpenses: recurringExpenses
             )
-        }
-    }
-
-    private func simulatedRecurringAmount(
-        for transaction: MoneyTransaction,
-        in month: Date
-    ) -> Double {
-        guard let recurrence = transaction.recurrence else { return 0 }
-
-        switch recurrence {
-        case .weekly:
-            return transaction.amount * Double(transaction.weeklyOccurrenceDays(in: month).count)
-        case .monthly:
-            return transaction.amount
-        case .quarterly, .semiannual, .annual:
-            let anchorMonth = transaction.recurrenceMonth > 0
-                ? transaction.recurrenceMonth
-                : transaction.monthStart.monthNumber
-            let monthDistance = (month.monthNumber - anchorMonth + 12) % 12
-            return monthDistance.isMultiple(of: recurrence.intervalInMonths)
-                ? transaction.amount
-                : 0
-        case .yearlyMonth:
-            return month.monthNumber == transaction.recurrenceMonth
-                ? transaction.amount
-                : 0
         }
     }
 
@@ -4095,7 +3989,7 @@ struct ContentView: View {
         let annualPotential = max(average, 0) * 12
 
         return SavingsPotentialCard(
-            hasRecurringData: !activeRecurringPlans.isEmpty,
+            hasRecurringData: !(managementRecurringV2ViewModel?.rows.filter { $0.status == "active" } ?? []).isEmpty,
             averageRemaining: average,
             annualPotential: annualPotential
         ) {
@@ -4188,7 +4082,7 @@ struct ContentView: View {
                 title: AppStrings.text(.expense),
                 imageName: "QuickActionDespesa"
             ) {
-                editorRequest = TransactionEditorRequest(mode: .expense, month: selectedMonth)
+                openV2NewTransaction(mode: .expense, date: selectedMonth)
                 showsQuickActions = false
             }
 
@@ -4196,7 +4090,7 @@ struct ContentView: View {
                 title: AppStrings.text(.income),
                 imageName: "QuickActionReceita"
             ) {
-                editorRequest = TransactionEditorRequest(mode: .income, month: selectedMonth)
+                openV2NewTransaction(mode: .income, date: selectedMonth)
                 showsQuickActions = false
             }
 
@@ -4245,6 +4139,9 @@ struct ContentView: View {
 
     private func selectMainTab(_ tab: MainTab) {
         selectedTab = tab
+        if tab == .currentAccount {
+            reloadCurrentAccountV2()
+        }
         if tab != .currentAccount {
             showsQuickActions = false
         }
@@ -4272,19 +4169,106 @@ struct ContentView: View {
         }
     }
 
-    private var summaryBar: some View {
-        CurrentAccountLiveSummaryBar(
-            month: selectedMonth,
-            usesSidebarNavigation: usesSidebarNavigation,
-            showsBalanceCard: showsCurrentAccountBalanceCard,
-            showsPlanningCards: showsCurrentAccountPlanningCards,
-            onOpenAccounts: openAccountsManagement,
-            onOpenUnpaidExpenses: { showsUnpaidExpensesBreakdown = true },
-            onOpenMonthRemaining: { calculation in
-                presentMonthRemainingBreakdown(calculation)
-            },
-            legacy: spendAccounts.isEmpty
+    private func openV2TransactionEditor(_ transactionID: UUID) {
+        guard let viewModel = currentAccountV2ViewModel else { return }
+        do {
+            v2TransactionEditorRequest = try viewModel.editorRequest(transactionID: transactionID)
+        } catch {
+            _ = error
+        }
+    }
+
+    private func openV2CalendarDetail(_ transactionID: UUID) {
+        v2CalendarDetailRow = currentAccountV2ViewModel?.presentation?.rows.first {
+            $0.id == transactionID
+        }
+    }
+
+    private func openV2PaymentEditor(_ transactionID: UUID) {
+        guard let viewModel = currentAccountV2ViewModel,
+              let accountID = viewModel.snapshot?.transactions.first(where: { $0.id == transactionID })?.accountID
+                ?? viewModel.presentation?.accounts.first?.id else { return }
+        do {
+            v2PaymentEditorRequest = try viewModel.paymentRequest(
+                transactionID: transactionID,
+                accountID: accountID
+            )
+        } catch {
+            _ = error
+        }
+    }
+
+    private func reloadV2PresentationAfterRestore() {
+        currentAccountV2ViewModel?.reload(
+            periodKey: selectedMonthV2PeriodKey,
+            kind: currentAccountV2KindFilter,
+            status: currentAccountV2StatusFilter
         )
+        managementAccountsV2ViewModel?.reload()
+        managementCreditsV2ViewModel?.reload()
+        managementSavingsV2ViewModel?.reload()
+        managementPlanningV2ViewModel?.reload()
+        managementRecurringV2ViewModel?.reload()
+        analyticsV2ViewModel?.reload()
+
+        do {
+            v2AuditHistoryRows = try AuditHistoryV2Repository(context: modelContext)
+                .rows(
+                    startDate: analyticsHistoryDateBounds.start,
+                    endDateExclusive: analyticsHistoryDateBounds.endExclusive
+                )
+        } catch {
+            v2AuditHistoryRows = []
+        }
+    }
+
+    private func deleteV2Transaction(_ transactionID: UUID) {
+        _ = currentAccountV2ViewModel?.deleteTransaction(
+            transactionID: transactionID,
+            periodKey: selectedMonthV2PeriodKey
+        )
+    }
+
+    private func excludeV2Transaction(_ transactionID: UUID) {
+        _ = currentAccountV2ViewModel?.excludeRecurringTransaction(
+            transactionID: transactionID,
+            periodKey: selectedMonthV2PeriodKey,
+            reason: "Excluído na conta corrente"
+        )
+    }
+
+    @ViewBuilder
+    private var summaryBar: some View {
+        if let presentation = currentAccountV2ViewModel?.presentation {
+            CurrentAccountV2SummaryBar(
+                presentation: presentation,
+                usesSidebarNavigation: usesSidebarNavigation,
+                showsBalanceCard: showsCurrentAccountBalanceCard,
+                showsPlanningCards: showsCurrentAccountPlanningCards,
+                onOpenAccounts: openAccountsManagement,
+                onOpenUnpaidExpenses: { showsUnpaidExpensesBreakdown = true },
+                onOpenMonthRemaining: { calculation in
+                    presentMonthRemainingBreakdown(calculation)
+                }
+            )
+        } else {
+            CurrentAccountV2SummaryBar(
+                presentation: nil,
+                usesSidebarNavigation: usesSidebarNavigation,
+                showsBalanceCard: showsCurrentAccountBalanceCard,
+                showsPlanningCards: showsCurrentAccountPlanningCards,
+                onOpenAccounts: openAccountsManagement,
+                onOpenUnpaidExpenses: { showsUnpaidExpensesBreakdown = true },
+                onOpenMonthRemaining: { calculation in
+                    presentMonthRemainingBreakdown(calculation)
+                }
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var managementAccountsView: some View {
+        AccountsSettingsView()
     }
 
     private var quickActionsBar: some View {
@@ -4299,11 +4283,11 @@ struct ContentView: View {
             },
             onCredit: openCurrentAccountCreditMovement,
             onIncome: {
-                editorRequest = TransactionEditorRequest(mode: .income, month: selectedMonth)
+                openV2NewTransaction(mode: .income, date: selectedMonth)
                 showsQuickActions = false
             },
             onExpense: {
-                editorRequest = TransactionEditorRequest(mode: .expense, month: selectedMonth)
+                openV2NewTransaction(mode: .expense, date: selectedMonth)
                 showsQuickActions = false
             },
             onReceipt: openReceiptScanner
@@ -4314,18 +4298,12 @@ struct ContentView: View {
         RecurringQuickActionsBar(
             onExpense: {
                 selectedManagementSidebarTab = .recurringExpenses
-                editorRequest = TransactionEditorRequest(
-                    mode: .monthlyExpense,
-                    month: Date().monthStart
-                )
+                openV2NewTransaction(mode: .monthlyExpense, date: Date().monthStart)
                 showsRecurringQuickActions = false
             },
             onIncome: {
                 selectedManagementSidebarTab = .recurringIncome
-                editorRequest = TransactionEditorRequest(
-                    mode: .salary,
-                    month: Date().monthStart
-                )
+                openV2NewTransaction(mode: .salary, date: Date().monthStart)
                 showsRecurringQuickActions = false
             }
         )
@@ -4372,14 +4350,39 @@ struct ContentView: View {
     }
 
     private func openPresetExpense(title: String, expenseName: String) {
-        editorRequest = TransactionEditorRequest(
+        openV2NewTransaction(
             mode: .expense,
-            month: selectedMonth,
-            titleOverride: title,
-            initialExpenseCategory: .savingsAndDebt,
-            initialExpenseName: expenseName
+            title: title,
+            category: expenseName,
+            date: selectedMonth
         )
         showsQuickActions = false
+    }
+
+    private func openV2NewTransaction(
+        mode: TransactionEditorMode,
+        title: String = "",
+        category: String? = nil,
+        date: Date,
+        accountID: UUID? = nil
+    ) {
+        let currencyCode = selectedCurrencyCode.isEmpty ? "EUR" : selectedCurrencyCode
+        let period = V2PeriodKey(date: date, calendar: .current)
+        let resolvedAccountID = accountID ?? currentAccountV2ViewModel?.presentation?.accounts.first?.id
+        let kind: String = (mode == .income || mode == .salary) ? "income" : "expense"
+        v2TransactionEditorRequest = V2TransactionEditorRequest(
+            mode: mode,
+            periodKey: period.rawValue,
+            title: title,
+            amountMinorUnits: 0,
+            currencyCode: currencyCode,
+            minorUnitScale: 2,
+            kind: kind,
+            category: category,
+            scheduledDate: date,
+            accountID: resolvedAccountID,
+            frequency: mode == .salary || mode == .monthlyExpense ? "monthly" : "monthly"
+        )
     }
 
     private func openCurrentAccountCreditMovement() {
@@ -4396,17 +4399,24 @@ struct ContentView: View {
     private func handleReceiptScanResult(_ result: ReceiptScanResult) {
         showsReceiptScanner = false
         let transactionDate = result.date ?? Date()
-        let transactionMonth = transactionDate.monthStart
-        editorRequest = TransactionEditorRequest(
+        let currencyCode = selectedCurrencyCode.isEmpty ? "EUR" : selectedCurrencyCode
+        let amountMinorUnits = MoneyV2Value(
+            legacyDouble: result.amount ?? 0,
+            currencyCode: currencyCode,
+            minorUnitScale: 2
+        ).minorUnits
+        let period = V2PeriodKey(date: transactionDate, calendar: .current)
+        v2TransactionEditorRequest = V2TransactionEditorRequest(
             mode: .expense,
-            month: transactionMonth,
-            titleOverride: "Despesa por fatura",
-            initialExpenseCategory: result.category,
-            initialExpenseName: result.expenseName,
-            initialTitle: result.title,
-            initialAmount: result.amount,
-            initialDate: transactionDate,
-            startsMarkedAsPaid: true
+            periodKey: period.rawValue,
+            title: result.title,
+            amountMinorUnits: amountMinorUnits,
+            currencyCode: currencyCode,
+            minorUnitScale: 2,
+            kind: "expense",
+            category: result.expenseName,
+            scheduledDate: transactionDate,
+            accountID: currentAccountV2ViewModel?.presentation?.accounts.first?.id
         )
 
         if result.amount == nil {
@@ -4427,12 +4437,11 @@ struct ContentView: View {
 
     private func openPresetRecurringExpense(title: String, expenseName: String) {
         selectedManagementSidebarTab = .recurringExpenses
-        editorRequest = TransactionEditorRequest(
+        openV2NewTransaction(
             mode: .monthlyExpense,
-            month: Date().monthStart,
-            titleOverride: title,
-            initialExpenseCategory: .savingsAndDebt,
-            initialExpenseName: expenseName
+            title: title,
+            category: expenseName,
+            date: Date().monthStart
         )
         showsRecurringQuickActions = false
     }
@@ -4462,61 +4471,94 @@ struct ContentView: View {
         await waitUntilOverdueNoticeIsDismissed()
         try? await Task.sleep(for: .milliseconds(1_200))
         guard !Task.isCancelled else { return }
-        syncDueRecurringIncomeAccountMovements()
-        autoMarkDueRecurringExpensesAsPaid()
-    }
-
-    @MainActor
-    private func refreshProjectionWindow() {
-        // This context owns only derived writes. Never commit an editor's draft.
-        let writer = ModelContext(modelContext.container)
-        writer.autosaveEnabled = false
         do {
-            try MonthlyStore.ensureWindow(at: Date(), in: writer)
+            try RecurrenceGenerationServiceV2(context: modelContext)
+                .ensureCurrentWindow(now: .now, persist: true)
+            try AutomaticPaymentServiceV2(context: modelContext).settleDueTransactions(now: .now)
+            checkOverdueExpensesV2(now: .now)
         } catch {
-            writer.rollback()
-            showHistoryReadError(error)
+            saveNoticeCenter.show(.saved(error.localizedDescription))
         }
     }
 
+    @MainActor
+    private func checkOverdueExpensesV2(now: Date) {
+        guard launchPaymentReminderEnabled, !didCheckOverdueExpenses else { return }
+        didCheckOverdueExpenses = true
+
+        let suppressedDate = Date(timeIntervalSinceReferenceDate: overdueExpenseNoticeSuppressedAt)
+        guard overdueExpenseNoticeSuppressedAt == 0 || !Calendar.current.isDateInToday(suppressedDate) else {
+            return
+        }
+
+        let calendar = Calendar.current
+        let startOfToday = calendar.startOfDay(for: now)
+        let descriptor = FetchDescriptor<MonthlyTransactionV2>(
+            predicate: #Predicate {
+                $0.kind == "expense"
+                    && $0.scheduledDate < startOfToday
+                    && !$0.isExcluded
+                    && !$0.isCancelled
+            },
+            sortBy: [SortDescriptor(\.scheduledDate), SortDescriptor(\.occurrenceIdentity)]
+        )
+        let transactions = (try? modelContext.fetch(descriptor)) ?? []
+        let unpaid = transactions.filter {
+            $0.scheduledAmountMinorUnits > $0.paidOrReceivedAmountMinorUnits
+        }
+        guard !unpaid.isEmpty else { return }
+
+        let currencyCode = selectedCurrencyCode.isEmpty ? "EUR" : selectedCurrencyCode
+        let lines = unpaid.prefix(50).map { transaction in
+            let remaining = MoneyV2Value(
+                minorUnits: transaction.scheduledAmountMinorUnits - transaction.paidOrReceivedAmountMinorUnits,
+                currencyCode: transaction.currencyCode.isEmpty ? currencyCode : transaction.currencyCode,
+                minorUnitScale: 2
+            ).decimalValue
+            let amount = NSDecimalNumber(decimal: remaining).doubleValue.currencyText
+            let title = transaction.descriptionText.trimmingCharacters(in: .whitespacesAndNewlines)
+            return "\(title.isEmpty ? "Despesa" : title) - \(AppStrings.text(.day)) \(calendar.component(.day, from: transaction.scheduledDate)) - falta \(amount)"
+        }
+
+        overdueExpenseNotice = ExpenseNotice(
+            title: AppStrings.text(.overdueExpensesTitle),
+            message: ([AppStrings.text(.overdueExpensesMessagePrefix)] + lines).joined(separator: "\n")
+        )
+    }
+
+    @MainActor
     private func monitorCalendarDayChanges() async {
         for await _ in NotificationCenter.default.notifications(named: .NSCalendarDayChanged) {
             guard !Task.isCancelled else { return }
-            refreshProjectionWindow()
             await refreshDueAutomaticMovements()
         }
     }
 
     private func handleAppear() {
-        guard migrateSpendAccountsIfNeeded() else { return }
+        ensureV2PrimaryAccountIfNeeded()
         loadStoredCurrentAccountFilters()
-        syncDueRecurringIncomeAccountMovements()
-        autoMarkDueRecurringExpensesAsPaid()
-        repairLinkedSavingDepositsFromPayments()
-        checkOverdueExpenses()
     }
 
-    private func migrateSpendAccountsIfNeeded() -> Bool {
-        var didChangeAccounts = false
-        let accountIDs = Set(spendAccounts.map(\.id))
-        var historyToRepair: [PaymentHistoryEntry] = []
-
-        // This legacy maintenance is run at startup, not on month navigation.
-        // Traverse in batches and retain only records that actually need repair.
+    private func ensureV2PrimaryAccountIfNeeded() {
         do {
-            try modelContext.enumerate(
-                FetchDescriptor<PaymentHistoryEntry>(),
-                batchSize: 200,
-                allowEscapingMutations: true
-            ) { entry in
-                if entry.accountID.map({ !accountIDs.contains($0) }) ?? true {
-                    historyToRepair.append(entry)
-                }
-            }
+            _ = try SpendAccountV2Service(context: modelContext).createInitialPrimaryAccountIfNeeded(
+                name: AppStrings.text(.currentAccount),
+                currencyCode: selectedCurrencyCode.isEmpty ? "EUR" : selectedCurrencyCode,
+                minorUnitScale: 2,
+                initialBalance: MoneyV2Value(
+                    minorUnits: 0,
+                    currencyCode: selectedCurrencyCode.isEmpty ? "EUR" : selectedCurrencyCode,
+                    minorUnitScale: 2
+                )
+            )
+            managementAccountsV2ViewModel?.reload()
         } catch {
-            showHistoryReadError(error)
-            return false
+            saveNoticeCenter.show(.saved(error.localizedDescription))
         }
+    }
+
+    private func migrateSpendAccountsIfNeeded() {
+        var didChangeAccounts = false
 
         if spendAccounts.isEmpty {
             let primaryAccount = SpendAccount(
@@ -4528,9 +4570,9 @@ struct ContentView: View {
             )
             modelContext.insert(primaryAccount)
             transactions.forEach { $0.accountID = primaryAccount.id }
-            historyToRepair.forEach { $0.accountID = primaryAccount.id }
+            paymentHistory.forEach { $0.accountID = primaryAccount.id }
             try? modelContext.save()
-            return true
+            return
         }
 
         let primaryAccounts = spendAccounts.filter(\.isPrimary)
@@ -4546,161 +4588,24 @@ struct ContentView: View {
                 }
         }
 
-        guard let primaryAccount = spendAccounts.first(where: \.isPrimary) ?? spendAccounts.first else { return false }
-        do {
-            try modelContext.enumerate(FetchDescriptor<MoneyTransaction>(), batchSize: 200,
-                                       allowEscapingMutations: true) { item in
-                if item.accountID.map({ !accountIDs.contains($0) }) ?? true {
-                    item.accountID = primaryAccount.id
-                    didChangeAccounts = true
-                }
+        guard let primaryAccount = spendAccounts.first(where: \.isPrimary) ?? spendAccounts.first else { return }
+        let accountIDs = Set(spendAccounts.map(\.id))
+        transactions
+            .filter { $0.accountID.map { !accountIDs.contains($0) } ?? true }
+            .forEach {
+                $0.accountID = primaryAccount.id
+                didChangeAccounts = true
             }
-        } catch {
-            showHistoryReadError(error)
-            return false
-        }
-        historyToRepair.forEach {
-            $0.accountID = primaryAccount.id
-            didChangeAccounts = true
-        }
+        paymentHistory
+            .filter { $0.accountID.map { !accountIDs.contains($0) } ?? true }
+            .forEach {
+                $0.accountID = primaryAccount.id
+                didChangeAccounts = true
+            }
 
         if didChangeAccounts {
             try? modelContext.save()
         }
-        return true
-    }
-
-    private func syncDueRecurringIncomeAccountMovements(now: Date = Date()) {
-        let income = TransactionKind.income.rawValue
-        let receipt = AccountMovementKind.income.rawValue
-        let transactions = scoped(#Predicate<MoneyTransaction> {
-            $0.kind == income && ($0.repeatsEveryMonth || $0.recurrenceType != nil || $0.autoMarkPaidOnDay)
-        }, fallback: self.transactions)
-        guard !transactions.isEmpty else { return }
-        let accountMovements = scoped(#Predicate<AccountMovement> {
-            $0.type == receipt && $0.transactionID != nil
-        }, fallback: self.accountMovements)
-        let ids = transactions.map(\.id)
-        let calculator = MoneyCalculationService(transactions: transactions, payments: [],
-            exclusions: scoped(#Predicate<RecurrenceExclusion> { ids.contains($0.transactionID) }, fallback: exclusions))
-        let accountsByID = Dictionary(uniqueKeysWithValues: spendAccounts.map { ($0.id, $0) })
-        let calendar = Calendar.current
-        var existingOccurrenceKeys = Set(
-            accountMovements
-                .filter { $0.kind == .income && $0.transactionID != nil }
-                .compactMap { movement -> String? in
-                    guard let transactionID = movement.transactionID else { return nil }
-                    return "\(transactionID.uuidString)|\(calendar.startOfDay(for: movement.date).timeIntervalSinceReferenceDate)"
-                }
-        )
-        var didCreateMovement = false
-
-        spendAccounts.forEach { account in
-            calculator
-                .recurringIncomeOccurrencesDue(
-                    onOrAfter: calendar.startOfDay(for: account.createdAt),
-                    through: now
-                )
-                .filter { $0.transaction.accountID == account.id }
-                .forEach { occurrence in
-                    guard accountsByID[account.id] != nil else { return }
-                    let occurrenceKey = "\(occurrence.transaction.id.uuidString)|\(calendar.startOfDay(for: occurrence.receivedDate).timeIntervalSinceReferenceDate)"
-                    guard !existingOccurrenceKeys.contains(occurrenceKey) else { return }
-
-                    modelContext.insert(AccountMovement(
-                        accountID: account.id,
-                        transactionID: occurrence.transaction.id,
-                        date: occurrence.receivedDate,
-                        type: AccountMovementKind.income.rawValue,
-                        amount: occurrence.amount,
-                        note: occurrence.transaction.displayName
-                    ))
-                    existingOccurrenceKeys.insert(occurrenceKey)
-                    didCreateMovement = true
-                }
-        }
-
-        transactions
-            .filter {
-                $0.kind == TransactionKind.income.rawValue
-                    && !$0.isRecurring
-                    && $0.autoMarkPaidOnDay
-            }
-            .forEach { transaction in
-                guard let accountID = transaction.accountID,
-                      let account = accountsByID[accountID]
-                else { return }
-
-                let receivedDate = transaction.receivedDate(in: transaction.monthStart)
-                guard receivedDate > account.createdAt, receivedDate <= now else { return }
-
-                let occurrenceKey = "\(transaction.id.uuidString)|\(calendar.startOfDay(for: receivedDate).timeIntervalSinceReferenceDate)"
-                guard !existingOccurrenceKeys.contains(occurrenceKey) else {
-                    transaction.autoMarkPaidOnDay = false
-                    return
-                }
-
-                modelContext.insert(AccountMovement(
-                    accountID: accountID,
-                    transactionID: transaction.id,
-                    date: receivedDate,
-                    type: AccountMovementKind.income.rawValue,
-                    amount: transaction.amount,
-                    note: transaction.displayName
-                ))
-                transaction.autoMarkPaidOnDay = false
-                existingOccurrenceKeys.insert(occurrenceKey)
-                didCreateMovement = true
-            }
-
-        if didCreateMovement {
-            try? modelContext.save()
-        }
-    }
-
-    private func autoMarkDueRecurringExpensesAsPaid(now: Date = Date()) {
-        let paymentsToCreate: [MonthlyStore.DuePayment]
-        do {
-            paymentsToCreate = try MonthlyStore.duePayments(through: now, in: modelContext)
-        } catch {
-            showHistoryReadError(error)
-            return
-        }
-        paymentsToCreate.forEach { payment in
-            addPaymentAmount(
-                payment.transaction,
-                in: payment.month,
-                occurrenceDay: payment.occurrenceDay,
-                amount: payment.amount,
-                paidAt: payment.paidAt
-            )
-        }
-    }
-
-    private func repairLinkedSavingDepositsFromPayments() {
-        let expense = TransactionKind.expense.rawValue
-        let linked = scoped(#Predicate<MoneyTransaction> {
-            $0.kind == expense && $0.linkedSavingID != nil
-        }, fallback: transactions.filter { $0.kind == expense && $0.linkedSavingID != nil })
-        let byID = Dictionary(linked.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        guard !byID.isEmpty else { return }
-        let ids = Array(byID.keys)
-        scoped(#Predicate<ExpensePayment> { ids.contains($0.transactionID) }, fallback: payments)
-            .forEach { payment in
-                guard let transaction = byID[payment.transactionID] else { return }
-
-                let occurrenceDay = transaction.recurrence == .weekly ? payment.occurrenceDay : nil
-                let scheduledAmount = transaction.scheduledAmount(in: payment.monthStart, occurrenceDay: occurrenceDay)
-                let paidAmount = payment.amountPaid ?? scheduledAmount
-                guard paidAmount > 0 else { return }
-
-                syncLinkedSavingDeposit(
-                    for: transaction,
-                    in: payment.monthStart,
-                    occurrenceDay: occurrenceDay,
-                    paidAmount: paidAmount
-                )
-            }
     }
 
     private func loadStoredCurrentAccountFilters() {
@@ -4743,7 +4648,7 @@ struct ContentView: View {
 
         guard notificationsEnabled else { return }
 
-        let reminders = upcomingExpensePaymentReminders()
+        let reminders = upcomingV2ExpensePaymentReminders(now: Date())
         guard !reminders.isEmpty else { return }
 
         let settings = await center.notificationSettings()
@@ -4776,182 +4681,38 @@ struct ContentView: View {
         }
     }
 
-    private func upcomingExpensePaymentReminders() -> [ExpensePaymentReminder] {
-        let now = Date()
+    private func upcomingV2ExpensePaymentReminders(now: Date) -> [ExpensePaymentReminder] {
         let calendar = Calendar.current
-        let months = (0...4).compactMap { calendar.date(byAdding: .month, value: $0, to: currentMonth) }
+        guard let horizon = calendar.date(byAdding: .month, value: 4, to: now) else { return [] }
+        let descriptor = FetchDescriptor<MonthlyTransactionV2>(
+            predicate: #Predicate {
+                $0.kind == "expense"
+                    && $0.scheduledDate >= now
+                    && $0.scheduledDate < horizon
+                    && !$0.isExcluded
+                    && !$0.isCancelled
+            },
+            sortBy: [SortDescriptor(\MonthlyTransactionV2.scheduledDate)]
+        )
+        let transactions = (try? modelContext.fetch(descriptor)) ?? []
 
-        return months
-            .flatMap { month in
-                let service = monthlyCalculator(month)
-                return service.visibleTransactions(in: month)
-                    .filter { transaction in
-                        transaction.kind == TransactionKind.expense.rawValue && !service.isPaid(transaction, in: month)
-                    }
-                    .flatMap { reminders(for: $0, in: month, now: now, service: service) }
-            }
-            .filter { $0.fireDate > now }
-            .sorted { $0.fireDate < $1.fireDate }
-    }
-
-    private func reminders(for transaction: MoneyTransaction, in month: Date, now: Date, service: MoneyCalculationService) -> [ExpensePaymentReminder] {
-        guard !transaction.isWholeMonthExpense else { return [] }
-
-        let calendar = Calendar.current
-        let freeText = transaction.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let type = transaction.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let primaryText = freeText.isEmpty ? type : freeText
-        let dueDays = transaction.recurrence == .weekly
-            ? transaction.occurrenceDays(in: month, exclusions: service.exclusions)
-            : [transaction.effectiveDay(in: month)]
-
-        return dueDays.compactMap { dueDay in
-            if transaction.recurrence == .weekly,
-               service.paidAmount(for: transaction, in: month, occurrenceDay: dueDay)
-                    >= transaction.scheduledAmount(in: month, occurrenceDay: dueDay) {
+        return transactions.compactMap { transaction in
+            let remainingMinorUnits = transaction.scheduledAmountMinorUnits - transaction.paidOrReceivedAmountMinorUnits
+            guard remainingMinorUnits > 0,
+                  let dueDate = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: transaction.scheduledDate),
+                  let fireDate = calendar.date(byAdding: .day, value: -1, to: dueDate),
+                  fireDate > now else {
                 return nil
             }
 
-            guard let dueDate = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: month.date(day: dueDay)),
-                  let reminderDay = calendar.date(byAdding: .day, value: -1, to: dueDate) else {
-                return nil
-            }
-
-            var fireDate = reminderDay
-            if fireDate <= now, calendar.isDate(fireDate, inSameDayAs: now), dueDate > now {
-                fireDate = now.addingTimeInterval(60)
-            }
-            guard fireDate > now else { return nil }
-
-            let body: String
-            if freeText.isEmpty || type.isEmpty || freeText == type {
-                body = String(format: AppStrings.text(.expenseDueTomorrowBody), primaryText, dueDay)
-            } else {
-                body = String(format: AppStrings.text(.expenseDueTomorrowBodyWithType), primaryText, dueDay, type)
-            }
-
+            let title = transaction.descriptionText.trimmingCharacters(in: .whitespacesAndNewlines)
             return ExpensePaymentReminder(
-                identifier: "spendwise-expense-due-\(transaction.id.uuidString)-\(month.notificationIdentifierDate)-\(dueDay)",
+                identifier: "spendwise-v2-expense-due-\(transaction.occurrenceIdentity)",
                 title: AppStrings.text(.expenseDueTomorrowTitle),
-                body: body,
+                body: title,
                 fireDate: fireDate
             )
         }
-    }
-
-    private func checkOverdueExpenses() {
-        guard launchPaymentReminderEnabled else { return }
-        guard !didCheckOverdueExpenses else { return }
-        didCheckOverdueExpenses = true
-
-        let suppressedDate = Date(timeIntervalSinceReferenceDate: overdueExpenseNoticeSuppressedAt)
-        guard overdueExpenseNoticeSuppressedAt == 0 || !Calendar.current.isDateInToday(suppressedDate) else {
-            return
-        }
-
-        let todayDay = Calendar.current.component(.day, from: Date())
-        let currentOverdueExpenses = unpaidExpenses(in: currentMonth, fromDay: 1, throughDay: todayDay - 1)
-        let todayUnpaidExpenses = unpaidExpenses(in: currentMonth, fromDay: todayDay, throughDay: todayDay)
-        var sections: [String] = []
-
-        let previousMonthsWithUnpaidExpenses = previousMonthsWithUnpaidExpenses()
-        if let previousMonth = Calendar.current.date(byAdding: .month, value: -1, to: currentMonth)?.monthStart,
-           let previousMonthExpenses = previousMonthsWithUnpaidExpenses.first(where: {
-               Calendar.current.isDate($0.month, equalTo: previousMonth, toGranularity: .month)
-           })?.expenses,
-           !previousMonthExpenses.isEmpty {
-            sections.append(expenseNoticeSection(
-                prefix: AppStrings.text(.previousMonthUnpaidExpensesMessagePrefix),
-                expenses: previousMonthExpenses
-            ))
-        }
-
-        previousMonthsWithUnpaidExpenses
-            .filter { month, _ in
-                guard let previousMonth = Calendar.current.date(byAdding: .month, value: -1, to: currentMonth)?.monthStart else {
-                    return true
-                }
-                return !Calendar.current.isDate(month, equalTo: previousMonth, toGranularity: .month)
-            }
-            .forEach { month, expenses in
-                sections.append(expenseNoticeSection(
-                    prefix: "\(AppStrings.text(.pastMonthsUnpaidExpensesMessagePrefix)) \(month.monthTitle)",
-                    expenses: expenses
-                ))
-            }
-
-        if !currentOverdueExpenses.isEmpty {
-            sections.append(expenseNoticeSection(
-                prefix: AppStrings.text(.overdueExpensesMessagePrefix),
-                expenses: currentOverdueExpenses
-            ))
-        }
-
-        if !todayUnpaidExpenses.isEmpty {
-            sections.append(expenseNoticeSection(
-                prefix: AppStrings.text(.dueTodayExpensesMessagePrefix),
-                expenses: todayUnpaidExpenses
-            ))
-        }
-
-        guard !sections.isEmpty else { return }
-
-        overdueExpenseNotice = ExpenseNotice(
-            title: AppStrings.text(.overdueExpensesTitle),
-            message: sections.joined(separator: "\n\n")
-        )
-    }
-
-    private func previousMonthsWithUnpaidExpenses() -> [(month: Date, expenses: [ExpenseNoticeItem])] {
-        var request = FetchDescriptor<MoneyTransaction>(sortBy: [SortDescriptor(\.monthStart)])
-        request.fetchLimit = 1
-        guard let firstMonth = (try? modelContext.fetch(request))?.first?.monthStart.monthStart,
-              let previousMonth = Calendar.current.date(byAdding: .month, value: -1, to: currentMonth),
-              firstMonth <= previousMonth
-        else { return [] }
-
-        return months(from: firstMonth, through: previousMonth)
-            .compactMap { month in
-                let expenses = unpaidExpenses(in: month, throughDay: month.daysInMonth)
-                return expenses.isEmpty ? nil : (month, expenses)
-            }
-    }
-
-    private func unpaidExpenses(in month: Date, throughDay maxDay: Int) -> [ExpenseNoticeItem] {
-        unpaidExpenses(in: month, fromDay: 1, throughDay: maxDay)
-    }
-
-    private func unpaidExpenses(in month: Date, fromDay minDay: Int, throughDay maxDay: Int) -> [ExpenseNoticeItem] {
-        guard minDay <= maxDay else { return [] }
-
-        let service = monthlyCalculator(month)
-        return service.visibleTransactions(in: month)
-            .filter { $0.kind == TransactionKind.expense.rawValue && !$0.isWholeMonthExpense }
-            .flatMap { transaction -> [ExpenseNoticeItem] in
-                transaction.occurrenceDays(in: month, exclusions: service.exclusions).compactMap { day in
-                    let occurrenceDay = transaction.recurrence == .weekly ? day : nil
-                    let scheduledAmount = transaction.scheduledAmount(in: month, occurrenceDay: occurrenceDay)
-                    let paidAmount = service.paidAmount(for: transaction, in: month, occurrenceDay: occurrenceDay)
-                    let remainingAmount = max(scheduledAmount - paidAmount, 0)
-
-                    guard day >= minDay, day <= maxDay, remainingAmount > 0.005 else { return nil }
-                    return ExpenseNoticeItem(transaction: transaction, month: month, occurrenceDay: occurrenceDay)
-                }
-            }
-            .sorted { first, second in
-                if first.day != second.day { return first.day < second.day }
-                return unpaidExpenseTitle(for: first.transaction).localizedCaseInsensitiveCompare(unpaidExpenseTitle(for: second.transaction)) == .orderedAscending
-            }
-    }
-
-    private func expenseNoticeSection(prefix: String, expenses: [ExpenseNoticeItem]) -> String {
-        let lines = expenses.map { item in
-            let scheduledAmount = item.transaction.scheduledAmount(in: item.month, occurrenceDay: item.occurrenceDay)
-            let remainingAmount = max(scheduledAmount - paidAmount(for: item.transaction, in: item.month, occurrenceDay: item.occurrenceDay), 0)
-            return "\(unpaidExpenseTitle(for: item.transaction)) - \(AppStrings.text(.day)) \(item.day) - falta \(remainingAmount.currencyText)"
-        }
-
-        return ([prefix] + lines).joined(separator: "\n")
     }
 
     private func months(from startMonth: Date, through endMonth: Date) -> [Date] {
@@ -4974,37 +4735,48 @@ struct ContentView: View {
         calculator.paidAmount(for: transaction, in: month, occurrenceDay: occurrenceDay)
     }
 
-    private func paymentHistoryEntries(for transaction: MoneyTransaction, in month: Date, occurrenceDay: Int? = nil, entries: [PaymentHistoryEntry]) -> [PaymentHistoryEntry] {
-        entries
+    private func paymentHistoryEntries(for transaction: MoneyTransaction, in month: Date, occurrenceDay: Int? = nil) -> [PaymentHistoryEntry] {
+        paymentHistory
             .filter { paymentHistoryEntry($0, matches: transaction, in: month, occurrenceDay: occurrenceDay) }
             .sorted { $0.paidAt > $1.paidAt }
     }
 
-    private func hasPaymentHistory(for transaction: MoneyTransaction, in month: Date, occurrenceDay: Int? = nil, entries: [PaymentHistoryEntry]) -> Bool {
-        entries.contains {
+    private func hasPaymentHistory(for transaction: MoneyTransaction, in month: Date, occurrenceDay: Int? = nil) -> Bool {
+        paymentHistory.contains {
             paymentHistoryEntry($0, matches: transaction, in: month, occurrenceDay: occurrenceDay)
         }
     }
 
-    // Mutation paths must fetch before changing any related financial records.
-    // An unsuccessful fetch is not equivalent to an empty payment history.
-    private func fetchPaymentHistory(transactionID: UUID, month: Date? = nil) throws -> [PaymentHistoryEntry] {
-        if let month {
-            let start = month.monthStart
-            let end = month.nextMonthStart
-            return try modelContext.fetch(FetchDescriptor<PaymentHistoryEntry>(
-                predicate: #Predicate { $0.transactionID == transactionID && $0.monthStart >= start && $0.monthStart < end }
-            ))
+    @discardableResult
+    private func recordCurrentAccountPaymentInV2IfAvailable(
+        transaction: MoneyTransaction,
+        amount: Double,
+        accountID selectedAccountID: UUID?,
+        paidAt: Date
+    ) -> Bool {
+        guard
+            let viewModel = currentAccountV2ViewModel,
+            let presentation = viewModel.presentation,
+            presentation.rows.contains(where: { $0.id == transaction.id }),
+            let accountID = selectedAccountID ?? transaction.accountID ?? presentation.accounts.first?.id
+        else {
+            return false
         }
-        return try modelContext.fetch(FetchDescriptor<PaymentHistoryEntry>(
-            predicate: #Predicate { $0.transactionID == transactionID }
-        ))
-    }
 
-    private func showHistoryReadError(_ error: Error) {
-        expenseNotice = ExpenseNotice(
-            title: AppStrings.text(.dataStoreErrorTitle),
-            message: error.localizedDescription
+        let scale = max(presentation.minorUnitScale, 0)
+        let multiplier = (0..<scale).reduce(Int64(1)) { value, _ in value * 10 }
+        let amountMinorUnits = Int64((amount * Double(multiplier)).rounded())
+        guard amountMinorUnits > 0 else { return false }
+
+        let operationID = "current-account-payment::\(transaction.id.uuidString)::\(paidAt.timeIntervalSince1970)::\(amountMinorUnits)"
+        let effectID = "payment::\(operationID)"
+        return viewModel.recordPayment(
+            transactionID: transaction.id,
+            accountID: accountID,
+            amountMinorUnits: amountMinorUnits,
+            operationID: operationID,
+            effectID: effectID,
+            occurredAt: paidAt
         )
     }
 
@@ -5012,112 +4784,31 @@ struct ContentView: View {
         let paymentAmount = max(amount, 0)
         guard paymentAmount > 0 else { return }
 
-        let monthStart = month.monthStart
-        let normalizedOccurrenceDay = normalizedPaymentOccurrenceDay(for: transaction, occurrenceDay: occurrenceDay)
-        let scheduledAmount = transaction.scheduledAmount(in: monthStart, occurrenceDay: normalizedOccurrenceDay)
-        let matchingPayments = paymentRecords(for: transaction, in: monthStart, occurrenceDay: normalizedOccurrenceDay)
-        let storedPaid = matchingPayments.reduce(0) { $0 + ($1.amountPaid ?? scheduledAmount) }
-        let newPaidAmount = storedPaid + paymentAmount
-        let appliedPaymentAmount = paymentAmount
-
-        if let existingPayment = matchingPayments.first {
-            existingPayment.amountPaid = newPaidAmount
-            existingPayment.occurrenceDay = normalizedOccurrenceDay
-            matchingPayments.dropFirst().forEach { modelContext.delete($0) }
-        } else {
-            modelContext.insert(ExpensePayment(transactionID: transaction.id, monthStart: monthStart, amountPaid: newPaidAmount, occurrenceDay: normalizedOccurrenceDay))
-        }
-
-        let accountID = selectedAccountID ?? transaction.accountID ?? primarySpendAccount?.id
-        transaction.accountID = accountID
-        let historyEntry = PaymentHistoryEntry(
-            transactionID: transaction.id,
-            monthStart: monthStart,
-            occurrenceDay: normalizedOccurrenceDay,
-            amount: appliedPaymentAmount,
-            paidAt: paidAt,
-            note: note,
-            accountID: accountID
+        guard recordCurrentAccountPaymentInV2IfAvailable(
+            transaction: transaction,
+            amount: paymentAmount,
+            accountID: selectedAccountID,
+            paidAt: paidAt
         )
-        modelContext.insert(historyEntry)
-        if let accountID {
-            modelContext.insert(AccountMovement(
-                accountID: accountID,
-                transactionID: transaction.id,
-                paymentHistoryID: historyEntry.id,
-                date: paidAt,
-                type: AccountMovementKind.expensePayment.rawValue,
-                amount: -appliedPaymentAmount,
-                note: note ?? transaction.displayName
-            ))
-        }
-        let accountName = accountID.flatMap { id in spendAccounts.first(where: { $0.id == id })?.displayName }
-        insertAuditLog(
-            action: .expensePaymentCreated,
-            title: transaction.displayName,
-            details: accountName.map { "Conta: \($0)" } ?? "",
-            note: note ?? "",
-            amount: -appliedPaymentAmount,
-            balanceAfter: auditBalanceAfter(delta: -appliedPaymentAmount),
-            accountID: accountID,
-            transactionID: transaction.id,
-            paymentHistoryID: historyEntry.id,
-            date: paidAt
-        )
-        syncLinkedCreditPayment(for: transaction, in: month, occurrenceDay: normalizedOccurrenceDay, paidAmount: newPaidAmount)
-        syncLinkedSavingDeposit(for: transaction, in: month, occurrenceDay: normalizedOccurrenceDay, paidAmount: newPaidAmount)
+        else { return }
+
         SaveResultNoticeCenter.shared.show(.saved(
             AppStrings.currentLanguage == .portuguese
-                ? "Pagamento de \(appliedPaymentAmount.currencyText) registado."
-                : "Payment of \(appliedPaymentAmount.currencyText) recorded."
+                ? "Pagamento de \(paymentAmount.currencyText) registado."
+                : "Payment of \(paymentAmount.currencyText) recorded."
         ))
     }
 
     private func deletePaymentHistoryEntry(_ entry: PaymentHistoryEntry, for transaction: MoneyTransaction, in month: Date, occurrenceDay: Int? = nil) {
         guard entry.transactionID == transaction.id else { return }
 
-        let monthStart = month.monthStart
-        guard Calendar.current.isDate(entry.monthStart, equalTo: monthStart, toGranularity: .month) else { return }
-        let normalizedOccurrenceDay = normalizedPaymentOccurrenceDay(for: transaction, occurrenceDay: occurrenceDay)
-        if transaction.recurrence == .weekly {
-            guard entry.occurrenceDay == normalizedOccurrenceDay else { return }
+        guard currentAccountV2ViewModel?.presentation?.rows.contains(where: { $0.id == transaction.id }) == true else {
+            return
         }
-
-        let matchingPayments = paymentRecords(for: transaction, in: monthStart, occurrenceDay: normalizedOccurrenceDay)
-        let scheduledAmount = transaction.scheduledAmount(in: monthStart, occurrenceDay: normalizedOccurrenceDay)
-        let currentPaidAmount = matchingPayments.reduce(0) { $0 + ($1.amountPaid ?? scheduledAmount) }
-        let newPaidAmount = max(currentPaidAmount - entry.amount, 0)
-        let accountName = entry.accountID.flatMap { id in spendAccounts.first(where: { $0.id == id })?.displayName }
-
-        let historyID = entry.id
-        scoped(#Predicate<AccountMovement> { $0.paymentHistoryID == historyID }, fallback: accountMovements)
-            .filter { $0.paymentHistoryID == entry.id }
-            .forEach(modelContext.delete)
-        modelContext.delete(entry)
-        insertAuditLog(
-            action: .expensePaymentDeleted,
-            title: transaction.displayName,
-            details: accountName.map { "Conta: \($0)" } ?? "",
-            note: entry.note ?? "",
-            amount: entry.amount,
-            balanceAfter: auditBalanceAfter(delta: entry.amount),
-            accountID: entry.accountID,
+        _ = currentAccountV2ViewModel?.reverseLatestPayment(
             transactionID: transaction.id,
-            paymentHistoryID: entry.id
+            periodKey: v2PeriodKey(for: month)
         )
-
-        if let existingPayment = matchingPayments.first {
-            if newPaidAmount <= 0 {
-                matchingPayments.forEach { modelContext.delete($0) }
-            } else {
-                existingPayment.amountPaid = newPaidAmount
-                existingPayment.occurrenceDay = normalizedOccurrenceDay
-                matchingPayments.dropFirst().forEach { modelContext.delete($0) }
-            }
-        }
-
-        syncLinkedCreditPayment(for: transaction, in: monthStart, occurrenceDay: normalizedOccurrenceDay, paidAmount: newPaidAmount)
-        syncLinkedSavingDeposit(for: transaction, in: monthStart, occurrenceDay: normalizedOccurrenceDay, paidAmount: newPaidAmount)
     }
 
     private func normalizedPaymentOccurrenceDay(for transaction: MoneyTransaction, occurrenceDay: Int?) -> Int? {
@@ -5125,12 +4816,7 @@ struct ContentView: View {
     }
 
     private func paymentRecords(for transaction: MoneyTransaction, in month: Date, occurrenceDay: Int?) -> [ExpensePayment] {
-        let id = transaction.id
-        let start = month.monthStart
-        let end = start.nextMonthStart
-        return scoped(#Predicate<ExpensePayment> {
-            $0.transactionID == id && $0.monthStart >= start && $0.monthStart < end
-        }, fallback: payments).filter { payment in
+        payments.filter { payment in
             payment.transactionID == transaction.id
                 && Calendar.current.isDate(payment.monthStart, equalTo: month.monthStart, toGranularity: .month)
                 && (transaction.recurrence != .weekly || payment.occurrenceDay == occurrenceDay)
@@ -5189,11 +4875,6 @@ struct ContentView: View {
     }
 
     private func linkedCreditMovement(for transaction: MoneyTransaction, creditID: UUID, month: Date, occurrenceDay: Int?) -> CreditMovement? {
-        let id = transaction.id
-        let linked = transaction.linkedCreditMovementID ?? id
-        let creditMovements = scoped(#Predicate<CreditMovement> {
-            $0.linkedTransactionID == id || $0.id == linked || $0.creditID == creditID
-        }, fallback: self.creditMovements)
         if let movement = creditMovements.first(where: {
             $0.linkedTransactionID == transaction.id
                 && Calendar.current.isDate($0.linkedTransactionMonthStart ?? .distantPast, equalTo: month.monthStart, toGranularity: .month)
@@ -5270,11 +4951,6 @@ struct ContentView: View {
     }
 
     private func linkedSavingMovement(for transaction: MoneyTransaction, savingID: UUID, month: Date, occurrenceDay: Int?) -> SavingMovement? {
-        let id = transaction.id
-        let linked = transaction.linkedSavingMovementID ?? id
-        let savingMovements = scoped(#Predicate<SavingMovement> {
-            $0.linkedTransactionID == id || $0.id == linked || $0.savingID == savingID
-        }, fallback: self.savingMovements)
         if let movement = savingMovements.first(where: {
             $0.linkedTransactionID == transaction.id
                 && Calendar.current.isDate($0.linkedTransactionMonthStart ?? .distantPast, equalTo: month.monthStart, toGranularity: .month)
@@ -5333,17 +5009,8 @@ struct ContentView: View {
         guard consumedAmount < previousBudget else { return }
 
         if transaction.isRecurring {
-            let matchingHistoryEntries: [PaymentHistoryEntry]
-            do {
-                matchingHistoryEntries = try fetchPaymentHistory(transactionID: transaction.id, month: monthStart)
-                    .filter { paymentHistoryEntry($0, matches: transaction, in: monthStart, occurrenceDay: normalizedOccurrenceDay) }
-            } catch {
-                showHistoryReadError(error)
-                return
-            }
             closeRecurringBudgetWithConsumedValue(
                 transaction,
-                matchingHistoryEntries: matchingHistoryEntries,
                 in: monthStart,
                 occurrenceDay: normalizedOccurrenceDay,
                 consumedAmount: consumedAmount,
@@ -5377,7 +5044,6 @@ struct ContentView: View {
 
     private func closeRecurringBudgetWithConsumedValue(
         _ transaction: MoneyTransaction,
-        matchingHistoryEntries: [PaymentHistoryEntry],
         in month: Date,
         occurrenceDay: Int?,
         consumedAmount: Double,
@@ -5411,6 +5077,9 @@ struct ContentView: View {
         }
         matchingPayments.dropFirst().forEach(modelContext.delete)
 
+        let matchingHistoryEntries = paymentHistory.filter {
+            paymentHistoryEntry($0, matches: transaction, in: month, occurrenceDay: occurrenceDay)
+        }
         let matchingHistoryIDs = Set(matchingHistoryEntries.map(\.id))
         matchingHistoryEntries.forEach { entry in
             entry.transactionID = closedTransaction.id
@@ -5471,97 +5140,24 @@ struct ContentView: View {
     }
 
     private func deleteTransaction(_ transaction: MoneyTransaction, in month: Date, occurrenceDay: Int? = nil) {
-        let id = transaction.id
-        let accountMovements = scoped(#Predicate<AccountMovement> { $0.transactionID == id }, fallback: self.accountMovements)
-        let payments = scoped(#Predicate<ExpensePayment> { $0.transactionID == id }, fallback: self.payments)
-        let historyEntries: [PaymentHistoryEntry]
-        do {
-            historyEntries = try fetchPaymentHistory(transactionID: transaction.id, month: transaction.isRecurring ? month : nil)
-        } catch {
-            showHistoryReadError(error)
+        guard currentAccountV2ViewModel?.presentation?.rows.contains(where: { $0.id == transaction.id }) == true else {
             return
         }
-        if transaction.isRecurring {
-            let normalizedOccurrenceDay = transaction.recurrence == .weekly ? occurrenceDay : nil
-            let matchingHistoryEntries = historyEntries.filter {
-                $0.matches(transactionID: transaction.id, month: month, occurrenceDay: normalizedOccurrenceDay)
-            }
-            let removedMovements = accountMovements.filter { movement in
-                guard movement.transactionID == transaction.id else { return false }
-
-                if movement.kind == .income {
-                    return Calendar.current.isDate(movement.date, equalTo: month.monthStart, toGranularity: .month)
-                }
-
-                guard let paymentHistoryID = movement.paymentHistoryID else { return false }
-                return matchingHistoryEntries.contains { $0.id == paymentHistoryID }
-            }
-            let returnedBalance = -removedMovements.reduce(0) { $0 + $1.amount }
-            insertAuditLog(
-                action: transaction.kind == TransactionKind.income.rawValue ? .incomeDeleted : .expenseDeleted,
-                title: analyticsTransactionTitle(for: transaction),
-                details: transaction.detailText(in: month.monthStart),
-                amount: returnedBalance,
-                balanceAfter: auditBalanceAfter(delta: returnedBalance),
-                accountID: transaction.accountID,
-                transactionID: transaction.id
-            )
-            accountMovements
-                .filter { movement in
-                    guard movement.transactionID == transaction.id else { return false }
-
-                    if movement.kind == .income {
-                        return Calendar.current.isDate(movement.date, equalTo: month.monthStart, toGranularity: .month)
-                    }
-
-                    guard let paymentHistoryID = movement.paymentHistoryID else { return false }
-                    return matchingHistoryEntries.contains { $0.id == paymentHistoryID }
-                }
-                .forEach(modelContext.delete)
-            syncLinkedCreditPayment(for: transaction, in: month, occurrenceDay: normalizedOccurrenceDay, paidAmount: 0)
-            syncLinkedSavingDeposit(for: transaction, in: month, occurrenceDay: normalizedOccurrenceDay, paidAmount: 0)
-            addExclusion(for: transaction, in: month, occurrenceDay: transaction.recurrence == .weekly ? occurrenceDay : nil)
-            payments
-                .filter { $0.matches(transactionID: transaction.id, month: month, occurrenceDay: transaction.recurrence == .weekly ? occurrenceDay : nil) }
-                .forEach(modelContext.delete)
-            matchingHistoryEntries.forEach(modelContext.delete)
-        } else {
-            let removedMovements = accountMovements.filter { $0.transactionID == transaction.id }
-            let returnedBalance = -removedMovements.reduce(0) { $0 + $1.amount }
-            insertAuditLog(
-                action: transaction.kind == TransactionKind.income.rawValue ? .incomeDeleted : .expenseDeleted,
-                title: analyticsTransactionTitle(for: transaction),
-                details: transaction.detailText(in: transaction.monthStart),
-                amount: returnedBalance,
-                balanceAfter: auditBalanceAfter(delta: returnedBalance),
-                accountID: transaction.accountID,
-                transactionID: transaction.id
-            )
-            if let linkedCreditMovementID = transaction.linkedCreditMovementID,
-               let movement = creditMovements.first(where: { $0.id == linkedCreditMovementID }) {
-                modelContext.delete(movement)
-            }
-            if let linkedSavingMovementID = transaction.linkedSavingMovementID,
-               let movement = savingMovements.first(where: { $0.id == linkedSavingMovementID }) {
-                modelContext.delete(movement)
-            }
-            payments
-                .filter { $0.transactionID == transaction.id }
-                .forEach(modelContext.delete)
-            historyEntries.forEach(modelContext.delete)
-            accountMovements
-                .filter { $0.transactionID == transaction.id }
-                .forEach(modelContext.delete)
-            modelContext.delete(transaction)
-        }
+        _ = currentAccountV2ViewModel?.deleteTransaction(
+            transactionID: transaction.id,
+            periodKey: v2PeriodKey(for: month)
+        )
     }
 
     private func addExclusion(for transaction: MoneyTransaction, in month: Date, occurrenceDay: Int? = nil) {
-        guard !exclusions.contains(where: { $0.matches(transactionID: transaction.id, month: month, occurrenceDay: occurrenceDay) }) else {
+        guard currentAccountV2ViewModel?.presentation?.rows.contains(where: { $0.id == transaction.id }) == true else {
             return
         }
-
-        modelContext.insert(RecurrenceExclusion(transactionID: transaction.id, monthStart: month.monthStart, occurrenceDay: occurrenceDay))
+        _ = currentAccountV2ViewModel?.excludeRecurringTransaction(
+            transactionID: transaction.id,
+            periodKey: v2PeriodKey(for: month),
+            reason: "Excluded from current account"
+        )
     }
 }
 
@@ -6046,110 +5642,6 @@ private struct UnpaidExpensesBreakdownSheet: View {
     }
 }
 
-// Load candidates for the selected month only. Recurring definitions may
-// begin earlier; the existing MoneyCalculationService decides visibility,
-// end dates, weekly days, exclusions, payment ranking and partial payments.
-private struct ScopedCurrentAccountMonth<Content: View>: View {
-    @Query private var transactions: [MoneyTransaction]
-    @Query private var payments: [ExpensePayment]
-    @Query private var exclusions: [RecurrenceExclusion]
-    @Environment(\.modelContext) private var context
-    @Query private var projections: [MonthlyProjection]
-    private let month: Date
-    @Query private var incomeMovements: [AccountMovement]
-    private let content: (MoneyCalculationService, [AccountMovement]) -> Content
-
-    init(month: Date, @ViewBuilder content: @escaping (MoneyCalculationService, [AccountMovement]) -> Content) {
-        let start = month.monthStart
-        let end = month.nextMonthStart
-        let incomeKind = AccountMovementKind.income.rawValue
-        self.month = start
-        _projections = Query(filter: #Predicate<MonthlyProjection> { $0.month == start })
-        _transactions = Query(filter: #Predicate<MoneyTransaction> {
-            $0.monthStart < end && ($0.monthStart >= start || $0.repeatsEveryMonth || $0.recurrenceType != nil)
-        })
-        _payments = Query(filter: #Predicate<ExpensePayment> {
-            $0.monthStart >= start && $0.monthStart < end
-        })
-        _exclusions = Query(filter: #Predicate<RecurrenceExclusion> {
-            $0.monthStart >= start && $0.monthStart < end
-        })
-        _incomeMovements = Query(filter: #Predicate<AccountMovement> {
-            $0.date >= start && $0.date < end && $0.type == incomeKind
-        })
-        self.content = content
-    }
-
-    var body: some View {
-        let valid = projections.first { $0.calendarKey == MonthlyProjection.currentKey }
-        let rows = LedgerMaintenance.readsEnabled && !context.hasChanges ? try? valid?.occurrences() : nil
-        let service = MoneyCalculationService(transactions: transactions, payments: payments,
-            exclusions: exclusions, materialized: Dictionary(grouping: rows ?? [], by: \.transactionID))
-        content(service, incomeMovements)
-            .task(id: valid == nil && !context.hasChanges ? month : nil) {
-                guard valid == nil, LedgerMaintenance.readsEnabled, !context.hasChanges else { return }
-                do {
-                    _ = try MonthlyStore.materialize(month, in: context)
-                    try context.save()
-                } catch {
-                    print("Monthly projection: \(error)")
-                }
-            }
-    }
-}
-
-// Keep audit records in SwiftData until the history card requests its date range.
-// A scoped @Query preserves live updates without observing the entire audit table
-// from the application root.
-private struct ScopedAuditHistory<Content: View>: View {
-    @Query private var entries: [AuditLogEntry]
-    private let content: ([AuditLogEntry]) -> Content
-
-    init(start: Date, endExclusive: Date, @ViewBuilder content: @escaping ([AuditLogEntry]) -> Content) {
-        _entries = Query(filter: #Predicate<AuditLogEntry> { entry in
-            entry.date >= start && entry.date < endExclusive
-        })
-        self.content = content
-    }
-
-    var body: some View {
-        content(entries)
-    }
-}
-
-// Payment history belongs to the currently visible period, transaction or
-// date range. The original views still receive the same model types.
-private struct ScopedPaymentHistory<Content: View>: View {
-    @Query private var entries: [PaymentHistoryEntry]
-    private let content: ([PaymentHistoryEntry]) -> Content
-
-    init(month: Date, transactionID: UUID? = nil, @ViewBuilder content: @escaping ([PaymentHistoryEntry]) -> Content) {
-        let start = month.monthStart
-        let end = month.nextMonthStart
-        if let transactionID {
-            _entries = Query(filter: #Predicate<PaymentHistoryEntry> {
-                $0.transactionID == transactionID && $0.monthStart >= start && $0.monthStart < end
-            })
-        } else {
-            _entries = Query(filter: #Predicate<PaymentHistoryEntry> {
-                $0.monthStart >= start && $0.monthStart < end
-            })
-        }
-        self.content = content
-    }
-
-    init(paidFrom start: Date, until end: Date, @ViewBuilder content: @escaping ([PaymentHistoryEntry]) -> Content) {
-        _entries = Query(filter: #Predicate<PaymentHistoryEntry> {
-            $0.paidAt >= start && $0.paidAt < end
-        })
-        self.content = content
-    }
-
-    var body: some View {
-        content(entries)
-    }
-}
-
 private extension Array where Element == String {
     func uniquedSorted() -> [String] {
         Array(Set(self)).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
@@ -6158,9 +5650,23 @@ private extension Array where Element == String {
 
 #Preview {
     ContentView()
-        .modelContainer(for: [MoneyTransaction.self, ExpensePayment.self, RecurrenceExclusion.self,
-            PaymentHistoryEntry.self, MonthlyProjection.self, ProjectionWindowState.self, SavingAccount.self, SavingMovement.self,
-            CreditAccount.self, CreditMovement.self, SpendAccount.self, AccountMovement.self,
-            Planning.self, PlanningItem.self, PlanningItemType.self, PlanningMovement.self, AuditLogEntry.self],
-            inMemory: true)
+        .modelContainer(for: [
+            MonthlyPeriodV2.self,
+            RecurringTransactionV2.self,
+            MonthlyTransactionV2.self,
+            MonthlySummaryV2.self,
+            SpendAccountV2.self,
+            AccountMovementV2.self,
+            CreditAccountV2.self,
+            SavingAccountV2.self,
+            PlanningV2.self,
+            PlanningItemV2.self,
+            PlanningMovementV2.self,
+            CreditMovementV2.self,
+            SavingMovementV2.self,
+            RecurrenceGenerationMarkerV2.self,
+            PaymentHistoryEntryV2.self,
+            RecurrenceExclusionV2.self,
+            AuditLogEntryV2.self
+        ], inMemory: true)
 }

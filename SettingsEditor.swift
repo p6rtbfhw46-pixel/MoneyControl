@@ -20,12 +20,21 @@ struct SettingsEditor: View {
     @AppStorage(AppPreferences.launchPaymentReminderEnabledKey) private var launchPaymentReminderEnabled = true
     @AppStorage(AppPreferences.showsCurrentAccountBalanceCardKey) private var showsCurrentAccountBalanceCard = true
     @AppStorage(AppPreferences.showsCurrentAccountPlanningCardsKey) private var showsCurrentAccountPlanningCards = true
-    @Query(filter: #Predicate<MoneyTransaction> { $0.repeatsEveryMonth || $0.recurrenceType != nil })
-    private var transactions: [MoneyTransaction]
-    @Query
-    private var payments: [ExpensePayment]
-    @Query private var exclusions: [RecurrenceExclusion]
-
+    private let transactions: [MoneyTransaction] = []
+    private let payments: [ExpensePayment] = []
+    private let paymentHistory: [PaymentHistoryEntry] = []
+    private let exclusions: [RecurrenceExclusion] = []
+    private let creditAccounts: [CreditAccount] = []
+    private let creditMovements: [CreditMovement] = []
+    private let savingAccounts: [SavingAccount] = []
+    private let savingMovements: [SavingMovement] = []
+    private let spendAccounts: [SpendAccount] = []
+    private let accountMovements: [AccountMovement] = []
+    private let auditLogEntries: [AuditLogEntry] = []
+    private let plannings: [Planning] = []
+    private let planningItemTypes: [PlanningItemType] = []
+    private let planningItems: [PlanningItem] = []
+    private let planningMovements: [PlanningMovement] = []
     @State private var editorRequest: TransactionEditorRequest?
     @State private var saveNotice: SaveResultNotice?
     @State private var selectedList = 0
@@ -49,14 +58,10 @@ struct SettingsEditor: View {
     @State private var showsDisableAppLockConfirmation = false
 
     init(openingTab: SettingsTab = .budget) {
-        let start = Date().monthStart
-        _payments = Query(filter: #Predicate<ExpensePayment> { $0.monthStart >= start })
         _selectedTab = State(initialValue: openingTab)
     }
 
     init(openingCredits: Bool) {
-        let start = Date().monthStart
-        _payments = Query(filter: #Predicate<ExpensePayment> { $0.monthStart >= start })
         _selectedTab = State(initialValue: openingCredits ? .credits : .budget)
     }
 
@@ -188,6 +193,15 @@ struct SettingsEditor: View {
                         subtitle: AppStrings.text(.aboutSpendWiseSubtitle),
                         systemImage: "info.circle",
                         destination: appAboutView
+                    )
+
+                    Divider().padding(.leading, 74)
+
+                    appSettingsNavigationRow(
+                        title: "Tutoriais",
+                        subtitle: "Aprenda a usar as principais funcionalidades",
+                        systemImage: "graduationcap",
+                        destination: TutorialsV2View()
                     )
                 }
                 .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 22))
@@ -727,6 +741,7 @@ struct SettingsEditor: View {
             RecurringList(
                 emptyTitle: AppStrings.text(.recurringExpenses),
                 transactions: recurringExpenses,
+                payments: payments,
                 onEdit: editRecurringTransaction,
                 onSetEnabled: { pendingAction = SettingsListAction(kind: $1 ? .activate : .deactivate, transaction: $0) },
                 onDelete: { pendingAction = SettingsListAction(kind: .delete, transaction: $0) }
@@ -735,6 +750,7 @@ struct SettingsEditor: View {
             RecurringList(
                 emptyTitle: AppStrings.text(.recurringIncome),
                 transactions: recurringIncome,
+                payments: payments,
                 onEdit: editRecurringTransaction,
                 onSetEnabled: { pendingAction = SettingsListAction(kind: $1 ? .activate : .deactivate, transaction: $0) },
                 onDelete: { pendingAction = SettingsListAction(kind: .delete, transaction: $0) }
@@ -938,21 +954,21 @@ struct SettingsEditor: View {
 
     private func encodedBackupData() throws -> Data {
         let backup = SpendWiseBackup(
-            transactions: try modelContext.fetch(FetchDescriptor<MoneyTransaction>()).map { BackupTransaction(transaction: $0) },
-            payments: try modelContext.fetch(FetchDescriptor<ExpensePayment>()).map { BackupPayment(payment: $0) },
-            paymentHistory: try modelContext.fetch(FetchDescriptor<PaymentHistoryEntry>()).map { BackupPaymentHistoryEntry(entry: $0) },
-            exclusions: try modelContext.fetch(FetchDescriptor<RecurrenceExclusion>()).map { BackupExclusion(exclusion: $0) },
-            creditAccounts: try modelContext.fetch(FetchDescriptor<CreditAccount>()).map { BackupCreditAccount(credit: $0) },
-            creditMovements: try modelContext.fetch(FetchDescriptor<CreditMovement>()).map { BackupCreditMovement(movement: $0) },
-            savingAccounts: try modelContext.fetch(FetchDescriptor<SavingAccount>()).map { BackupSavingAccount(saving: $0) },
-            savingMovements: try modelContext.fetch(FetchDescriptor<SavingMovement>()).map { BackupSavingMovement(movement: $0) },
-            spendAccounts: try modelContext.fetch(FetchDescriptor<SpendAccount>()).map { BackupSpendAccount(account: $0) },
-            accountMovements: try modelContext.fetch(FetchDescriptor<AccountMovement>()).map { BackupAccountMovement(movement: $0) },
-            auditLogEntries: try modelContext.fetch(FetchDescriptor<AuditLogEntry>()).map { BackupAuditLogEntry(entry: $0) },
-            plannings: try modelContext.fetch(FetchDescriptor<Planning>()).map { BackupPlanning(planning: $0) },
-            planningItemTypes: try modelContext.fetch(FetchDescriptor<PlanningItemType>()).map { BackupPlanningItemType(itemType: $0) },
-            planningItems: try modelContext.fetch(FetchDescriptor<PlanningItem>()).map { BackupPlanningItem(item: $0) },
-            planningMovements: try modelContext.fetch(FetchDescriptor<PlanningMovement>()).map { BackupPlanningMovement(movement: $0) }
+            transactions: transactions.map { BackupTransaction(transaction: $0) },
+            payments: payments.map { BackupPayment(payment: $0) },
+            paymentHistory: paymentHistory.map { BackupPaymentHistoryEntry(entry: $0) },
+            exclusions: exclusions.map { BackupExclusion(exclusion: $0) },
+            creditAccounts: creditAccounts.map { BackupCreditAccount(credit: $0) },
+            creditMovements: creditMovements.map { BackupCreditMovement(movement: $0) },
+            savingAccounts: savingAccounts.map { BackupSavingAccount(saving: $0) },
+            savingMovements: savingMovements.map { BackupSavingMovement(movement: $0) },
+            spendAccounts: spendAccounts.map { BackupSpendAccount(account: $0) },
+            accountMovements: accountMovements.map { BackupAccountMovement(movement: $0) },
+            auditLogEntries: auditLogEntries.map { BackupAuditLogEntry(entry: $0) },
+            plannings: plannings.map { BackupPlanning(planning: $0) },
+            planningItemTypes: planningItemTypes.map { BackupPlanningItemType(itemType: $0) },
+            planningItems: planningItems.map { BackupPlanningItem(item: $0) },
+            planningMovements: planningMovements.map { BackupPlanningMovement(movement: $0) }
         )
         return try encodedData(for: backup)
     }
@@ -997,12 +1013,37 @@ struct SettingsEditor: View {
         guard let backup = pendingImportedBackup else { return }
 
         do {
-            try removeExistingRecords(includingPlanning: true)
+            try SpendWiseV2BackupService(context: modelContext).importLegacyData(backup)
+            pendingImportedBackup = nil
+            NotificationCenter.default.post(name: .spendWiseStoreDidRestore, object: nil)
+            backupNotice = BackupNotice(
+                title: AppStrings.text(.importBackupSuccessTitle),
+                message: "O backup V1 foi convertido para o store V2. Os dados da app foram atualizados."
+            )
         } catch {
             modelContext.rollback()
-            backupNotice = BackupNotice(title: AppStrings.text(.importBackupFailureTitle), message: error.localizedDescription)
-            return
+            backupNotice = BackupNotice(
+                title: AppStrings.text(.importBackupFailureTitle),
+                message: backupErrorMessage(error)
+            )
         }
+        return
+
+        payments.forEach(modelContext.delete)
+        paymentHistory.forEach(modelContext.delete)
+        exclusions.forEach(modelContext.delete)
+        transactions.forEach(modelContext.delete)
+        creditMovements.forEach(modelContext.delete)
+        creditAccounts.forEach(modelContext.delete)
+        savingMovements.forEach(modelContext.delete)
+        savingAccounts.forEach(modelContext.delete)
+        accountMovements.forEach(modelContext.delete)
+        spendAccounts.forEach(modelContext.delete)
+        auditLogEntries.forEach(modelContext.delete)
+        planningMovements.forEach(modelContext.delete)
+        planningItems.forEach(modelContext.delete)
+        planningItemTypes.forEach(modelContext.delete)
+        plannings.forEach(modelContext.delete)
 
         let importedTransactions = backup.transactions.map(\.model)
         let importedPayments = backup.payments.map(\.model)
@@ -1066,51 +1107,29 @@ struct SettingsEditor: View {
         case .deactivate:
             action.transaction.recurrenceDisabledFromMonthStart = nextMonth
         case .activate:
-            let id = action.transaction.id
-            let start = nextMonth
-            do {
-                let history = try modelContext.fetch(FetchDescriptor<PaymentHistoryEntry>(
-                    predicate: #Predicate { $0.transactionID == id && $0.monthStart >= start }
-                ))
-                action.transaction.recurrenceDisabledFromMonthStart = nil
-                history.forEach(modelContext.delete)
-            } catch {
-                print("Payment history: \(error)")
-                return
-            }
+            action.transaction.recurrenceDisabledFromMonthStart = nil
+            paymentHistory
+                .filter { $0.transactionID == action.transaction.id && $0.monthStart >= nextMonth }
+                .forEach(modelContext.delete)
         }
 
         pendingAction = nil
     }
 
-    private func removeExistingRecords(includingPlanning: Bool) throws {
-        try modelContext.fetch(FetchDescriptor<ExpensePayment>()).forEach(modelContext.delete)
-        try modelContext.fetch(FetchDescriptor<PaymentHistoryEntry>()).forEach(modelContext.delete)
-        try modelContext.fetch(FetchDescriptor<RecurrenceExclusion>()).forEach(modelContext.delete)
-        try modelContext.fetch(FetchDescriptor<MoneyTransaction>()).forEach(modelContext.delete)
-        try modelContext.fetch(FetchDescriptor<CreditMovement>()).forEach(modelContext.delete)
-        try modelContext.fetch(FetchDescriptor<CreditAccount>()).forEach(modelContext.delete)
-        try modelContext.fetch(FetchDescriptor<SavingMovement>()).forEach(modelContext.delete)
-        try modelContext.fetch(FetchDescriptor<SavingAccount>()).forEach(modelContext.delete)
-        try modelContext.fetch(FetchDescriptor<AccountMovement>()).forEach(modelContext.delete)
-        try modelContext.fetch(FetchDescriptor<SpendAccount>()).forEach(modelContext.delete)
-        try modelContext.fetch(FetchDescriptor<AuditLogEntry>()).forEach(modelContext.delete)
-        try modelContext.fetch(FetchDescriptor<MonthlyProjection>()).forEach(modelContext.delete)
-        guard includingPlanning else { return }
-        try modelContext.fetch(FetchDescriptor<PlanningMovement>()).forEach(modelContext.delete)
-        try modelContext.fetch(FetchDescriptor<PlanningItem>()).forEach(modelContext.delete)
-        try modelContext.fetch(FetchDescriptor<PlanningItemType>()).forEach(modelContext.delete)
-        try modelContext.fetch(FetchDescriptor<Planning>()).forEach(modelContext.delete)
-    }
-
     private func deleteAllData() {
         do {
-            try removeExistingRecords(includingPlanning: false)
-            try modelContext.save()
+            try SpendWiseV2BackupService(context: modelContext).deleteAllData()
             hasCompletedInitialSetup = false
+            NotificationCenter.default.post(name: .spendWiseStoreDidRestore, object: nil)
+            backupNotice = BackupNotice(
+                title: AppStrings.text(.deleteAllData),
+                message: "Todos os dados foram apagados."
+            )
         } catch {
-            modelContext.rollback()
-            backupNotice = BackupNotice(title: AppStrings.text(.importBackupFailureTitle), message: error.localizedDescription)
+            backupNotice = BackupNotice(
+                title: AppStrings.text(.importBackupFailureTitle),
+                message: error.localizedDescription
+            )
         }
     }
 }
@@ -1197,14 +1216,15 @@ private struct RecurringSavePresentationOverlay: View {
 
 struct BudgetSettingsView: View {
     @Environment(\.modelContext) private var modelContext
-    @Query(filter: #Predicate<MoneyTransaction> { $0.repeatsEveryMonth || $0.recurrenceType != nil })
-    private var transactions: [MoneyTransaction]
-    @Query
-    private var payments: [ExpensePayment]
-    @Query private var exclusions: [RecurrenceExclusion]
-    @Query private var creditAccounts: [CreditAccount]
-    @Query private var savingAccounts: [SavingAccount]
+    private let transactions: [MoneyTransaction] = []
+    private let payments: [ExpensePayment] = []
+    private let paymentHistory: [PaymentHistoryEntry] = []
+    private let exclusions: [RecurrenceExclusion] = []
+    private let creditAccounts: [CreditAccount] = []
+    private let savingAccounts: [SavingAccount] = []
     @State private var editorRequest: TransactionEditorRequest?
+    @State private var v2EditorRequest: V2TransactionEditorRequest?
+    @State private var recurringV2ViewModel: RecurringTransactionsV2ViewModel?
     @State private var savePresentation = RecurringSavePresentation()
     @State private var selectedList = 0
     @State private var pendingAction: SettingsListAction?
@@ -1216,8 +1236,6 @@ struct BudgetSettingsView: View {
     private let showsListControls: Bool
 
     init(openingList: Int = 0, showsListControls: Bool = true) {
-        let start = Date().monthStart
-        _payments = Query(filter: #Predicate<ExpensePayment> { $0.monthStart >= start })
         _selectedList = State(initialValue: min(max(openingList, 0), 1))
         self.showsListControls = showsListControls
     }
@@ -1314,6 +1332,16 @@ struct BudgetSettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $editorRequest) { request in
             TransactionEditor(request: request, onSaved: presentSaveNoticeAfterEditorCloses)
+        }
+        .sheet(item: $v2EditorRequest) { request in
+            TransactionEditorV2(request: request) { _ in
+                recurringV2ViewModel?.reload()
+            }
+        }
+        .task {
+            let viewModel = RecurringTransactionsV2ViewModel(context: modelContext)
+            viewModel.reload()
+            recurringV2ViewModel = viewModel
         }
         .overlay {
             RecurringSavePresentationOverlay(presentation: savePresentation)
@@ -1472,7 +1500,18 @@ struct BudgetSettingsView: View {
     }
 
     private var recurringBudgetedTotal: Double {
-        recurringExpenses.filter { $0.isRecurrenceEnabled && $0.recurrence == .monthly }.reduce(0) { total, transaction in
+        if let rows = recurringV2ViewModel?.rows, !rows.isEmpty {
+            return rows
+                .filter { $0.kind == TransactionKind.expense.rawValue && $0.frequency == "monthly" }
+                .reduce(0) { total, row in
+                    total + NSDecimalNumber(decimal: MoneyV2Value(
+                        minorUnits: row.amountMinorUnits,
+                        currencyCode: row.currencyCode,
+                        minorUnitScale: row.minorUnitScale
+                    ).decimalValue).doubleValue
+                }
+        }
+        return recurringExpenses.filter { $0.isRecurrenceEnabled && $0.recurrence == .monthly }.reduce(0) { total, transaction in
             total + transaction.scheduledAmount(in: Date().monthStart)
         }
     }
@@ -1491,7 +1530,18 @@ struct BudgetSettingsView: View {
     }
 
     private var recurringIncomeTotal: Double {
-        recurringIncome.filter { $0.isRecurrenceEnabled && $0.recurrence == .monthly }.reduce(0) { total, transaction in
+        if let rows = recurringV2ViewModel?.rows, !rows.isEmpty {
+            return rows
+                .filter { $0.kind == TransactionKind.income.rawValue && $0.frequency == "monthly" }
+                .reduce(0) { total, row in
+                    total + NSDecimalNumber(decimal: MoneyV2Value(
+                        minorUnits: row.amountMinorUnits,
+                        currencyCode: row.currencyCode,
+                        minorUnitScale: row.minorUnitScale
+                    ).decimalValue).doubleValue
+                }
+        }
+        return recurringIncome.filter { $0.isRecurrenceEnabled && $0.recurrence == .monthly }.reduce(0) { total, transaction in
             total + transaction.scheduledAmount(in: Date().monthStart)
         }
     }
@@ -1534,10 +1584,28 @@ struct BudgetSettingsView: View {
 
     @ViewBuilder
     private var selectedSettingsList: some View {
-        if selectedList == 0 {
+        if let rows = recurringV2ViewModel?.rows, !rows.isEmpty {
+            RecurringTransactionsV2OriginalList(
+                rows: rows.filter {
+                    selectedList == 0
+                        ? $0.kind == TransactionKind.expense.rawValue
+                        : $0.kind == TransactionKind.income.rawValue
+                },
+                emptyTitle: selectedList == 0
+                    ? AppStrings.text(.recurringExpenses)
+                    : AppStrings.text(.recurringIncome),
+                onEdit: { row in
+                    v2EditorRequest = recurringEditorRequest(for: row)
+                },
+                onDeactivate: { row in
+                    recurringV2ViewModel?.deactivate(row.id)
+                }
+            )
+        } else if selectedList == 0 {
             RecurringList(
                 emptyTitle: AppStrings.text(.recurringExpenses),
                 transactions: recurringExpenses,
+                payments: payments,
                 onEdit: editRecurringTransaction,
                 onSetEnabled: { pendingAction = SettingsListAction(kind: $1 ? .activate : .deactivate, transaction: $0) },
                 onDelete: { pendingAction = SettingsListAction(kind: .delete, transaction: $0) }
@@ -1546,11 +1614,32 @@ struct BudgetSettingsView: View {
             RecurringList(
                 emptyTitle: AppStrings.text(.recurringIncome),
                 transactions: recurringIncome,
+                payments: payments,
                 onEdit: editRecurringTransaction,
                 onSetEnabled: { pendingAction = SettingsListAction(kind: $1 ? .activate : .deactivate, transaction: $0) },
                 onDelete: { pendingAction = SettingsListAction(kind: .delete, transaction: $0) }
             )
         }
+    }
+
+    private func recurringEditorRequest(for row: RecurringTransactionV2) -> V2TransactionEditorRequest {
+        V2TransactionEditorRequest(
+            recurringTransactionID: row.id,
+            mode: row.kind == TransactionKind.income.rawValue ? .salary : .monthlyExpense,
+            periodKey: V2PeriodKey(date: row.startsAt, calendar: .current).rawValue,
+            title: row.descriptionText,
+            amountMinorUnits: row.amountMinorUnits,
+            currencyCode: row.currencyCode,
+            minorUnitScale: row.minorUnitScale,
+            kind: row.kind,
+            category: row.category,
+            scheduledDate: row.startsAt,
+            accountID: row.accountID,
+            frequency: row.frequency,
+            occurrenceDay: row.occurrenceDay,
+            occurrenceWeekday: row.occurrenceWeekday,
+            endsAt: row.endsAt
+        )
     }
 
     private var settingsListHeader: some View {
@@ -1761,18 +1850,10 @@ struct BudgetSettingsView: View {
         case .deactivate:
             action.transaction.recurrenceDisabledFromMonthStart = nextMonth
         case .activate:
-            let id = action.transaction.id
-            let start = nextMonth
-            do {
-                let history = try modelContext.fetch(FetchDescriptor<PaymentHistoryEntry>(
-                    predicate: #Predicate { $0.transactionID == id && $0.monthStart >= start }
-                ))
-                action.transaction.recurrenceDisabledFromMonthStart = nil
-                history.forEach(modelContext.delete)
-            } catch {
-                print("Payment history: \(error)")
-                return
-            }
+            action.transaction.recurrenceDisabledFromMonthStart = nil
+            paymentHistory
+                .filter { $0.transactionID == action.transaction.id && $0.monthStart >= nextMonth }
+                .forEach(modelContext.delete)
         }
 
         pendingAction = nil
