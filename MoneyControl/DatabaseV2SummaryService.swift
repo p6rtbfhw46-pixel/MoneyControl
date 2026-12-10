@@ -15,8 +15,8 @@ final class MonthlySummaryServiceV2 {
         updatedAt: Date = .now,
         persist: Bool = true
     ) throws {
-        var transactionDescriptor = FetchDescriptor<MonthlyTransactionV2>(
-            predicate: #Predicate { $0.periodKey == periodKey }
+        let transactionDescriptor = FetchDescriptor<MonthlyTransactionV2>(
+            predicate: #Predicate { $0.periodKey == periodKey && !$0.isExcluded && !$0.isCancelled }
         )
         let transactions = try context.fetch(transactionDescriptor)
 
@@ -47,6 +47,7 @@ final class MonthlySummaryServiceV2 {
         summary.needsMinorUnits = total(for: transactions, category: "needs")
         summary.wantsMinorUnits = total(for: transactions, category: "wants")
         summary.savingsAndDebtMinorUnits = total(for: transactions, category: "savings")
+            + total(for: transactions, category: "savingsanddebt")
         summary.projectedClosingBalanceMinorUnits =
             summary.openingBalanceMinorUnits
             + summary.projectedIncomeMinorUnits

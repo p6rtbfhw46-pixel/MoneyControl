@@ -48,7 +48,7 @@ final class RecurrenceGenerationServiceV2 {
         self.markerScopeKey = markerScopeKey
     }
 
-    func ensureCurrentWindow(now: Date = .now, persist: Bool = true) throws {
+    func ensureCurrentWindow(now: Date = .now, persist: Bool = true, startingAt: Date? = nil) throws {
         let current = V2PeriodKey(date: now, calendar: calendar)
         let upperBound = current.addingMonths(12)
         let marker = try generationMarker()
@@ -77,11 +77,22 @@ final class RecurrenceGenerationServiceV2 {
             )
         )
 
-        var period = firstPeriod
+        let editedIdentities = Set(try context.fetch(FetchDescriptor<MonthlyTransactionV2>(
+            predicate: #Predicate { $0.isIndividuallyModified && $0.recurringTransactionID != nil }
+        )).map(\.occurrenceIdentity))
+        var period = startingAt.map { V2PeriodKey(rawValue: min(firstPeriod.rawValue, V2PeriodKey(date: $0, calendar: calendar).rawValue)) } ?? firstPeriod
         while period.rawValue <= upperBound.rawValue {
             let monthlyPeriod = try periodModel(for: period)
             _ = try summaryModel(for: period, periodID: monthlyPeriod.id)
 
+            let key = period.rawValue
+            var identities = Set(try context.fetch(FetchDescriptor<MonthlyTransactionV2>(
+                predicate: #Predicate { $0.periodKey == key }
+            )).map(\.occurrenceIdentity))
+            let exclusions = Set(try context.fetch(FetchDescriptor<RecurrenceExclusionV2>(
+                predicate: #Predicate { $0.periodKey == key }
+            )).map(\.exclusionIdentity))
+            var changed = false
             for recurringTransaction in recurringTransactions {
                 let scheduledOccurrences = scheduledDates(
                     for: recurringTransaction,
@@ -94,12 +105,8 @@ final class RecurrenceGenerationServiceV2 {
                         occurrenceToken: occurrence.token
                     )
 
-                    guard try exclusion(occurrenceIdentity: occurrenceIdentity) == nil else {
-                        continue
-                    }
-                    guard try transaction(occurrenceIdentity: occurrenceIdentity) == nil else {
-                        continue
-                    }
+                    guard !editedIdentities.contains(occurrenceIdentity), !exclusions.contains(occurrenceIdentity),
+                          identities.insert(occurrenceIdentity).inserted else { continue }
 
                     let transaction = MonthlyTransactionV2(
                         occurrenceIdentity: occurrenceIdentity,
@@ -126,9 +133,13 @@ final class RecurrenceGenerationServiceV2 {
                         isAutomatic: recurringTransaction.isAutomatic
                     )
                     context.insert(transaction)
+                    changed = true
                 }
             }
 
+            if changed {
+                try MonthlySummaryServiceV2(context: context).rebuildSummary(periodKey: key, persist: false)
+            }
             period = period.addingMonths(1)
         }
 
@@ -199,27 +210,11 @@ final class RecurrenceGenerationServiceV2 {
         return summary
     }
 
-    private func transaction(occurrenceIdentity: String) throws -> MonthlyTransactionV2? {
-        var descriptor = FetchDescriptor<MonthlyTransactionV2>(
-            predicate: #Predicate { $0.occurrenceIdentity == occurrenceIdentity }
-        )
-        descriptor.fetchLimit = 1
-        return try context.fetch(descriptor).first
-    }
-
-    private func exclusion(occurrenceIdentity: String) throws -> RecurrenceExclusionV2? {
-        var descriptor = FetchDescriptor<RecurrenceExclusionV2>(
-            predicate: #Predicate { $0.exclusionIdentity == occurrenceIdentity }
-        )
-        descriptor.fetchLimit = 1
-        return try context.fetch(descriptor).first
-    }
-
     private func scheduledDates(
         for recurrence: RecurringTransactionV2,
         period: V2PeriodKey
     ) -> [(date: Date, token: String)] {
-        guard let periodStart = period.startDate else {
+        guard let periodStart = calendar.date(from: DateComponents(year: period.year, month: period.month, day: 1)) else {
             return []
         }
 
@@ -259,7 +254,8 @@ final class RecurrenceGenerationServiceV2 {
             return []
         }
 
-        guard date >= recurrence.startsAt else {
+        guard calendar.startOfDay(for: date) >= calendar.startOfDay(for: recurrence.startsAt),
+              recurrence.endsAt.map({ date <= $0 }) ?? true else {
             return []
         }
 
@@ -270,7 +266,7 @@ final class RecurrenceGenerationServiceV2 {
         for recurrence: RecurringTransactionV2,
         period: V2PeriodKey
     ) -> [(date: Date, token: String)] {
-        guard let periodStart = period.startDate else {
+        guard let periodStart = calendar.date(from: DateComponents(year: period.year, month: period.month, day: 1)) else {
             return []
         }
 
@@ -289,7 +285,9 @@ final class RecurrenceGenerationServiceV2 {
             }
         }
 
-        return matches.filter { date, _ in date >= recurrence.startsAt }.map { date, ordinal in
+        return matches.filter { date, _ in
+            date >= calendar.startOfDay(for: recurrence.startsAt) && (recurrence.endsAt.map { date <= $0 } ?? true)
+        }.map { date, ordinal in
             (date, "\(period.rawValue)-weekly-\(weekday)-\(ordinal)")
         }
     }
@@ -298,7 +296,7 @@ final class RecurrenceGenerationServiceV2 {
         for recurrence: RecurringTransactionV2,
         in period: V2PeriodKey
     ) -> Date? {
-        guard let periodStart = period.startDate else {
+        guard let periodStart = calendar.date(from: DateComponents(year: period.year, month: period.month, day: 1)) else {
             return nil
         }
 

@@ -47,4 +47,50 @@ struct DatabaseV2TransactionServiceTests {
         #expect(summary?.projectedExpensesMinorUnits == 450)
         #expect(summary?.unpaidExpensesMinorUnits == 450)
     }
+
+    @Test(arguments: [false, true])
+    func scheduledIncomeReconcilesBalanceAcrossEditsAndDeletion(recurring: Bool) throws {
+        let container = try SpendWiseV2PreviewContainer.makeInMemory()
+        let context = ModelContext(container)
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: .now)
+        let future = try #require(calendar.date(byAdding: .month, value: 1, to: today))
+        let key = V2PeriodKey(date: today, calendar: calendar)
+        let period = MonthlyPeriodV2(periodKey: key.rawValue, year: key.year, month: key.month)
+        let account = SpendAccountV2(name: "Conta", currencyCode: "EUR", minorUnitScale: 2,
+                                     initialBalanceMinorUnits: 500, isPrimary: true)
+        context.insert(period)
+        context.insert(account)
+        try context.save()
+        let service = MonthlyTransactionServiceV2(context: context)
+        let row = try service.create(occurrenceIdentity: "salary", periodKey: key.rawValue,
+                                     periodID: period.id, occurrenceKey: "salary", scheduledDate: today,
+                                     description: "Vencimento", amountMinorUnits: 10_000,
+                                     currencyCode: "EUR", kind: "income", accountID: account.id,
+                                     recurringTransactionID: recurring ? UUID() : nil)
+        #expect(row.status == "paid")
+        #expect(account.currentBalanceMinorUnits == 10_500)
+        func edit(_ amount: Int64, _ date: Date) throws {
+            try service.update(transactionID: row.id, description: "Vencimento", amountMinorUnits: amount,
+                               kind: "income", category: nil, scheduledDate: date, accountID: account.id)
+        }
+        try edit(8_000, today)
+        #expect(account.currentBalanceMinorUnits == 8_500)
+        try edit(12_500, today)
+        #expect(account.currentBalanceMinorUnits == 13_000)
+        try edit(12_500, future)
+        #expect(row.status == "projected")
+        #expect(row.periodKey == V2PeriodKey(date: future, calendar: calendar).rawValue)
+        #expect(account.currentBalanceMinorUnits == 500)
+        let automatic = AutomaticPaymentServiceV2(context: context)
+        #expect(try automatic.settleDueTransactions(now: today) == 0)
+        #expect(try automatic.settleDueTransactions(now: future) == 1)
+        #expect(try automatic.settleDueTransactions(now: future) == 0)
+        #expect(account.currentBalanceMinorUnits == 13_000)
+        try service.delete(transactionID: row.id)
+        let reopened = ModelContext(container)
+        #expect(try reopened.fetch(FetchDescriptor<SpendAccountV2>()).first?.currentBalanceMinorUnits == 500)
+        #expect(try reopened.fetchCount(FetchDescriptor<AccountMovementV2>()) == 0)
+        #expect(try reopened.fetchCount(FetchDescriptor<PaymentHistoryEntryV2>()) == 0)
+    }
 }

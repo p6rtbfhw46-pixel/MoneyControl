@@ -4462,19 +4462,19 @@ struct ContentView: View {
         try? await Task.sleep(nanoseconds: 350_000_000)
         handleAppear()
         didFinishStartupMaintenance = true
+        await refreshDueAutomaticMovements()
     }
 
     @MainActor
     private func refreshDueAutomaticMovements() async {
         await Task.yield()
-        try? await Task.sleep(for: .milliseconds(150))
-        await waitUntilOverdueNoticeIsDismissed()
-        try? await Task.sleep(for: .milliseconds(1_200))
         guard !Task.isCancelled else { return }
         do {
             try RecurrenceGenerationServiceV2(context: modelContext)
                 .ensureCurrentWindow(now: .now, persist: true)
-            try AutomaticPaymentServiceV2(context: modelContext).settleDueTransactions(now: .now)
+            if try AutomaticPaymentServiceV2(context: modelContext).settleDueTransactions(now: .now) > 0 {
+                reloadV2PresentationAfterRestore()
+            }
             checkOverdueExpensesV2(now: .now)
         } catch {
             saveNoticeCenter.show(.saved(error.localizedDescription))

@@ -169,7 +169,7 @@ struct TransactionEditorV2: View {
         )
 
         do {
-            if let recurringTransactionID = request.recurringTransactionID {
+            if request.transactionID == nil, let recurringTransactionID = request.recurringTransactionID {
                 try RecurringTransactionServiceV2(context: modelContext).update(
                     id: recurringTransactionID,
                     description: trimmedTitle,
@@ -182,7 +182,7 @@ struct TransactionEditorV2: View {
                     category: category.isEmpty ? nil : category,
                     expenseName: request.expenseName
                 )
-            } else if isRecurringMode {
+            } else if request.transactionID == nil && isRecurringMode {
                 _ = try RecurringTransactionServiceV2(context: modelContext).create(
                     startsAt: scheduledDate,
                     endsAt: hasEndDate ? endsAt : nil,
@@ -217,7 +217,7 @@ struct TransactionEditorV2: View {
                         month: period.month
                     )
                 let identity = "ui::v2-editor::\(UUID().uuidString.lowercased())"
-                let transaction = try MonthlyTransactionServiceV2(context: modelContext).create(
+                _ = try MonthlyTransactionServiceV2(context: modelContext).create(
                     occurrenceIdentity: identity,
                     periodKey: period.rawValue,
                     periodID: periodModel.id,
@@ -230,18 +230,7 @@ struct TransactionEditorV2: View {
                     category: category.isEmpty ? nil : category,
                     accountID: request.accountID
                 )
-                if request.kind.lowercased() == TransactionKind.income.rawValue,
-                   scheduledDate <= .now,
-                   let accountID = request.accountID {
-                    try PaymentServiceV2(context: modelContext).recordPayment(
-                        transactionID: transaction.id,
-                        accountID: accountID,
-                        amountMinorUnits: transaction.scheduledAmountMinorUnits,
-                        operationID: "income-ui::\(transaction.id.uuidString)",
-                        effectID: "income-ui-effect::\(transaction.id.uuidString)",
-                        occurredAt: scheduledDate
-                    )
-                }
+
             }
 
             onSaved(.saved(AppStrings.text(.savedTitle)))
@@ -259,7 +248,7 @@ struct TransactionEditorV2: View {
         )
 
         do {
-            if let recurringTransactionID = request.recurringTransactionID {
+            if request.transactionID == nil, let recurringTransactionID = request.recurringTransactionID {
                 try RecurringTransactionServiceV2(context: modelContext).update(
                     id: recurringTransactionID,
                     description: draft.title,
@@ -297,7 +286,7 @@ struct TransactionEditorV2: View {
                     scheduledDate: draft.scheduledDate,
                     accountID: draft.accountID
                 )
-            } else if isRecurringMode {
+            } else if request.transactionID == nil && isRecurringMode {
                 _ = try RecurringTransactionServiceV2(context: modelContext).create(
                     startsAt: draft.scheduledDate,
                     endsAt: draft.endsAt,
@@ -346,7 +335,7 @@ struct TransactionEditorV2: View {
                     customIconURL: draft.customIconURL,
                     accountID: draft.accountID
                 )
-                if draft.markAsPaid, let accountID = draft.accountID {
+                if draft.kind != "income", draft.markAsPaid, let accountID = draft.accountID {
                     try PaymentServiceV2(context: modelContext).recordPayment(
                         transactionID: transaction.id,
                         accountID: accountID,
@@ -356,18 +345,7 @@ struct TransactionEditorV2: View {
                         occurredAt: draft.scheduledDate
                     )
                 }
-                if draft.kind.lowercased() == TransactionKind.income.rawValue,
-                   draft.scheduledDate <= .now,
-                   let accountID = draft.accountID {
-                    try PaymentServiceV2(context: modelContext).recordPayment(
-                        transactionID: transaction.id,
-                        accountID: accountID,
-                        amountMinorUnits: transaction.scheduledAmountMinorUnits,
-                        operationID: "income-original-ui::\(transaction.id.uuidString)",
-                        effectID: "income-original-ui-effect::\(transaction.id.uuidString)",
-                        occurredAt: draft.scheduledDate
-                    )
-                }
+
             }
             return true
         } catch {

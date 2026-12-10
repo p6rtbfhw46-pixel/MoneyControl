@@ -16,7 +16,8 @@ final class PaymentServiceV2 {
         operationID: String,
         effectID: String,
         note: String? = nil,
-        occurredAt: Date = .now
+        occurredAt: Date = .now,
+        persist: Bool = true
     ) throws {
         guard amountMinorUnits > 0 else {
             throw PaymentServiceV2Error.invalidAmount
@@ -98,6 +99,7 @@ final class PaymentServiceV2 {
         )
         context.insert(movement)
 
+        guard persist else { return }
         let summaryService = MonthlySummaryServiceV2(context: context)
         try summaryService.rebuildSummary(
             periodKey: transaction.periodKey,

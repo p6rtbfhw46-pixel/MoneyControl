@@ -69,7 +69,8 @@ final class RecurringTransactionServiceV2 {
         )
         context.insert(recurring)
         try RecurrenceGenerationServiceV2(context: context, calendar: calendar)
-            .ensureCurrentWindow(persist: false)
+            .ensureCurrentWindow(persist: false, startingAt: startsAt)
+        try AutomaticPaymentServiceV2(context: context).settleDueTransactions(persist: false)
         try save()
         return recurring
     }

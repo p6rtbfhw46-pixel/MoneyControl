@@ -67,7 +67,13 @@ final class MonthlyTransactionServiceV2 {
             budgetPeriodKey: budgetPeriodKey
         )
         context.insert(transaction)
-        try rebuildAndSave(periodKey: periodKey)
+        do {
+            try AutomaticPaymentServiceV2(context: context).settle(transaction)
+            try rebuildAndSave(periodKey: periodKey)
+        } catch {
+            context.rollback()
+            throw error
+        }
         return transaction
     }
 
@@ -92,31 +98,54 @@ final class MonthlyTransactionServiceV2 {
         guard let transaction = try transaction(id: transactionID) else {
             throw MonthlyTransactionServiceV2Error.transactionNotFound(transactionID)
         }
-        guard transaction.paidOrReceivedAmountMinorUnits <= amountMinorUnits else {
+        guard transaction.kind == "income" || transaction.paidOrReceivedAmountMinorUnits <= amountMinorUnits else {
             throw MonthlyTransactionServiceV2Error.amountBelowPaidAmount
         }
 
-        transaction.descriptionText = description
-        transaction.scheduledAmountMinorUnits = amountMinorUnits
-        transaction.kind = kind
-        transaction.category = category
-        transaction.expenseName = expenseName
-        transaction.incomeDescription = incomeDescription
-        transaction.linkedCreditID = linkedCreditID
-        transaction.linkedSavingID = linkedSavingID
-        transaction.autoMarkPaidOnDay = autoMarkPaidOnDay
-        transaction.customIconBrandName = customIconBrandName
-        transaction.customIconBrandDomain = customIconBrandDomain
-        transaction.customIconURL = customIconURL
-        transaction.scheduledDate = scheduledDate
-        transaction.accountID = accountID
-        transaction.isIndividuallyModified = true
-        transaction.status = transaction.paidOrReceivedAmountMinorUnits == 0
-            ? "projected"
-            : (transaction.paidOrReceivedAmountMinorUnits >= amountMinorUnits ? "paid" : "partiallyPaid")
-        transaction.updatedAt = .now
+        do {
+            let oldPeriod = transaction.periodKey
+            if transaction.kind == "income", transaction.paidOrReceivedAmountMinorUnits > 0,
+               transaction.scheduledAmountMinorUnits != amountMinorUnits || transaction.accountID != accountID
+                || transaction.scheduledDate != scheduledDate || kind != transaction.kind {
+                try removePostings(for: transactionID)
+                transaction.paidOrReceivedAmountMinorUnits = 0
+            }
+            transaction.descriptionText = description
+            transaction.scheduledAmountMinorUnits = amountMinorUnits
+            transaction.kind = kind
+            transaction.category = category
+            transaction.expenseName = expenseName
+            transaction.incomeDescription = incomeDescription
+            transaction.linkedCreditID = linkedCreditID
+            transaction.linkedSavingID = linkedSavingID
+            transaction.autoMarkPaidOnDay = autoMarkPaidOnDay
+            transaction.customIconBrandName = customIconBrandName
+            transaction.customIconBrandDomain = customIconBrandDomain
+            transaction.customIconURL = customIconURL
+            transaction.scheduledDate = scheduledDate
+            transaction.accountID = accountID
+            transaction.isIndividuallyModified = true
+            transaction.status = transaction.paidOrReceivedAmountMinorUnits == 0
+                ? "projected"
+                : (transaction.paidOrReceivedAmountMinorUnits >= amountMinorUnits ? "paid" : "partiallyPaid")
+            transaction.updatedAt = .now
 
-        try rebuildAndSave(periodKey: transaction.periodKey)
+            let period = V2PeriodKey(date: scheduledDate, calendar: .current)
+            if oldPeriod != period.rawValue {
+                let newPeriod = try MonthlyPeriodV2Repository(context: context).periodOrCreate(
+                    periodKey: period.rawValue, year: period.year, month: period.month
+                )
+                transaction.periodKey = period.rawValue
+                transaction.periodID = newPeriod.id
+                if transaction.budgetPeriodKey == oldPeriod { transaction.budgetPeriodKey = period.rawValue }
+                try MonthlySummaryServiceV2(context: context).rebuildSummary(periodKey: oldPeriod, persist: false)
+            }
+            try AutomaticPaymentServiceV2(context: context).settle(transaction)
+            try rebuildAndSave(periodKey: transaction.periodKey)
+        } catch {
+            context.rollback()
+            throw error
+        }
     }
 
     func closeBudgetWithConsumedValue(
@@ -153,25 +182,42 @@ final class MonthlyTransactionServiceV2 {
             throw MonthlyTransactionServiceV2Error.transactionNotFound(transactionID)
         }
 
-        if transaction.recurringTransactionID != nil {
-            transaction.isExcluded = true
-            transaction.isCancelled = true
-            transaction.status = "cancelled"
-            transaction.updatedAt = .now
-        } else {
-            try context.fetch(FetchDescriptor<PaymentHistoryEntryV2>(
-                predicate: #Predicate { $0.transactionID == transactionID }
-            )).forEach(context.delete)
-            try context.fetch(FetchDescriptor<AccountMovementV2>(
-                predicate: #Predicate { $0.transactionID == transactionID }
-            )).forEach(context.delete)
-            try context.fetch(FetchDescriptor<AuditLogEntryV2>(
-                predicate: #Predicate { $0.transactionID == transactionID }
-            )).forEach(context.delete)
-            context.delete(transaction)
+        let periodKey = transaction.periodKey
+        do {
+            try removePostings(for: transactionID)
+            if transaction.recurringTransactionID != nil {
+                transaction.paidOrReceivedAmountMinorUnits = 0
+                transaction.isExcluded = true
+                transaction.isCancelled = true
+                transaction.status = "cancelled"
+                transaction.updatedAt = .now
+            } else {
+                context.delete(transaction)
+            }
+            try rebuildAndSave(periodKey: periodKey)
+        } catch {
+            context.rollback()
+            throw error
         }
+    }
 
-        try rebuildAndSave(periodKey: transaction.periodKey)
+    private func removePostings(for transactionID: UUID) throws {
+        for movement in try context.fetch(FetchDescriptor<AccountMovementV2>(
+            predicate: #Predicate { $0.transactionID == transactionID }
+        )) {
+            if let account = try account(id: movement.accountID) {
+                account.currentBalanceMinorUnits -= movement.amountMinorUnits
+                account.balanceVersion += 1
+                account.balanceUpdatedAt = .now
+            }
+            context.delete(movement)
+        }
+        try context.fetch(FetchDescriptor<PaymentHistoryEntryV2>(
+            predicate: #Predicate { $0.transactionID == transactionID }
+        )).forEach(context.delete)
+        try context.fetch(FetchDescriptor<AuditLogEntryV2>(
+            predicate: #Predicate { $0.transactionID == transactionID }
+        )).forEach(context.delete)
     }
 
     func reversePayment(effectID: String) throws {
