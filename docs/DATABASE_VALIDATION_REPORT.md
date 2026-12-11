@@ -126,3 +126,19 @@ A paridade visual integral requer evidência comparável para iPhone e iPad, inc
 ## Restauro e edição pelo ecrã original no iPhone
 
 O XCTest restaurou em memória um backup V2 sintético com um vencimento de 100 já recebido, sem o correspondente movimento de conta. Abriu a linha «Received», alterou o valor para 125 no editor original, confirmou o saldo de 130 e eliminou a receita pela lista. O saldo regressou a 5 e a lista ficou vazia. O percurso usa o serviço real de importação. O seletor de ficheiros do sistema fica fora deste teste. A validação em curso está limitada ao iPhone por indicação do utilizador. No ensaio anterior em iPad, o XCTest introduziu 125 mas não conseguiu acionar o botão de confirmação com o teclado aberto.
+
+## Regressão no iPhone após a integração do editor e das séries
+
+Compilação Release aprovada. O Xcode registou 73 testes de domínio em 23 suites, incluindo o perfil de desempenho com sete repetições por volume. O gerador opcional de bases para os testes de lançamento permaneceu desativado nesta execução. Os tempos do repositório estão em milissegundos, apresentados como mediana / p95.
+
+| Transações | Reabertura do mês | Segunda página | Janela de recorrências |
+| ---: | ---: | ---: | ---: |
+| 1 000 | 1,65 / 1,68 | 1,65 / 1,70 | 5,44 / 10,35 |
+| 10 000 | 1,70 / 1,73 | 1,65 / 1,69 | 5,39 / 10,24 |
+| 50 000 | 1,66 / 1,70 | 1,64 / 1,67 | 5,24 / 9,91 |
+| 100 000 | 1,67 / 1,78 | 1,69 / 1,90 | 5,63 / 10,68 |
+| 500 000 | 1,62 / 1,67 | 1,68 / 1,70 | 4,98 / 9,52 |
+
+O benchmark de análises cronometra o carregamento do modelo de apresentação. O gráfico diário é carregado a pedido e tem cobertura funcional separada. A compilação Release em paralelo pode ter influenciado os primeiros volumes.
+
+A suite de interface do iPhone executou oito testes com sucesso e ignorou os dois testes de carga de interface opcionais. O teste de edição e eliminação do vencimento restaurado voltou a passar nesta execução completa.
