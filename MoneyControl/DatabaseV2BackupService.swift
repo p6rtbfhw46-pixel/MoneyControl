@@ -183,21 +183,57 @@ final class SpendWiseV2BackupService {
 
     private func reconcileNativeLedger() throws {
         let movements = try context.fetch(FetchDescriptor<AccountMovementV2>())
-        let byAccount = Dictionary(grouping: movements, by: \.accountID)
-        for account in try context.fetch(FetchDescriptor<SpendAccountV2>()) {
-            if let entries = byAccount[account.id] {
-                account.currentBalanceMinorUnits = entries.reduce(account.initialBalanceMinorUnits) { $0 + $1.amountMinorUnits }
-            }
-        }
-        let history = try context.fetch(FetchDescriptor<PaymentHistoryEntryV2>())
+        let accounts = try context.fetch(FetchDescriptor<SpendAccountV2>(sortBy: [SortDescriptor(\.id)]))
+        let accountByID = Dictionary(uniqueKeysWithValues: accounts.map { ($0.id, $0) })
+        var accountTotals = Dictionary(grouping: movements, by: \.accountID).mapValues { $0.reduce(Int64.zero) { $0 + $1.amountMinorUnits } }
+        var effectIDs = Set(movements.map(\.effectID))
+        let history = try context.fetch(FetchDescriptor<PaymentHistoryEntryV2>(
+            sortBy: [SortDescriptor(\.paidAt), SortDescriptor(\.id)]
+        ))
         let byHistory = Dictionary(grouping: history, by: \.transactionID)
         let byTransaction = Dictionary(grouping: movements, by: \.transactionID)
         for row in try context.fetch(FetchDescriptor<MonthlyTransactionV2>()) where !row.isExcluded && !row.isCancelled {
-            let historyAmount = byHistory[row.id]?.reduce(Int64(0)) { $0 + $1.amountMinorUnits } ?? 0
-            let posted = byTransaction[row.id]?.reduce(Int64(0)) { $0 + (row.kind == "income" ? $1.amountMinorUnits : -$1.amountMinorUnits) } ?? 0
-            let amount = min(row.scheduledAmountMinorUnits, max(row.paidOrReceivedAmountMinorUnits, historyAmount, posted))
+            let entries = byHistory[row.id] ?? []
+            let historyAmount = entries.reduce(Int64.zero) { $0 + $1.amountMinorUnits }
+            let sign: Int64 = row.kind == "income" ? 1 : -1
+            let posted = byTransaction[row.id]?.reduce(Int64.zero) { $0 + sign * $1.amountMinorUnits } ?? 0
+            let evidence = max(row.paidOrReceivedAmountMinorUnits, historyAmount, posted)
+            let paidFlag = row.status == "paid" || row.status == "received"
+            let amount = min(row.scheduledAmountMinorUnits, evidence == 0 && paidFlag ? row.scheduledAmountMinorUnits : evidence)
+            var missing = amount - posted
+
+            func recover(_ units: Int64, effect: String, operation: String, accountID: UUID?, date: Date, note: String?) throws -> UUID {
+                let account = accountID.flatMap { accountByID[$0] } ?? accounts.first { $0.isPrimary && $0.currencyCode == row.currencyCode }
+                    ?? accounts.first { $0.currencyCode == row.currencyCode }
+                guard let account, account.currencyCode == row.currencyCode, effectIDs.insert(effect).inserted else {
+                    throw SpendWiseV2BackupError.invalidFormat
+                }
+                context.insert(AccountMovementV2(effectID: effect, operationID: operation, effectRole: row.kind,
+                    accountID: account.id, transactionID: row.id, amountMinorUnits: sign * units, currencyCode: row.currencyCode,
+                    occurredAt: date, kind: sign > 0 ? "incomeReceived" : "expensePaid", note: note))
+                accountTotals[account.id, default: 0] += sign * units
+                if row.accountID == nil { row.accountID = account.id }
+                return account.id
+            }
+            for entry in entries where missing > 0 && !effectIDs.contains(entry.effectID) {
+                let units = min(missing, entry.amountMinorUnits)
+                guard units > 0 else { continue }
+                entry.accountID = try recover(units, effect: entry.effectID, operation: entry.operationID,
+                    accountID: entry.accountID ?? row.accountID, date: entry.paidAt, note: entry.note)
+                missing -= units
+            }
+            if missing > 0 {
+                let effect = "restore-receipt::" + row.id.uuidString
+                let id = try recover(missing, effect: effect, operation: effect, accountID: row.accountID, date: row.scheduledDate, note: nil)
+                context.insert(PaymentHistoryEntryV2(transactionID: row.id, periodKey: row.periodKey,
+                    amountMinorUnits: missing, currencyCode: row.currencyCode, paidAt: row.scheduledDate,
+                    accountID: id, operationID: effect, effectID: effect))
+            }
             row.paidOrReceivedAmountMinorUnits = amount
             row.status = amount == 0 ? "projected" : amount == row.scheduledAmountMinorUnits ? "paid" : "partiallyPaid"
+        }
+        for account in accounts {
+            if let total = accountTotals[account.id] { account.currentBalanceMinorUnits = account.initialBalanceMinorUnits + total }
         }
     }
 

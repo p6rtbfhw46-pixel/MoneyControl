@@ -188,6 +188,40 @@ struct DatabaseV2BackupServiceTests {
         #expect(try context.fetch(FetchDescriptor<SpendAccountV2>()).first?.currentBalanceMinorUnits == 10_500)
     }
 
+    @Test(arguments: [false, true])
+    func paidSalaryWithoutItsCashMovementIsRestoredExactlyOnce(withHistory: Bool) throws {
+        let container = try SpendWiseV2PreviewContainer.makeInMemory()
+        let context = ModelContext(container)
+        let account = SpendAccountV2(name: "Conta", currencyCode: "EUR", minorUnitScale: 2,
+                                     initialBalanceMinorUnits: 500, currentBalanceMinorUnits: 10_500)
+        let period = MonthlyPeriodV2(periodKey: 202601, year: 2026, month: 1)
+        let date = try #require(V2PeriodKey(rawValue: period.periodKey).startDate)
+        let receipt = MonthlyTransactionV2(occurrenceIdentity: "missing-entry", periodID: period.id,
+            periodKey: period.periodKey, occurrenceKey: "missing-entry", scheduledDate: date, descriptionText: "Vencimento",
+            scheduledAmountMinorUnits: 10_000, paidOrReceivedAmountMinorUnits: withHistory ? 0 : 10_000,
+            currencyCode: "EUR", kind: "income", status: withHistory ? "projected" : "paid", accountID: account.id)
+        let receiptID = receipt.id
+        context.insert(account)
+        context.insert(period)
+        context.insert(receipt)
+        if withHistory {
+            context.insert(PaymentHistoryEntryV2(transactionID: receiptID, periodKey: period.periodKey,
+                amountMinorUnits: 10_000, currencyCode: "EUR", paidAt: date, accountID: account.id,
+                operationID: "original-salary", effectID: "original-salary"))
+        }
+        try context.save()
+        let backup = SpendWiseV2BackupService(context: context)
+        for _ in 0..<2 {
+            try backup.importData(backup.exportData())
+            #expect(try context.fetch(FetchDescriptor<SpendAccountV2>()).first?.currentBalanceMinorUnits == 10_500)
+            #expect(try context.fetchCount(FetchDescriptor<AccountMovementV2>()) == 1)
+            #expect(try context.fetchCount(FetchDescriptor<PaymentHistoryEntryV2>()) == 1)
+            #expect(try context.fetch(FetchDescriptor<MonthlyTransactionV2>()).first?.status == "paid")
+        }
+        try MonthlyTransactionServiceV2(context: context).delete(transactionID: receiptID)
+        #expect(try ModelContext(container).fetch(FetchDescriptor<SpendAccountV2>()).first?.currentBalanceMinorUnits == 500)
+    }
+
     @Test
     func nativeRestoreUsesExistingCreditBeforeSettlingPastSalary() throws {
         let container = try SpendWiseV2PreviewContainer.makeInMemory()

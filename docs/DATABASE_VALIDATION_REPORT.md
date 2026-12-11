@@ -115,6 +115,10 @@ O cartão do orçamento foi exercitado com 200 € em conta, dos quais 100 € j
 
 A edição de uma série preserva os metadados e aplica a conta e a regra de orçamento aos movimentos futuros. O teste da janela verifica o resumo do mês de imputação da última receita materializada. O detalhe de conta voltou a usar os botões e títulos da referência e consulta o extrato por páginas de 100 movimentos.
 
+## Recuperação de recibos V2 sem movimento de conta
+
+Testaram-se dois backups V2 sintéticos de uma conta com 5 € iniciais e um vencimento de 100 €. Num ficheiro o recebimento constava do histórico, no outro constava apenas do valor recebido na transação. Em ambos faltava o movimento de conta. A importação recuperou o movimento e o histórico necessários. Duas importações sucessivas deixaram exatamente um recebimento e 105 € na conta. Eliminar o vencimento restaurado repôs os 5 €. A regressão de domínio terminou sem falhas em 23 suites, com 71 testes contabilizados pelo Xcode, incluindo dois testes de carga opcionais ignorados nessa execução.
+
 ## Cobertura em aberto
 
 A paridade visual integral requer evidência comparável para iPhone e iPad, incluindo estados preenchidos. A duração de frames durante o scroll continua por medir. A V2 mantém tipos antigos em adaptadores de apresentação. A verificação de produção continua aberta.
