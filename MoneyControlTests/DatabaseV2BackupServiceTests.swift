@@ -68,6 +68,37 @@ struct DatabaseV2BackupServiceTests {
     }
 
     @Test
+    func restoreKeepsPausedSalaryAndRejectsAnUnknownFormatBeforeReplacingIt() throws {
+        let calendar = Calendar.current
+        let now = Date()
+        let current = try #require(calendar.dateInterval(of: .month, for: now)?.start)
+        let first = try #require(calendar.date(byAdding: .month, value: -2, to: current))
+        let account = SpendAccount(name: "Conta", initialBalance: 0, isPrimary: true)
+        let salary = MoneyTransaction(title: "Vencimento", day: 1, monthStart: first, amount: 100,
+            kind: "income", repeatsEveryMonth: true, recurrenceType: "monthly",
+            recurrenceDisabledFromMonthStart: current, accountID: account.id)
+        let source = SpendWiseBackup(transactions: [BackupTransaction(transaction: salary)], payments: [],
+            paymentHistory: [], exclusions: [], spendAccounts: [BackupSpendAccount(account: account)])
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let file = try encoder.encode(source)
+        let container = try SpendWiseV2PreviewContainer.makeInMemory()
+        let context = ModelContext(container)
+        let backup = SpendWiseV2BackupService(context: context)
+        try backup.importData(file)
+        let series = try #require(context.fetch(FetchDescriptor<RecurringTransactionV2>()).first)
+        #expect(series.status == "inactive")
+        #expect(series.endsAt == nil)
+        #expect(try context.fetchCount(FetchDescriptor<MonthlyTransactionV2>()) == 2)
+        var unknown = try #require(JSONSerialization.jsonObject(with: file) as? [String: Any])
+        unknown["version"] = SpendWiseBackup.currentVersion + 1
+        #expect(throws: BackupError.self) { try backup.importData(JSONSerialization.data(withJSONObject: unknown)) }
+        try RecurringTransactionServiceV2(context: context).activate(id: salary.id)
+        #expect(try context.fetchCount(FetchDescriptor<MonthlyTransactionV2>()) == 14)
+        #expect(try context.fetch(FetchDescriptor<SpendAccountV2>()).first?.currentBalanceMinorUnits == 20_000)
+    }
+
+    @Test
     func legacyImportKeepsPaidRecurringOccurrenceAndDoesNotDuplicateIt() throws {
         let container = try SpendWiseV2PreviewContainer.makeInMemory()
         let context = ModelContext(container)

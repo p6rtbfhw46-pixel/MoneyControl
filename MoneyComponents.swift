@@ -1815,8 +1815,33 @@ private struct RecurrenceMonthLabel: View {
     }
 }
 
+private extension RecurringTransactionV2 {
+    var recurrence: RecurrenceType? {
+        switch frequency {
+        case "yearly": .annual
+        case "semi-annually": .semiannual
+        default: RecurrenceType(rawValue: frequency)
+        }
+    }
+
+    var day: Int { recurrence == .weekly ? occurrenceWeekday ?? 1 : occurrenceDay ?? 0 }
+    var recurrenceMonth: Int { startsAt.monthNumber }
+    var isWholeMonthExpense: Bool { kind == "expense" && day <= 0 }
+    var displayName: String { kind == "expense" ? expenseName ?? descriptionText : descriptionText }
+    var displayAmount: Double {
+        NSDecimalNumber(decimal: MoneyV2Value(minorUnits: amountMinorUnits, currencyCode: currencyCode,
+                                               minorUnitScale: minorUnitScale).decimalValue).doubleValue
+    }
+
+    var recurringDayDescription: String {
+        if recurrence == .weekly { return Date.weekdayName(for: min(7, max(1, day))) }
+        if day <= 0 { return AppStrings.text(.noSpecificDay) }
+        return "\(AppStrings.text(.day)) \(day)"
+    }
+}
+
 struct SettingsTransactionCard: View {
-    let transaction: MoneyTransaction
+    let transaction: RecurringTransactionV2
     let isExpanded: Bool
     let onExpansionChange: (Bool) -> Void
     let onEdit: () -> Void
@@ -1826,7 +1851,7 @@ struct SettingsTransactionCard: View {
     @State private var showsDeleteConfirmation = false
 
     private var category: ExpenseCategory? {
-        ExpenseCategory(rawValue: transaction.expenseCategory ?? "")
+        ExpenseCategory(rawValue: transaction.category ?? "")
     }
 
     private var isExpense: Bool {
@@ -1834,7 +1859,7 @@ struct SettingsTransactionCard: View {
     }
 
     private var freeTextTitle: String? {
-        let trimmedTitle = transaction.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedTitle = transaction.descriptionText.trimmingCharacters(in: .whitespacesAndNewlines)
         if isExpense {
             return trimmedTitle.isEmpty ? nil : trimmedTitle
         }
@@ -1848,9 +1873,6 @@ struct SettingsTransactionCard: View {
     }
 
     private var detailTextWithoutFreeText: String {
-        guard freeTextTitle != nil else {
-            return transaction.detailText
-        }
 
         var parts = [settingsDayDescription]
 
@@ -1859,17 +1881,17 @@ struct SettingsTransactionCard: View {
         }
 
         if !isExpense {
-            parts.append(transaction.displayName)
+            if freeTextTitle != nil { parts.append(transaction.displayName) }
             if transaction.recurrence != nil {
-                parts.append("\(AppStrings.text(.useInBudget)) \(transaction.budgetAllocation.title)")
+                parts.append("\(AppStrings.text(.useInBudget)) \((BudgetAllocation(rawValue: transaction.budgetPeriodRule ?? "") ?? .currentMonth).title)")
             }
         }
 
         switch transaction.recurrence {
         case .weekly, .monthly, .quarterly, .semiannual, .annual:
             parts.append(transaction.recurrence?.title ?? AppStrings.text(.everyMonth))
-            if let recurrenceEndMonthStart = transaction.recurrenceEndMonthStart {
-                parts.append("\(AppStrings.text(.endDate)) \(recurrenceEndMonthStart.previousMonthStart.monthTitle)")
+            if let recurrenceEndMonthStart = transaction.endsAt {
+                parts.append("\(AppStrings.text(.endDate)) \(recurrenceEndMonthStart.monthTitle)")
             }
         case .yearlyMonth:
             parts.append(Date.monthName(forMonthNumber: transaction.recurrenceMonth))
@@ -1899,7 +1921,7 @@ struct SettingsTransactionCard: View {
 
                     Spacer()
 
-                    Text(transaction.amount.currencyText)
+                    Text(transaction.displayAmount.currencyText)
                         .font(.subheadline.bold())
                         .foregroundStyle(transaction.kind == TransactionKind.income.rawValue ? AppPalette.positive : AppPalette.primary)
 
@@ -1913,7 +1935,7 @@ struct SettingsTransactionCard: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityValue(transaction.isRecurrenceEnabled ? "Ativo" : "Desativado")
+            .accessibilityValue((transaction.status == "active") ? "Ativo" : "Desativado")
 
             if isExpanded {
                 VStack(alignment: .leading, spacing: 10) {
@@ -1934,16 +1956,16 @@ struct SettingsTransactionCard: View {
                         .buttonStyle(.plain)
 
                         Button {
-                            onSetEnabled(!transaction.isRecurrenceEnabled)
+                            onSetEnabled(!(transaction.status == "active"))
                         } label: {
                             CompactActionLabel(
-                                title: transaction.isRecurrenceEnabled ? "Desativar" : "Ativar",
-                                systemImage: transaction.isRecurrenceEnabled ? "pause.circle" : "play.circle"
+                                title: (transaction.status == "active") ? "Desativar" : "Ativar",
+                                systemImage: (transaction.status == "active") ? "pause.circle" : "play.circle"
                             )
-                            .foregroundStyle(transaction.isRecurrenceEnabled ? AppPalette.background : .white)
+                            .foregroundStyle((transaction.status == "active") ? AppPalette.background : .white)
                             .frame(maxWidth: .infinity, minHeight: 40)
                             .background(
-                                transaction.isRecurrenceEnabled ? AppPalette.secondary : AppPalette.positive,
+                                (transaction.status == "active") ? AppPalette.secondary : AppPalette.positive,
                                 in: RoundedRectangle(cornerRadius: 8)
                             )
                         }
@@ -1980,7 +2002,7 @@ struct SettingsTransactionCard: View {
 
     private var deleteConfirmationTitle: String {
         let type = transaction.kind == TransactionKind.expense.rawValue ? AppStrings.text(.expenseLowercase) : AppStrings.text(.incomeLowercase)
-        return "\(AppStrings.text(.deleteConfirmation)) - \(type) \(transaction.amount.currencyText)"
+        return "\(AppStrings.text(.deleteConfirmation)) - \(type) \(transaction.displayAmount.currencyText)"
     }
 
     @ViewBuilder
@@ -2032,17 +2054,17 @@ struct SettingsTransactionCard: View {
             return AppStrings.text(.flexible)
         }
 
-        return transaction.dayDescription()
+        return transaction.recurringDayDescription
     }
 
     private var subscriptionRecurrenceData: (day: Int, monthName: String?, recurrenceTitle: String?)? {
         guard isSubscriptionExpense else { return nil }
         guard !transaction.isWholeMonthExpense else { return nil }
-        return subscriptionRecurrenceData(day: transaction.day, month: transaction.monthStart)
+        return subscriptionRecurrenceData(day: transaction.day, month: transaction.startsAt.monthStart)
     }
 
     private var isSubscriptionExpense: Bool {
-        isExpense && normalized("\(transaction.displayName) \(transaction.title)").contains("subscr")
+        isExpense && normalized("\(transaction.displayName) \(transaction.descriptionText)").contains("subscr")
     }
 
     private func subscriptionRecurrenceData(day: Int, month: Date) -> (day: Int, monthName: String?, recurrenceTitle: String?) {
@@ -2069,7 +2091,7 @@ struct SettingsTransactionCard: View {
         case .weekly, .monthly, nil:
             return nil
         case .quarterly, .semiannual, .annual:
-            return transaction.monthStart.monthTitle
+            return transaction.startsAt.monthStart.monthTitle
         case .yearlyMonth:
             return Date.monthName(forMonthNumber: transaction.recurrenceMonth)
         }
@@ -2086,8 +2108,8 @@ struct SettingsTransactionCard: View {
         switch transaction.recurrence {
         case .weekly, .monthly, .quarterly, .semiannual, .annual:
             parts.append(transaction.recurrence?.title ?? AppStrings.text(.everyMonth))
-            if let recurrenceEndMonthStart = transaction.recurrenceEndMonthStart {
-                parts.append("\(AppStrings.text(.endDate)) \(recurrenceEndMonthStart.previousMonthStart.monthTitle)")
+            if let recurrenceEndMonthStart = transaction.endsAt {
+                parts.append("\(AppStrings.text(.endDate)) \(recurrenceEndMonthStart.monthTitle)")
             }
         case .yearlyMonth:
             parts.append(Date.monthName(forMonthNumber: transaction.recurrenceMonth))
@@ -2122,7 +2144,7 @@ struct SettingsTransactionCard: View {
             size: 44
         )
         .overlay(alignment: .topTrailing) {
-            if !transaction.isRecurrenceEnabled {
+            if transaction.status != "active" {
                 Image(systemName: "pause.fill")
                     .font(.system(size: 7, weight: .bold))
                     .foregroundStyle(.white)
@@ -3124,7 +3146,7 @@ private enum RecurringListSectionKind: Int, CaseIterable, Identifiable {
         }
     }
 
-    func contains(_ transaction: MoneyTransaction) -> Bool {
+    func contains(_ transaction: RecurringTransactionV2) -> Bool {
         switch transaction.recurrence {
         case .weekly:
             return self == .weekly
@@ -3144,18 +3166,17 @@ private enum RecurringListSectionKind: Int, CaseIterable, Identifiable {
 
 private struct RecurringListSection: Identifiable {
     let kind: RecurringListSectionKind
-    let transactions: [MoneyTransaction]
+    let transactions: [RecurringTransactionV2]
 
     var id: RecurringListSectionKind.ID { kind.id }
 }
 
 struct RecurringList: View {
     let emptyTitle: String
-    let transactions: [MoneyTransaction]
-    let payments: [ExpensePayment]
-    let onEdit: (MoneyTransaction) -> Void
-    let onSetEnabled: (MoneyTransaction, Bool) -> Void
-    let onDelete: (MoneyTransaction) -> Void
+    let transactions: [RecurringTransactionV2]
+    let onEdit: (RecurringTransactionV2) -> Void
+    let onSetEnabled: (RecurringTransactionV2, Bool) -> Void
+    let onDelete: (RecurringTransactionV2) -> Void
 
     @State private var expandedTransactionID: UUID?
 

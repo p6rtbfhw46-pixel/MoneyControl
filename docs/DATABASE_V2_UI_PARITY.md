@@ -416,3 +416,7 @@ simulador/dispositivo.
 A ação Editar de uma linha da Conta Corrente passa o UUID da ocorrência, incluindo para receitas recorrentes recebidas. A edição da definição da série continua disponível na gestão de recorrências. Os testes V2 verificam a identidade entregue ao editor, as páginas seguintes do mesmo mês e a atualização do saldo após edição, adiamento, transferência da receita para outra conta e eliminação.
 
 O editor de transações consulta os saldos e os seletores de contas na V2. O formulário de novo planeamento usa o componente original PlanningEditorView. Os atalhos rápidos de planeamentos, poupanças e créditos usam dados V2. Os testes de lançamento cobrem iPhone e iPad. As capturas do XCTest comprovam os estados visitados em cada dispositivo. A comparação integral com capturas equivalentes da main continua pendente.
+
+## Editor e lista de recorrências
+
+O formulário original recebe a ocorrência ou série V2 diretamente. A gestão de recorrências voltou a utilizar o agrupamento por frequência e os cartões originais. No iPhone, o teste de interface restaurou uma receita, abriu o editor, alterou o valor e eliminou a receita após o recebimento. Existem capturas do estado recebido e do editor. A confirmação de paridade integral dos restantes ecrãs continua pendente.

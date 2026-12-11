@@ -643,19 +643,18 @@ struct SettingsEditor: View {
                 }
 
                 let data = try Data(contentsOf: url)
-                if (try? SpendWiseV2BackupService(context: modelContext).detectBackupKind(data)) != nil {
-                    pendingImportedBackup = data
-                } else if let encryptedBackup = try? JSONDecoder().decode(EncryptedSpendWiseBackup.self, from: data) {
+                if let encryptedBackup = try? JSONDecoder().decode(EncryptedSpendWiseBackup.self, from: data) {
                     pendingEncryptedBackup = encryptedBackup
                     importPassword = ""
                     showsImportPasswordPrompt = true
                 } else {
-                    throw BackupError.invalidBackup
+                    _ = try SpendWiseV2BackupService(context: modelContext).detectBackupKind(data)
+                    pendingImportedBackup = data
                 }
             } catch {
                 backupNotice = BackupNotice(
                     title: AppStrings.text(.importBackupFailureTitle),
-                    message: AppStrings.text(.importBackupFailureMessage)
+                    message: backupErrorMessage(error)
                 )
             }
         case .failure(let error):
@@ -694,7 +693,7 @@ struct SettingsEditor: View {
             return "Introduza uma palavra-passe para proteger o backup."
         case BackupError.passwordMismatch:
             return "As palavras-passe não coincidem."
-        case BackupError.invalidBackup:
+        case BackupError.invalidBackup, SpendWiseV2BackupError.invalidFormat:
             return AppStrings.text(.importBackupFailureMessage)
         case BackupError.unsupportedVersion:
             return "Este backup pertence a uma versão com uma estrutura de dados diferente e não pode ser restaurado nesta versão da app."
@@ -826,13 +825,6 @@ private struct RecurringSavePresentationOverlay: View {
 
 struct BudgetSettingsView: View {
     @Environment(\.modelContext) private var modelContext
-    private let transactions: [MoneyTransaction] = []
-    private let payments: [ExpensePayment] = []
-    private let paymentHistory: [PaymentHistoryEntry] = []
-    private let exclusions: [RecurrenceExclusion] = []
-    private let creditAccounts: [CreditAccount] = []
-    private let savingAccounts: [SavingAccount] = []
-    @State private var editorRequest: TransactionEditorRequest?
     @State private var v2EditorRequest: V2TransactionEditorRequest?
     @State private var recurringV2ViewModel: RecurringTransactionsV2ViewModel?
     @State private var savePresentation = RecurringSavePresentation()
@@ -852,24 +844,6 @@ struct BudgetSettingsView: View {
 
     private var nextMonth: Date {
         Date().monthStart.nextMonthStart
-    }
-
-    private var recurringExpenses: [MoneyTransaction] {
-        transactions
-            .filter { $0.kind == TransactionKind.expense.rawValue && $0.isRecurring && $0.isVisibleInSettingsList }
-            .sorted { first, second in
-                if first.day != second.day { return first.day < second.day }
-                return first.displayName.localizedCaseInsensitiveCompare(second.displayName) == .orderedAscending
-            }
-    }
-
-    private var recurringIncome: [MoneyTransaction] {
-        transactions
-            .filter { $0.kind == TransactionKind.income.rawValue && $0.isRecurring && $0.isVisibleInSettingsList }
-            .sorted { first, second in
-                if first.day != second.day { return first.day < second.day }
-                return first.title.localizedCaseInsensitiveCompare(second.title) == .orderedAscending
-            }
     }
 
     private var selectedListTitle: String {
@@ -940,17 +914,15 @@ struct BudgetSettingsView: View {
         .background(AppPalette.appBackground)
         .navigationTitle(AppStrings.text(.budgetSettings))
         .navigationBarTitleDisplayMode(.inline)
-        .sheet(item: $editorRequest) { request in
-            TransactionEditor(request: request, onSaved: presentSaveNoticeAfterEditorCloses)
-        }
         .sheet(item: $v2EditorRequest) { request in
-            TransactionEditorV2(request: request) { _ in
-                recurringV2ViewModel?.reload()
+            TransactionEditorV2(request: request) { notice in
+                recurringV2ViewModel?.reload(includeInactive: true)
+                presentSaveNoticeAfterEditorCloses(notice)
             }
         }
         .task {
             let viewModel = RecurringTransactionsV2ViewModel(context: modelContext)
-            viewModel.reload()
+            viewModel.reload(includeInactive: true)
             recurringV2ViewModel = viewModel
         }
         .overlay {
@@ -1013,7 +985,7 @@ struct BudgetSettingsView: View {
             // Keep the progress curtain mounted while SwiftData publishes the
             // recurring changes and the settings list rebuilds its projections.
             try? await Task.sleep(for: .milliseconds(80))
-            editorRequest = nil
+            v2EditorRequest = nil
             try? await Task.sleep(for: .milliseconds(120))
             savePresentation.finish()
         }
@@ -1109,21 +1081,17 @@ struct BudgetSettingsView: View {
         }
     }
 
-    private var recurringBudgetedTotal: Double {
-        if let rows = recurringV2ViewModel?.rows, !rows.isEmpty {
-            return rows
-                .filter { $0.kind == TransactionKind.expense.rawValue && $0.frequency == "monthly" }
-                .reduce(0) { total, row in
-                    total + NSDecimalNumber(decimal: MoneyV2Value(
-                        minorUnits: row.amountMinorUnits,
-                        currencyCode: row.currencyCode,
-                        minorUnitScale: row.minorUnitScale
-                    ).decimalValue).doubleValue
-                }
+    private var recurringBudgetedTotal: Double { monthlyTotal(kind: "expense") }
+    private var recurringIncomeTotal: Double { monthlyTotal(kind: "income") }
+
+    private func monthlyTotal(kind: String) -> Double {
+        let amount = (recurringV2ViewModel?.rows ?? []).filter {
+            $0.status == "active" && $0.kind == kind && $0.frequency == "monthly"
+        }.reduce(Decimal.zero) { total, row in
+            total + MoneyV2Value(minorUnits: row.amountMinorUnits, currencyCode: row.currencyCode,
+                                 minorUnitScale: row.minorUnitScale).decimalValue
         }
-        return recurringExpenses.filter { $0.isRecurrenceEnabled && $0.recurrence == .monthly }.reduce(0) { total, transaction in
-            total + transaction.scheduledAmount(in: Date().monthStart)
-        }
+        return NSDecimalNumber(decimal: amount).doubleValue
     }
 
     private func prepareRecurringBudgetBreakdown() {
@@ -1138,23 +1106,6 @@ struct BudgetSettingsView: View {
                 helpNotice = BackupNotice(title: AppStrings.text(.budgetSettings), message: error.localizedDescription)
             }
             isPreparingRecurringBudgetBreakdown = false
-        }
-    }
-
-    private var recurringIncomeTotal: Double {
-        if let rows = recurringV2ViewModel?.rows, !rows.isEmpty {
-            return rows
-                .filter { $0.kind == TransactionKind.income.rawValue && $0.frequency == "monthly" }
-                .reduce(0) { total, row in
-                    total + NSDecimalNumber(decimal: MoneyV2Value(
-                        minorUnits: row.amountMinorUnits,
-                        currencyCode: row.currencyCode,
-                        minorUnitScale: row.minorUnitScale
-                    ).decimalValue).doubleValue
-                }
-        }
-        return recurringIncome.filter { $0.isRecurrenceEnabled && $0.recurrence == .monthly }.reduce(0) { total, transaction in
-            total + transaction.scheduledAmount(in: Date().monthStart)
         }
     }
 
@@ -1196,47 +1147,20 @@ struct BudgetSettingsView: View {
 
     @ViewBuilder
     private var selectedSettingsList: some View {
-        if let rows = recurringV2ViewModel?.rows, !rows.isEmpty {
-            RecurringTransactionsV2OriginalList(
-                rows: rows.filter {
-                    selectedList == 0
-                        ? $0.kind == TransactionKind.expense.rawValue
-                        : $0.kind == TransactionKind.income.rawValue
-                },
-                emptyTitle: selectedList == 0
-                    ? AppStrings.text(.recurringExpenses)
-                    : AppStrings.text(.recurringIncome),
-                onEdit: { row in
-                    v2EditorRequest = recurringEditorRequest(for: row)
-                },
-                onDeactivate: { row in
-                    recurringV2ViewModel?.deactivate(row.id)
-                }
-            )
-        } else if selectedList == 0 {
-            RecurringList(
-                emptyTitle: AppStrings.text(.recurringExpenses),
-                transactions: recurringExpenses,
-                payments: payments,
-                onEdit: editRecurringTransaction,
-                onSetEnabled: { pendingAction = SettingsListAction(kind: $1 ? .activate : .deactivate, transaction: $0) },
-                onDelete: { pendingAction = SettingsListAction(kind: .delete, transaction: $0) }
-            )
-        } else {
-            RecurringList(
-                emptyTitle: AppStrings.text(.recurringIncome),
-                transactions: recurringIncome,
-                payments: payments,
-                onEdit: editRecurringTransaction,
-                onSetEnabled: { pendingAction = SettingsListAction(kind: $1 ? .activate : .deactivate, transaction: $0) },
-                onDelete: { pendingAction = SettingsListAction(kind: .delete, transaction: $0) }
-            )
-        }
+        RecurringList(emptyTitle: selectedListTitle,
+            transactions: (recurringV2ViewModel?.rows ?? []).filter {
+                $0.kind == (selectedList == 0 ? "expense" : "income")
+                    && ($0.endsAt.map { $0 >= nextMonth } ?? true)
+            },
+            onEdit: editRecurringTransaction,
+            onSetEnabled: { pendingAction = SettingsListAction(kind: $1 ? .activate : .deactivate, transaction: $0) },
+            onDelete: { pendingAction = SettingsListAction(kind: .delete, transaction: $0) })
     }
 
-    private func recurringEditorRequest(for row: RecurringTransactionV2) -> V2TransactionEditorRequest {
+    private func recurringEditorRequest(for row: RecurringTransactionV2, effectiveFrom: Date? = nil) -> V2TransactionEditorRequest {
         V2TransactionEditorRequest(
             recurringTransactionID: row.id,
+            seriesEditStart: effectiveFrom ?? nextMonth,
             mode: row.kind == TransactionKind.income.rawValue ? .salary : .monthlyExpense,
             periodKey: V2PeriodKey(date: row.startsAt, calendar: .current).rawValue,
             title: row.descriptionText,
@@ -1286,33 +1210,24 @@ struct BudgetSettingsView: View {
         }
     }
 
-    private func editRecurringTransaction(_ transaction: MoneyTransaction) {
-        if let editStartMonth = confirmedEditStartMonth(for: transaction) {
-            pendingAction = SettingsListAction(kind: .edit, transaction: transaction, editStartMonth: editStartMonth)
-        } else {
-            editorRequest = TransactionEditorRequest(transaction: transaction, month: nextMonth, editScope: .futureMonths)
-        }
-    }
-
-    private func confirmedEditStartMonth(for transaction: MoneyTransaction) -> Date? {
-        let currentMonth = Date().monthStart
-        guard transaction.kind == TransactionKind.expense.rawValue,
-              transaction.occurs(in: currentMonth, exclusions: exclusions) else {
-            return nil
-        }
-
-        let payment = payments.first {
-            $0.transactionID == transaction.id &&
-            Calendar.current.isDate($0.monthStart, equalTo: currentMonth, toGranularity: .month)
-        }
-        let paidAmount = payment?.amountPaid ?? (payment == nil ? 0 : transaction.amount)
-        if paidAmount <= 0 {
-            return currentMonth
-        }
-        if paidAmount < transaction.amount {
-            return nextMonth
-        }
-        return nil
+    private func editRecurringTransaction(_ series: RecurringTransactionV2) {
+        do {
+            let id = series.id
+            let key = V2PeriodKey(date: .now, calendar: .current).rawValue
+            let occurrences = try modelContext.fetch(FetchDescriptor<MonthlyTransactionV2>(predicate: #Predicate {
+                $0.recurringTransactionID == id && $0.periodKey == key && !$0.isExcluded && !$0.isCancelled
+            }))
+            if series.kind == "expense" && !occurrences.isEmpty {
+                let received = occurrences.reduce(Int64.zero) { $0 + $1.paidOrReceivedAmountMinorUnits }
+                let scheduled = occurrences.reduce(Int64.zero) { $0 + $1.scheduledAmountMinorUnits }
+                if received < scheduled {
+                    pendingAction = SettingsListAction(kind: .edit, transaction: series,
+                        editStartMonth: received == 0 ? Date().monthStart : nextMonth)
+                    return
+                }
+            }
+            v2EditorRequest = recurringEditorRequest(for: series)
+        } catch { helpNotice = BackupNotice(title: selectedListTitle, message: error.localizedDescription) }
     }
 
     private func recurringNavigatorButton(title: String, systemImage: String, index: Int) -> some View {
@@ -1353,43 +1268,13 @@ struct BudgetSettingsView: View {
         }
     }
 
-    private var hasActiveSavings: Bool {
-        savingAccounts.contains { $0.savingStatus == .active }
-    }
-
-    private var hasActiveCredits: Bool {
-        creditAccounts.contains { $0.creditStatus == .active }
-    }
-
-    private var hasQuickSavingsOrCredits: Bool {
-        hasActiveSavings || hasActiveCredits
-    }
-
-    private var recurringSavingActionButton: some View {
-        recurringActionButton(
-            title: SavingsStrings.text(.saving),
-            imageName: "QuickActionPoupanca"
-        ) {
-            openPresetRecurringExpense(title: AppStrings.text(.newRecurringSavingExpense), expenseName: recurringSavingExpenseName)
-        }
-    }
-
-    private var recurringCreditPaymentActionButton: some View {
-        recurringActionButton(
-            title: CreditStrings.text(.credit),
-            imageName: "QuickActionCredito"
-        ) {
-            openPresetRecurringExpense(title: AppStrings.text(.newRecurringCreditPaymentExpense), expenseName: recurringCreditPaymentExpenseName)
-        }
-    }
-
     private var recurringIncomeActionButton: some View {
         recurringActionButton(
             title: AppStrings.text(.recurringIncome),
             imageName: "QuickActionReceita"
         ) {
             selectSettingsList(1)
-            editorRequest = TransactionEditorRequest(mode: .salary, month: Date().monthStart)
+            openNewSeries(income: true)
             showsRecurringActions = false
         }
     }
@@ -1400,7 +1285,7 @@ struct BudgetSettingsView: View {
             imageName: "QuickActionDespesa"
         ) {
             selectSettingsList(0)
-            editorRequest = TransactionEditorRequest(mode: .monthlyExpense, month: Date().monthStart)
+            openNewSeries(income: false)
             showsRecurringActions = false
         }
     }
@@ -1429,54 +1314,25 @@ struct BudgetSettingsView: View {
         .accessibilityLabel(title)
     }
 
-    private var recurringSavingExpenseName: String {
-        ExpenseCategory.savingsAndDebt.names.first { name in
-            let normalizedName = normalizedExpenseName(name)
-            return normalizedName.contains("poup") || normalizedName.contains("saving")
-        } ?? ""
-    }
-
-    private var recurringCreditPaymentExpenseName: String {
-        ExpenseCategory.savingsAndDebt.names.first { name in
-            let normalizedName = normalizedExpenseName(name)
-            return normalizedName.contains("amort") || normalizedName.contains("divida") || normalizedName.contains("debt")
-        } ?? ""
-    }
-
-    private func openPresetRecurringExpense(title: String, expenseName: String) {
-        selectSettingsList(0)
-        editorRequest = TransactionEditorRequest(
-            mode: .monthlyExpense,
-            month: Date().monthStart,
-            titleOverride: title,
-            initialExpenseCategory: .savingsAndDebt,
-            initialExpenseName: expenseName
-        )
-        showsRecurringActions = false
-    }
-
-    private func normalizedExpenseName(_ value: String) -> String {
-        value.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current).lowercased()
+    private func openNewSeries(income: Bool) {
+        let currency = AppPreferences.selectedCurrencyCode
+        v2EditorRequest = V2TransactionEditorRequest(mode: income ? .salary : .monthlyExpense,
+            periodKey: V2PeriodKey(date: .now, calendar: .current).rawValue, title: "", amountMinorUnits: 0,
+            currencyCode: currency.isEmpty ? "EUR" : currency, minorUnitScale: 2, kind: income ? "income" : "expense",
+            scheduledDate: Date().monthStart, frequency: "monthly")
     }
 
     private func perform(_ action: SettingsListAction) {
-        switch action.kind {
-        case .edit:
-            editorRequest = TransactionEditorRequest(transaction: action.transaction, month: action.editStartMonth ?? nextMonth, editScope: .futureMonths)
-        case .delete:
-            action.transaction.recurrenceEndMonthStart = nextMonth
-            payments
-                .filter { $0.transactionID == action.transaction.id && $0.monthStart >= nextMonth }
-                .forEach(modelContext.delete)
-        case .deactivate:
-            action.transaction.recurrenceDisabledFromMonthStart = nextMonth
-        case .activate:
-            action.transaction.recurrenceDisabledFromMonthStart = nil
-            paymentHistory
-                .filter { $0.transactionID == action.transaction.id && $0.monthStart >= nextMonth }
-                .forEach(modelContext.delete)
-        }
-
+        let service = RecurringTransactionServiceV2(context: modelContext)
+        do {
+            switch action.kind {
+            case .edit: v2EditorRequest = recurringEditorRequest(for: action.transaction, effectiveFrom: action.editStartMonth)
+            case .activate: try service.activate(id: action.transaction.id)
+            case .deactivate: try service.deactivate(id: action.transaction.id)
+            case .delete: try service.deleteFuture(id: action.transaction.id)
+            }
+            recurringV2ViewModel?.reload(includeInactive: true)
+        } catch { helpNotice = BackupNotice(title: action.title, message: error.localizedDescription) }
         pendingAction = nil
     }
 }
@@ -1625,7 +1481,7 @@ private struct SettingsListAction: Identifiable {
 
     let id = UUID()
     let kind: Kind
-    let transaction: MoneyTransaction
+    let transaction: RecurringTransactionV2
     var editStartMonth: Date? = nil
 
     private var editsCurrentMonth: Bool {
@@ -2062,6 +1918,12 @@ struct SpendWiseBackup: Codable, Sendable {
             planningItemTypes = []
             planningItems = []
             planningMovements = []
+        }
+    }
+
+    func validateFormat() throws {
+        guard version == Self.currentVersion && structureIdentifier == Self.currentStructureIdentifier else {
+            throw BackupError.unsupportedVersion
         }
     }
 

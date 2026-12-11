@@ -836,110 +836,19 @@ enum ExpenseCategory: String, CaseIterable, Identifiable {
     }
 }
 
-struct TransactionEditorRequest: Identifiable {
-    let id = UUID()
-    let mode: TransactionEditorMode
-    let month: Date
-    let transaction: MoneyTransaction?
-    let editScope: TransactionEditScope
-    let titleOverride: String?
-    let initialExpenseCategory: ExpenseCategory?
-    let initialExpenseName: String?
-    let initialTitle: String?
-    let initialAmount: Double?
-    let initialDate: Date?
-    let initialPaidAmountForEditing: Double?
-    let startsMarkedAsPaid: Bool
-    let initialAccountID: UUID?
-    let initialIncomeDescription: String?
-    let initialLinkedCreditID: UUID?
-    let initialLinkedSavingID: UUID?
-    let initialAutoMarkPaidOnDay: Bool
-    let initialCustomIconBrandName: String?
-    let initialCustomIconBrandDomain: String?
-    let initialCustomIconURL: String?
-    /// Stable V2 occurrence identity for the migration path. The legacy
-    /// transaction remains optional so the original editor can be replaced
-    /// without resolving V2 rows through title/date heuristics.
-    let v2TransactionID: UUID?
-
-    init(
-        mode: TransactionEditorMode,
-        month: Date,
-        transaction: MoneyTransaction? = nil,
-        editScope: TransactionEditScope = .normal,
-        titleOverride: String? = nil,
-        initialExpenseCategory: ExpenseCategory? = nil,
-        initialExpenseName: String? = nil,
-        initialTitle: String? = nil,
-        initialAmount: Double? = nil,
-        initialDate: Date? = nil,
-        initialPaidAmountForEditing: Double? = nil,
-        startsMarkedAsPaid: Bool = false,
-        initialAccountID: UUID? = nil,
-        initialIncomeDescription: String? = nil,
-        initialLinkedCreditID: UUID? = nil,
-        initialLinkedSavingID: UUID? = nil,
-        initialAutoMarkPaidOnDay: Bool = false,
-        initialCustomIconBrandName: String? = nil,
-        initialCustomIconBrandDomain: String? = nil,
-        initialCustomIconURL: String? = nil,
-        v2TransactionID: UUID? = nil
-    ) {
-        self.mode = mode
-        self.month = month
-        self.transaction = transaction
-        self.editScope = editScope
-        self.titleOverride = titleOverride
-        self.initialExpenseCategory = initialExpenseCategory
-        self.initialExpenseName = initialExpenseName
-        self.initialTitle = initialTitle
-        self.initialAmount = initialAmount
-        self.initialDate = initialDate
-        self.initialPaidAmountForEditing = initialPaidAmountForEditing
-        self.startsMarkedAsPaid = startsMarkedAsPaid
-        self.initialAccountID = initialAccountID
-        self.initialIncomeDescription = initialIncomeDescription
-        self.initialLinkedCreditID = initialLinkedCreditID
-        self.initialLinkedSavingID = initialLinkedSavingID
-        self.initialAutoMarkPaidOnDay = initialAutoMarkPaidOnDay
-        self.initialCustomIconBrandName = initialCustomIconBrandName
-        self.initialCustomIconBrandDomain = initialCustomIconBrandDomain
-        self.initialCustomIconURL = initialCustomIconURL
-        self.v2TransactionID = v2TransactionID
-    }
-
-    init(transaction: MoneyTransaction, month: Date, editScope: TransactionEditScope = .normal) {
-        self.mode = transaction.editorMode
-        self.month = month
-        self.transaction = transaction
-        self.editScope = editScope
-        self.titleOverride = nil
-        self.initialExpenseCategory = nil
-        self.initialExpenseName = nil
-        self.initialTitle = nil
-        self.initialAmount = nil
-        self.initialDate = nil
-        self.initialPaidAmountForEditing = nil
-        self.startsMarkedAsPaid = false
-        self.initialAccountID = transaction.accountID
-        self.initialIncomeDescription = transaction.incomeDescription
-        self.initialLinkedCreditID = transaction.linkedCreditID
-        self.initialLinkedSavingID = transaction.linkedSavingID
-        self.initialAutoMarkPaidOnDay = transaction.autoMarkPaidOnDay
-        self.initialCustomIconBrandName = transaction.customIconBrandName
-        self.initialCustomIconBrandDomain = transaction.customIconBrandDomain
-        self.initialCustomIconURL = transaction.customIconURL
-        self.v2TransactionID = nil
-    }
-}
-
-/// Request used by the V2-only editor path. It intentionally contains no
-/// legacy SwiftData entity, so it remains valid when the production schema no
-/// longer registers V1 models.
 struct V2TransactionEditorRequest: Identifiable, Equatable {
     let id: UUID
+    let titleOverride: String?
+    let startsMarkedAsPaid: Bool
+    var month: Date { scheduledDate.monthStart }
+    var isEditing: Bool { transactionID != nil || recurringTransactionID != nil }
+    var isEditingSeries: Bool { transactionID == nil && recurringTransactionID != nil }
+    func amount(_ units: Int64) -> Double {
+        NSDecimalNumber(decimal: MoneyV2Value(minorUnits: units, currencyCode: currencyCode,
+                                               minorUnitScale: minorUnitScale).decimalValue).doubleValue
+    }
     let transactionID: UUID?
+    let seriesEditStart: Date?
     let recurringTransactionID: UUID?
     let mode: TransactionEditorMode
     let periodKey: Int
@@ -968,8 +877,11 @@ struct V2TransactionEditorRequest: Identifiable, Equatable {
     let endsAt: Date?
 
     init(
+        titleOverride: String? = nil,
+        startsMarkedAsPaid: Bool = false,
         transactionID: UUID? = nil,
         recurringTransactionID: UUID? = nil,
+        seriesEditStart: Date? = nil,
         mode: TransactionEditorMode,
         periodKey: Int,
         title: String,
@@ -997,8 +909,11 @@ struct V2TransactionEditorRequest: Identifiable, Equatable {
         endsAt: Date? = nil
     ) {
         self.id = transactionID ?? UUID()
+        self.titleOverride = titleOverride
+        self.startsMarkedAsPaid = startsMarkedAsPaid
         self.transactionID = transactionID
         self.recurringTransactionID = recurringTransactionID
+        self.seriesEditStart = seriesEditStart
         self.mode = mode
         self.periodKey = periodKey
         self.title = title

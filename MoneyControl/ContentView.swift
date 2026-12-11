@@ -572,7 +572,7 @@ struct ContentView: View {
     @State private var selectedAnalyticsCreditDetail: CreditAccount?
     @State private var analyticsExpenseDetailRequest: AnalyticsExpenseDetailRequest?
     @State private var lightweightEvolutionTable: LightweightEvolutionTable = .empty
-    @State private var lightweightEvolutionSignatureSnapshot = ""
+    @State private var chartRevision: Int?
     @State private var isLightweightEvolutionLoading = false
     @State private var expandedLightweightEvolutionMarkerID: Date?
     @State private var selectedAdviceIndex = 0
@@ -709,9 +709,6 @@ struct ContentView: View {
             return managementActivePlanningCount == 1 ? "Active" : "Active"
         }
     }
-    private var primarySpendAccount: SpendAccount? {
-        spendAccounts.first(where: \.isPrimary) ?? spendAccounts.first
-    }
     private var totalSpendAccountsBalance: Double {
         if let rows = managementAccountsV2ViewModel?.rows, !rows.isEmpty,
            let first = rows.first {
@@ -725,10 +722,12 @@ struct ContentView: View {
         return 0
     }
     private var primarySpendAccountBalance: Double? {
-        primarySpendAccount?.balance(with: accountMovements)
+        guard let rows = managementAccountsV2ViewModel?.rows,
+              let account = rows.first(where: \.isPrimary) ?? rows.first else { return nil }
+        return NSDecimalNumber(decimal: account.balance.decimalValue).doubleValue
     }
     private var hasMultipleSpendAccounts: Bool {
-        spendAccounts.count > 1
+        (managementAccountsV2ViewModel?.rows.count ?? 0) > 1
     }
     private var selectedMonthShowsCurrentDay: Bool {
         Calendar.current.isDate(selectedMonth, equalTo: Date(), toGranularity: .month)
@@ -933,9 +932,9 @@ struct ContentView: View {
         accountSummary.paidExpensesUntilToday
     }
 
-    private var inAccount: Double { primarySpendAccountBalance ?? accountSummary.availableBalance }
+    private var inAccount: Double { primarySpendAccountBalance ?? 0 }
     private var totalAvailableBalance: Double {
-        spendAccounts.isEmpty ? accountSummary.availableBalance : totalSpendAccountsBalance
+        totalSpendAccountsBalance
     }
     private var currentSpendableBalance: Double {
         totalAvailableBalance - futureBudgetReservationTotal
@@ -1481,6 +1480,9 @@ struct ContentView: View {
             let viewModel = AnalyticsV2ViewModel(context: modelContext)
             viewModel.reload()
             analyticsV2ViewModel = viewModel
+        }
+        .onChange(of: analyticsV2ViewModel?.revision) {
+            lightweightEvolutionTable = .empty
         }
         .task(id: auditHistoryRefreshSignature) {
             do {
@@ -2952,76 +2954,12 @@ struct ContentView: View {
         return "Património atual: \(analyticsNetWorthTotal.currencyText)\nPatrimónio do mês anterior: \(previousTotal.currencyText)\nDiferença: \(difference.currencyText)\nPercentagem: \(difference.currencyText) ÷ \(abs(previousTotal).currencyText) = \(percentageText(abs(ratio), total: 1))"
     }
 
-    private var lightweightEvolutionSignature: String {
-        let transactionSignature = transactions
-            .map { transaction in
-                [
-                    transaction.id.uuidString,
-                    transaction.title,
-                    transaction.displayName,
-                    transaction.kind,
-                    "\(transaction.day)",
-                    "\(transaction.amount)",
-                    transaction.monthStart.ISO8601Format(),
-                    transaction.recurrenceType ?? "",
-                    "\(transaction.recurrenceMonth)",
-                    transaction.recurrenceEndMonthStart?.ISO8601Format() ?? "",
-                    transaction.budgetAllocationType ?? "",
-                    transaction.budgetMonthStart?.ISO8601Format() ?? ""
-                ].joined(separator: "|")
-            }
-            .sorted()
-            .joined(separator: ";")
-        let paymentSignature = payments
-            .map { "\($0.transactionID.uuidString)|\($0.monthStart.ISO8601Format())|\($0.occurrenceDay ?? -1)|\($0.amountPaid ?? -1)" }
-            .sorted()
-            .joined(separator: ";")
-        let exclusionSignature = exclusions
-            .map { "\($0.transactionID.uuidString)|\($0.monthStart.ISO8601Format())|\($0.occurrenceDay ?? -1)" }
-            .sorted()
-            .joined(separator: ";")
-        let savingSignature = savingAccounts
-            .map { "\($0.id.uuidString)|\($0.name)|\($0.initialAmount)|\($0.createdAt.ISO8601Format())|\($0.status)" }
-            .sorted()
-            .joined(separator: ";")
-        let savingMovementSignature = savingMovements
-            .map { "\($0.id.uuidString)|\($0.savingID.uuidString)|\($0.date.ISO8601Format())|\($0.type)|\($0.amount)" }
-            .sorted()
-            .joined(separator: ";")
-        let creditSignature = creditAccounts
-            .map { "\($0.id.uuidString)|\($0.name)|\($0.initialDebt)|\($0.createdAt.ISO8601Format())|\($0.status)" }
-            .sorted()
-            .joined(separator: ";")
-        let creditMovementSignature = creditMovements
-            .map { "\($0.id.uuidString)|\($0.creditID.uuidString)|\($0.date.ISO8601Format())|\($0.type)|\($0.amount)" }
-            .sorted()
-            .joined(separator: ";")
-
-        return [
-            transactionSignature,
-            paymentSignature,
-            exclusionSignature,
-            savingSignature,
-            savingMovementSignature,
-            creditSignature,
-            creditMovementSignature
-        ].joined(separator: "#")
-    }
-
-    private func refreshLightweightEvolutionTableIfNeeded() {
-        let signature = lightweightEvolutionSignature
-        guard lightweightEvolutionSignatureSnapshot != signature || lightweightEvolutionTable.balance.isEmpty else { return }
-
-        lightweightEvolutionTable = buildLightweightEvolutionTable()
-        lightweightEvolutionSignatureSnapshot = signature
-    }
-
     private func scheduleLightweightEvolutionTableRefreshIfNeeded() {
         guard !isLightweightEvolutionLoading else { return }
-        let signature = lightweightEvolutionSignature
-        if lightweightEvolutionSignatureSnapshot != signature {
+        guard let revision = analyticsV2ViewModel?.revision else { return }
+        if chartRevision != revision {
             lightweightEvolutionTable = .empty
-            lightweightEvolutionSignatureSnapshot = signature
+            chartRevision = revision
         }
 
         let kind = selectedLightweightEvolutionKind
@@ -3031,10 +2969,11 @@ struct ContentView: View {
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 80_000_000)
             let points = await buildLightweightEvolutionPoints(for: kind)
-            lightweightEvolutionTable = lightweightEvolutionTable.replacing(points, for: kind)
             isLightweightEvolutionLoading = false
-
-            if lightweightEvolutionTable.points(for: selectedLightweightEvolutionKind).isEmpty {
+            if analyticsV2ViewModel?.revision == revision {
+                lightweightEvolutionTable = lightweightEvolutionTable.replacing(points, for: kind)
+            }
+            if selectedLightweightEvolutionKind != kind || analyticsV2ViewModel?.revision != revision {
                 scheduleLightweightEvolutionTableRefreshIfNeeded()
             }
         }
@@ -3049,49 +2988,14 @@ struct ContentView: View {
         }
     }
 
-    private func buildLightweightEvolutionTable() -> LightweightEvolutionTable {
-        LightweightEvolutionTable(
-            balance: lightweightEvolutionTable.balance,
-            savings: lightweightEvolutionPoints(for: .savings),
-            credits: lightweightEvolutionPoints(for: .credits)
-        )
-    }
-
     private func currentLightweightEvolutionValue(for kind: LightweightEvolutionKind) -> Double {
         switch kind {
         case .balance:
-            inAccount
+            analyticsCurrentAccountBalance
         case .savings:
             analyticsSavingsTotal
         case .credits:
             analyticsCreditDebtTotal
-        }
-    }
-
-    private func lightweightEvolutionPoints(for kind: LightweightEvolutionKind) -> [LightweightEvolutionPoint] {
-        let today = Calendar.current.startOfDay(for: Date())
-
-        return (-60...90).compactMap { offset in
-            guard let day = Calendar.current.date(byAdding: .day, value: offset, to: today) else { return nil }
-            let value: Double
-
-            switch kind {
-            case .balance:
-                value = projectedAccountBalance(until: day)
-            case .savings:
-                value = savingsBalance(until: day)
-            case .credits:
-                value = creditDebt(until: day)
-            }
-
-            let marker = lightweightEvolutionPreparedMarker(on: day, kind: kind)
-            return LightweightEvolutionPoint(
-                month: day,
-                value: value,
-                markerTitle: marker?.title,
-                markerIcon: marker?.icon,
-                markerTint: marker?.tint
-            )
         }
     }
 
@@ -3125,86 +3029,24 @@ struct ContentView: View {
     private func lightweightBalanceEvolutionPoints() async -> [LightweightEvolutionPoint] {
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: Date())
-        var valuesByDay = [Date: Double]()
-        valuesByDay[today] = inAccount
-
-        var futureBalance = inAccount
-        for offset in 1...90 {
-            guard let day = calendar.date(byAdding: .day, value: offset, to: today) else { continue }
-            futureBalance += lightweightAccountBalanceEffect(on: day)
-            valuesByDay[day] = futureBalance
-
-            if offset.isMultiple(of: 10) {
-                await Task.yield()
-            }
-        }
-
-        var pastBalance = inAccount
-        for offset in stride(from: -1, through: -60, by: -1) {
-            guard let day = calendar.date(byAdding: .day, value: offset, to: today),
-                  let nextDay = calendar.date(byAdding: .day, value: 1, to: day)
-            else { continue }
-
-            pastBalance -= lightweightAccountBalanceEffect(on: nextDay)
-            valuesByDay[day] = pastBalance
-
-            if abs(offset).isMultiple(of: 10) {
-                await Task.yield()
-            }
-        }
-
+        guard let start = calendar.date(byAdding: .day, value: -60, to: today),
+              let end = calendar.date(byAdding: .day, value: 90, to: today),
+              let analyticsV2ViewModel, let snapshot = analyticsV2ViewModel.snapshot,
+              let changes = try? analyticsV2ViewModel.dailyCashChanges(from: start, through: end, today: today)
+        else { return [] }
+        var balance = MoneyV2Value(minorUnits: snapshot.currentAccountMinorUnits, currencyCode: snapshot.currencyCode,
+                                   minorUnitScale: snapshot.minorUnitScale).decimalValue
+        for (day, change) in changes where day > start && day <= today { balance -= change.amount }
         return (-60...90).compactMap { offset in
-            guard let day = calendar.date(byAdding: .day, value: offset, to: today),
-                  let value = valuesByDay[day]
-            else { return nil }
-
-            let marker = lightweightEvolutionPreparedMarker(on: day, kind: .balance)
-            return LightweightEvolutionPoint(
-                month: day,
-                value: value,
-                markerTitle: marker?.title,
-                markerIcon: marker?.icon,
-                markerTint: marker?.tint
-            )
+            guard let day = calendar.date(byAdding: .day, value: offset, to: today) else { return nil }
+            let change = changes[day]
+            if day > start { balance += change?.amount ?? 0 }
+            let title = change?.markerTitle
+            let income = change?.markerIsIncome == true
+            return LightweightEvolutionPoint(month: day, value: NSDecimalNumber(decimal: balance).doubleValue,
+                markerTitle: title, markerIcon: title.map { income ? "banknote" : ExpenseTypeIcon.name(for: $0) },
+                markerTint: title.map { _ in income ? AppPalette.savings : AppPalette.primary })
         }
-    }
-
-    private func lightweightAccountBalanceEffect(on day: Date) -> Double {
-        let calendar = Calendar.current
-        let targetDay = calendar.startOfDay(for: day)
-        let month = targetDay.monthStart
-        let dayNumber = calendar.component(.day, from: targetDay)
-        let today = calendar.startOfDay(for: Date())
-        var total = 0.0
-
-        for transaction in calculator.visibleTransactions(in: month) {
-            let occurrenceDays = transaction.occurrenceDays(in: month, exclusions: exclusions)
-            guard occurrenceDays.contains(dayNumber) else { continue }
-
-            let occurrenceDay = transaction.recurrence == .weekly ? dayNumber : nil
-            if transaction.kind == TransactionKind.income.rawValue {
-                let scheduledAmount = transaction.scheduledAmount(in: month, occurrenceDay: occurrenceDay)
-                guard scheduledAmount.isFinite else { continue }
-                total += scheduledAmount
-            } else if targetDay <= today {
-                let paidAmount = calculator.paidAmount(for: transaction, in: month, occurrenceDay: occurrenceDay)
-                guard paidAmount.isFinite else { continue }
-                total -= paidAmount
-            } else {
-                let scheduledAmount = transaction.scheduledAmount(in: month, occurrenceDay: occurrenceDay)
-                guard scheduledAmount.isFinite else { continue }
-                total -= scheduledAmount
-            }
-        }
-
-        return total
-    }
-
-    private func projectedAccountBalance(until date: Date) -> Double {
-        // Use the persisted V2 period closing aggregate. Missing periods are
-        // intentionally left without a legacy reconstruction.
-        return analyticsV2ViewModel?.closingBalance(for: date)
-            ?? analyticsCurrentAccountBalance
     }
 
     private func savingsBalance(until date: Date) -> Double {
@@ -3233,54 +3075,6 @@ struct ContentView: View {
                 markerTint: point.markerTint
             )
         }
-    }
-
-    private func lightweightEvolutionPreparedMarker(on day: Date, kind: LightweightEvolutionKind) -> (title: String, icon: String, tint: Color)? {
-        guard kind == .balance else { return nil }
-
-        let calendar = Calendar.current
-        let targetDay = calendar.startOfDay(for: day)
-        let dayNumber = calendar.component(.day, from: targetDay)
-        let today = calendar.startOfDay(for: Date())
-        var selectedTitle = ""
-        var selectedIcon = "banknote"
-        var selectedTint = AppPalette.savings
-        var selectedAmount = 0.0
-        let minimumMarkerAmount = 100.0
-
-        for transaction in calculator.visibleTransactions(in: targetDay.monthStart) {
-            guard !transaction.isWholeMonthExpense else { continue }
-
-            let occurrenceDays = transaction.occurrenceDays(in: targetDay.monthStart, exclusions: exclusions)
-            guard occurrenceDays.contains(dayNumber) else { continue }
-
-            let occurrenceDay = transaction.recurrence == .weekly ? dayNumber : nil
-            let title = transaction.displayName.isEmpty ? transaction.title : transaction.displayName
-            let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-            let amount: Double
-
-            if transaction.kind == TransactionKind.expense.rawValue && targetDay <= today {
-                amount = abs(calculator.paidAmount(for: transaction, in: targetDay.monthStart, occurrenceDay: occurrenceDay))
-            } else {
-                amount = abs(transaction.scheduledAmount(in: targetDay.monthStart, occurrenceDay: occurrenceDay))
-            }
-
-            guard !cleanTitle.isEmpty, amount >= minimumMarkerAmount, amount > selectedAmount else { continue }
-
-            if transaction.kind == TransactionKind.income.rawValue {
-                selectedTitle = cleanTitle
-                selectedIcon = "banknote"
-                selectedTint = AppPalette.savings
-            } else {
-                selectedTitle = cleanTitle
-                selectedIcon = ExpenseTypeIcon.name(for: cleanTitle)
-                selectedTint = AppPalette.primary
-            }
-
-            selectedAmount = amount
-        }
-
-        return selectedAmount > 0 ? (selectedTitle, selectedIcon, selectedTint) : nil
     }
 
     private func displayedLightweightEvolutionValue(_ value: Double, for kind: LightweightEvolutionKind) -> String {
@@ -3962,6 +3756,8 @@ struct ContentView: View {
         ).minorUnits
         let period = V2PeriodKey(date: transactionDate, calendar: .current)
         v2TransactionEditorRequest = V2TransactionEditorRequest(
+            titleOverride: "Despesa por fatura",
+            startsMarkedAsPaid: true,
             mode: .expense,
             periodKey: period.rawValue,
             title: result.title,
@@ -3969,7 +3765,8 @@ struct ContentView: View {
             currencyCode: currencyCode,
             minorUnitScale: 2,
             kind: "expense",
-            category: result.expenseName,
+            category: result.category.rawValue,
+            expenseName: result.expenseName,
             scheduledDate: transactionDate,
             accountID: currentAccountV2ViewModel?.presentation?.accounts.first?.id
         )

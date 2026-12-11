@@ -74,6 +74,15 @@ struct DatabaseV2TransactionServiceTests {
             try service.update(transactionID: row.id, description: "Vencimento", amountMinorUnits: amount,
                                kind: "income", category: nil, scheduledDate: date, accountID: account.id)
         }
+        let analytics = AnalyticsV2ViewModel(context: context)
+        analytics.reload()
+        let posted = try analytics.dailyCashChanges(from: today, through: future, today: today)
+        #expect(posted[today]?.amount == 100)
+        #expect(posted[today]?.markerTitle == "Vencimento")
+        let firstPosting = try #require(context.fetch(FetchDescriptor<AccountMovementV2>()).first)
+        let firstPostingID = firstPosting.persistentModelID
+        try edit(10_000, today.addingTimeInterval(60))
+        #expect(try context.fetch(FetchDescriptor<AccountMovementV2>()).first?.persistentModelID == firstPostingID)
         try edit(8_000, today)
         #expect(account.currentBalanceMinorUnits == 8_500)
         try edit(12_500, today)
@@ -82,6 +91,9 @@ struct DatabaseV2TransactionServiceTests {
         #expect(row.status == "projected")
         #expect(row.periodKey == V2PeriodKey(date: future, calendar: calendar).rawValue)
         #expect(account.currentBalanceMinorUnits == 500)
+        let projected = try analytics.dailyCashChanges(from: today, through: future, today: today)
+        #expect(projected[today] == nil)
+        #expect(projected[future]?.amount == 125)
         let automatic = AutomaticPaymentServiceV2(context: context)
         #expect(try automatic.settleDueTransactions(now: today) == 0)
         #expect(try automatic.settleDueTransactions(now: future) == 1)

@@ -35,7 +35,7 @@ final class SpendWiseV2BackupService {
             record("period", ["id": $0.id.uuidString, "periodKey": "\($0.periodKey)", "year": "\($0.year)", "month": "\($0.month)", "state": $0.state, "createdAt": date($0.createdAt), "updatedAt": date($0.updatedAt)])
         }
         records += try context.fetch(FetchDescriptor<RecurringTransactionV2>()).map {
-            record("recurring", ["id": $0.id.uuidString, "stableIdentity": $0.stableIdentity, "revisionID": $0.revisionID, "startsAt": date($0.startsAt), "endsAt": $0.endsAt.map(date) ?? "", "frequency": $0.frequency, "occurrenceDay": $0.occurrenceDay.map(String.init) ?? "", "occurrenceWeekday": $0.occurrenceWeekday.map(String.init) ?? "", "description": $0.descriptionText, "amount": "\($0.amountMinorUnits)", "currency": $0.currencyCode, "scale": "\($0.minorUnitScale)", "kind": $0.kind, "category": $0.category ?? "", "incomeDescription": $0.incomeDescription ?? "", "creditID": $0.linkedCreditID?.uuidString ?? "", "savingID": $0.linkedSavingID?.uuidString ?? "", "autoMark": String($0.autoMarkPaidOnDay), "brand": $0.customIconBrandName ?? "", "domain": $0.customIconBrandDomain ?? "", "url": $0.customIconURL ?? "", "expenseName": $0.expenseName ?? "", "accountID": $0.accountID?.uuidString ?? "", "status": $0.status, "budgetPeriodKey": $0.budgetPeriodRule ?? "", "automatic": "\($0.isAutomatic)", "createdAt": date($0.createdAt), "updatedAt": date($0.updatedAt)])
+            record("recurring", ["resumePeriodKey": $0.resumePeriodKey.map(String.init) ?? "", "id": $0.id.uuidString, "stableIdentity": $0.stableIdentity, "revisionID": $0.revisionID, "startsAt": date($0.startsAt), "endsAt": $0.endsAt.map(date) ?? "", "frequency": $0.frequency, "occurrenceDay": $0.occurrenceDay.map(String.init) ?? "", "occurrenceWeekday": $0.occurrenceWeekday.map(String.init) ?? "", "description": $0.descriptionText, "amount": "\($0.amountMinorUnits)", "currency": $0.currencyCode, "scale": "\($0.minorUnitScale)", "kind": $0.kind, "category": $0.category ?? "", "incomeDescription": $0.incomeDescription ?? "", "creditID": $0.linkedCreditID?.uuidString ?? "", "savingID": $0.linkedSavingID?.uuidString ?? "", "autoMark": String($0.autoMarkPaidOnDay), "brand": $0.customIconBrandName ?? "", "domain": $0.customIconBrandDomain ?? "", "url": $0.customIconURL ?? "", "expenseName": $0.expenseName ?? "", "accountID": $0.accountID?.uuidString ?? "", "status": $0.status, "budgetPeriodKey": $0.budgetPeriodRule ?? "", "automatic": "\($0.isAutomatic)", "createdAt": date($0.createdAt), "updatedAt": date($0.updatedAt)])
         }
         records += try context.fetch(FetchDescriptor<MonthlyTransactionV2>()).map {
             record("transaction", ["occurrenceIdentity": $0.occurrenceIdentity, "id": $0.id.uuidString, "periodID": $0.periodID.uuidString, "periodKey": "\($0.periodKey)", "recurringID": $0.recurringTransactionID?.uuidString ?? "", "occurrenceKey": $0.occurrenceKey, "revisionID": $0.revisionID ?? "", "scheduledDate": date($0.scheduledDate), "description": $0.descriptionText, "scheduledAmount": "\($0.scheduledAmountMinorUnits)", "paidAmount": "\($0.paidOrReceivedAmountMinorUnits)", "currency": $0.currencyCode, "kind": $0.kind, "status": $0.status, "category": $0.category ?? "", "incomeDescription": $0.incomeDescription ?? "", "creditID": $0.linkedCreditID?.uuidString ?? "", "savingID": $0.linkedSavingID?.uuidString ?? "", "autoMark": String($0.autoMarkPaidOnDay), "brand": $0.customIconBrandName ?? "", "domain": $0.customIconBrandDomain ?? "", "url": $0.customIconURL ?? "", "expenseName": $0.expenseName ?? "", "accountID": $0.accountID?.uuidString ?? "", "budgetPeriodKey": $0.budgetPeriodKey.map(String.init) ?? "", "operationID": $0.operationID ?? "", "modified": "\($0.isIndividuallyModified)", "excluded": "\($0.isExcluded)", "cancelled": "\($0.isCancelled)", "automatic": "\($0.isAutomatic)", "createdAt": date($0.createdAt), "updatedAt": date($0.updatedAt)])
@@ -115,7 +115,8 @@ final class SpendWiseV2BackupService {
             return .v2
         }
 
-        if (try? decoder.decode(SpendWiseBackup.self, from: data)) != nil {
+        if let backup = try? decoder.decode(SpendWiseBackup.self, from: data) {
+            try backup.validateFormat()
             return .v1Legacy
         }
 
@@ -246,6 +247,7 @@ final class SpendWiseV2BackupService {
             context.insert(period)
         case "recurring":
             let recurring = RecurringTransactionV2(stableIdentity: f["stableIdentity"] ?? "", revisionID: f["revisionID"] ?? "", startsAt: date(f, "startsAt"), endsAt: optionalDate(f, "endsAt"), frequency: f["frequency"] ?? "monthly", occurrenceDay: optionalInt(f, "occurrenceDay"), occurrenceWeekday: optionalInt(f, "occurrenceWeekday"), descriptionText: f["description"] ?? "", amountMinorUnits: int64(f, "amount"), currencyCode: f["currency"] ?? "EUR", minorUnitScale: int(f, "scale"), kind: f["kind"] ?? "expense", category: emptyNil(f["category"]), expenseName: emptyNil(f["expenseName"]), accountID: optionalUUID(f, "accountID"), status: f["status"] ?? "active", budgetPeriodRule: emptyNil(f["budgetPeriodKey"]), isAutomatic: bool(f, "automatic"), now: date(f, "createdAt"))
+            recurring.resumePeriodKey = optionalInt(f, "resumePeriodKey")
             recurring.incomeDescription = emptyNil(f["incomeDescription"])
             recurring.linkedCreditID = optionalUUID(f, "creditID")
             recurring.linkedSavingID = optionalUUID(f, "savingID")
@@ -350,6 +352,7 @@ final class SpendWiseV2BackupService {
     }
 
     func importLegacyData(_ source: SpendWiseBackup) throws {
+        try source.validateFormat()
         try source.validateIntegrity()
         try deleteAll()
 
@@ -373,6 +376,7 @@ final class SpendWiseV2BackupService {
             context.insert(model)
         }
 
+        var paused: [(series: RecurringTransactionV2, originalEnd: Date?)] = []
         for legacy in source.transactions {
             let snapshot = LegacyTransactionSnapshot(
                 id: legacy.id,
@@ -470,6 +474,9 @@ final class SpendWiseV2BackupService {
                     isAutomatic: legacy.autoMarkPaidOnDay ?? false
                 )
                 model.id = legacy.id
+                if legacy.recurrenceDisabledFromMonthStart != nil {
+                    paused.append((model, legacy.recurrenceEndMonthStart?.monthStart.addingTimeInterval(-1)))
+                }
                 context.insert(model)
             }
         }
@@ -477,6 +484,10 @@ final class SpendWiseV2BackupService {
         try RecurrenceGenerationServiceV2(context: context, calendar: calendar)
             .ensureCurrentWindow(persist: false, startingAt: source.transactions
                 .filter { $0.repeatsEveryMonth || $0.recurrenceType != nil }.map(\.monthStart).min())
+        for (series, originalEnd) in paused {
+            series.status = "inactive"
+            series.endsAt = originalEnd
+        }
 
         let rows = try context.fetch(FetchDescriptor<MonthlyTransactionV2>(
             sortBy: [SortDescriptor(\.scheduledDate)]

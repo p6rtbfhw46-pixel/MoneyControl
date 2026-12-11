@@ -30,6 +30,7 @@ final class RecurringTransactionV2 {
     @Attribute(.unique) var id: UUID
     var stableIdentity: String
     var revisionID: String
+    var resumePeriodKey: Int?
     var startsAt: Date
     var endsAt: Date?
     var frequency: String

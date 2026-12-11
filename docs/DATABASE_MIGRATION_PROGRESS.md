@@ -1758,3 +1758,7 @@ A aplicação desta branch abre o contentor V2. A integração da antiga worktre
 Foram corrigidos o restauro de pagamentos agregados, a conciliação de créditos já presentes no extrato, a edição e remoção de receitas recebidas e a reversão dos efeitos associados à conta e à poupança. Os testes abrangem a passagem da véspera para o dia 10 e a mudança da conta de destino. O relatório DATABASE_VALIDATION_REPORT.md contém medições SQLite e ensaios de interface até 500.000 transações.
 
 A compilação Release para o simulador passou. A suite de lançamento no iPad Pro de 11 polegadas passou nas quatro configurações do XCTest. A comparação visual de todos os estados com a main e a remoção dos adaptadores antigos da apresentação continuam abertas.
+
+## Restauro e ciclo das séries
+
+O restauro reconstrói o estado das séries pausadas e rejeita identificadores de estrutura desconhecidos antes da substituição dos dados. A reativação preserva os meses interrompidos mesmo após exportar e reimportar. A edição das ocorrências no formulário original usa o identificador V2, e o teste de iPhone confirma a correção do saldo no ecrã após editar e apagar o vencimento restaurado.

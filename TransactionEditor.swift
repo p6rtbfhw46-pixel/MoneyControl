@@ -86,7 +86,6 @@ private struct SavingProgressCurtain: View {
 
 struct TransactionEditor: View {
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.modelContext) private var modelContext
     @Query(filter: #Predicate<CreditAccountV2> { $0.status == "active" }, sort: \CreditAccountV2.name)
     private var activeCreditAccounts: [CreditAccountV2]
     @Query(filter: #Predicate<SavingAccountV2> { $0.status == "active" }, sort: \SavingAccountV2.name)
@@ -94,9 +93,9 @@ struct TransactionEditor: View {
     @Query(sort: \SpendAccountV2.name) private var spendAccounts: [SpendAccountV2]
     @AppStorage(AppPreferences.selectedCurrencyCodeKey) private var selectedCurrencyCode = ""
 
-    let request: TransactionEditorRequest
+    let request: V2TransactionEditorRequest
     let onSaved: (SaveResultNotice) -> Void
-    let onV2Save: ((V2TransactionEditorDraft) throws -> Void)?
+    let onV2Save: (V2TransactionEditorDraft) throws -> Void
 
     @State private var title = ""
     @State private var selectedIncomeType: TransactionIncomeType = .salary
@@ -141,9 +140,9 @@ struct TransactionEditor: View {
     @State private var isSaving = false
 
     init(
-        request: TransactionEditorRequest,
+        request: V2TransactionEditorRequest,
         onSaved: @escaping (SaveResultNotice) -> Void = { _ in },
-        onV2Save: ((V2TransactionEditorDraft) throws -> Void)? = nil
+        onV2Save: @escaping (V2TransactionEditorDraft) throws -> Void
     ) {
         self.request = request
         self.onSaved = onSaved
@@ -151,7 +150,6 @@ struct TransactionEditor: View {
     }
 
     private var mode: TransactionEditorMode { request.mode }
-    private var editedTransaction: MoneyTransaction? { request.transaction }
     private var pickerMonth: Date { Date.monthStart(forMonthNumber: recurrenceMonth) }
     private var endYearRange: [Int] {
         let currentYear = Calendar.current.component(.year, from: Date())
@@ -161,10 +159,10 @@ struct TransactionEditor: View {
         Date.monthStart(month: endMonth, year: endYear)
     }
     private var isSingleMonthRecurringEdit: Bool {
-        request.editScope == .singleMonth && editedTransaction?.isRecurring == true
+        request.transactionID != nil && request.recurringTransactionID != nil
     }
     private var canMarkExpenseAsPaid: Bool {
-        mode == .expense && editedTransaction == nil
+        mode == .expense && !request.isEditing
     }
     private var shouldShowCreditPicker: Bool {
         mode.needsExpenseClassification
@@ -190,7 +188,7 @@ struct TransactionEditor: View {
         spendAccounts.first(where: \.isPrimary)?.id ?? spendAccounts.first?.id
     }
     private var resolvedSpendAccountID: UUID? {
-        validSpendAccountID(selectedAccountID) ?? request.initialAccountID ?? defaultSpendAccountID
+        validSpendAccountID(selectedAccountID) ?? request.accountID ?? defaultSpendAccountID
     }
     private var shouldShowAccountPicker: Bool {
         !orderedSpendAccounts.isEmpty && (mode.needsExpenseClassification || isIncomeMode)
@@ -211,23 +209,20 @@ struct TransactionEditor: View {
     }
     private var paidAmountForEditedMonth: Double {
         guard mode.needsExpenseClassification else { return 0 }
-        if let initialPaidAmountForEditing = request.initialPaidAmountForEditing {
-            return initialPaidAmountForEditing
-        }
-        return 0
+        return request.amount(request.paidAmountMinorUnits)
     }
     private var isEditedExpenseFullyPaid: Bool {
-        guard mode.needsExpenseClassification, let editedTransaction else { return false }
-        return paidAmountForEditedMonth >= editedTransaction.amount
+        guard mode.needsExpenseClassification, request.isEditing else { return false }
+        return paidAmountForEditedMonth >= request.amount(request.amountMinorUnits)
     }
     private var canCloseBudgetWithConsumedValue: Bool {
         guard mode.needsExpenseClassification,
-              editedTransaction != nil,
+              request.isEditing,
               paidAmountForEditedMonth > 0,
               paidAmountForEditedMonth < amountValue
         else { return false }
 
-        return request.editScope == .normal || request.editScope == .singleMonth
+        return request.transactionID != nil
     }
     private var closeBudgetConfirmationMessage: String {
         let isPortuguese = AppStrings.currentLanguage == .portuguese
@@ -238,15 +233,15 @@ struct TransactionEditor: View {
         return "This budget will be edited only for this entry. The budgeted value was \(amountValue.currencyText) and will become \(paidAmountForEditedMonth.currencyText), which is already paid. After this, the budget is closed as paid."
     }
     private var canMoveEditedExpenseDate: Bool {
-        mode.needsExpenseClassification && editedTransaction != nil && (mode == .expense || request.editScope == .singleMonth)
+        mode.needsExpenseClassification && request.isEditing && (mode == .expense || isSingleMonthRecurringEdit)
     }
     private var isIncomeMode: Bool {
         mode == .income || mode == .salary
     }
     private var isPresetSavingExpenseRequest: Bool {
         guard mode.needsExpenseClassification,
-              request.initialExpenseCategory == .savingsAndDebt,
-              let initialExpenseName = request.initialExpenseName
+              request.category == ExpenseCategory.savingsAndDebt.rawValue,
+              let initialExpenseName = request.expenseName
         else { return false }
 
         let normalizedName = initialExpenseName
@@ -1252,7 +1247,7 @@ struct TransactionEditor: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                Text(request.titleOverride ?? mode.navigationTitle(isEditing: editedTransaction != nil))
+                Text(request.titleOverride ?? mode.navigationTitle(isEditing: request.isEditing))
                     .font(.largeTitle.bold())
                     .foregroundStyle(AppPalette.background)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1357,7 +1352,7 @@ struct TransactionEditor: View {
             .overlay {
                 if isSaving {
                     SavingProgressCurtain(
-                        updatesRecurringPlanning: editedTransaction?.isRecurring == true || mode == .monthlyExpense || mode == .periodicExpense || mode == .salary
+                        updatesRecurringPlanning: request.recurringTransactionID != nil || mode == .monthlyExpense || mode == .periodicExpense || mode == .salary
                     )
                 }
             }
@@ -1393,7 +1388,7 @@ struct TransactionEditor: View {
         if mode == .monthlyExpense || mode == .periodicExpense {
             return true
         }
-        return editedTransaction == nil && !isRequestMonthCurrent
+        return !request.isEditing && !isRequestMonthCurrent
     }
 
     private var explicitDayValidationMessage: String {
@@ -1457,82 +1452,50 @@ struct TransactionEditor: View {
         guard !didLoad else { return }
         didLoad = true
 
-        guard let transaction = editedTransaction else {
-            isClassificationSectionExpanded = true
-            selectedAccountID = request.initialAccountID ?? defaultSpendAccountID
-            recurrenceMonth = Calendar.current.component(.month, from: request.month)
-            if requiresExplicitDaySelection {
-                day = currentMonthDay
-                hasSelectedDay = isRequestMonthCurrent
-            } else {
-                day = min(Calendar.current.component(.day, from: Date()), request.month.daysInMonth)
-                hasSelectedDay = true
-            }
+        let calendar = Calendar.current
+        let date = request.scheduledDate
+        selectedAccountID = request.accountID ?? defaultSpendAccountID
+        selectedCreditID = request.linkedCreditID
+        selectedSavingID = request.linkedSavingID
+        customIconBrandName = request.customIconBrandName
+        customIconBrandDomain = request.customIconBrandDomain
+        customIconURL = request.customIconURL
+        autoMarkPaidOnDay = request.autoMarkPaidOnDay
+        incomeDescription = request.incomeDescription ?? ""
+        title = request.title
+        if !title.isEmpty { updateIncomeTypeSelection(for: title) }
+        amountValue = request.amount(request.amountMinorUnits)
+        expenseCategory = ExpenseCategory(rawValue: request.category ?? "") ?? (mode.needsExpenseClassification ? .needs : nil)
+        expenseName = request.expenseName ?? (request.category == nil ? nil : expenseCategory?.names.first) ?? ""
+        recurrenceMonth = calendar.component(.month, from: date)
+        selectedIncomeWeekday = request.occurrenceWeekday ?? calendar.component(.weekday, from: date)
+        selectedTransactionDate = date
+        isClassificationSectionExpanded = !request.isEditing
+        if request.isEditingSeries {
+            selectedRecurrenceType = RecurrenceType(rawValue: request.frequency) ?? (request.frequency == "yearly" ? .annual : .monthly)
+            if selectedRecurrenceType == .yearlyMonth { selectedRecurrenceType = .annual }
+            day = request.occurrenceDay ?? (mode == .monthlyExpense && selectedRecurrenceType == .monthly ? 0 : calendar.component(.day, from: date))
+            hasSelectedDay = true
+        } else if request.isEditing || date != request.month || request.startsMarkedAsPaid {
+            day = calendar.component(.day, from: date)
+            hasSelectedDay = true
+        } else {
+            day = min(currentMonthDay, request.month.daysInMonth)
+            hasSelectedDay = !requiresExplicitDaySelection || isRequestMonthCurrent
             selectedTransactionDate = request.month.date(day: max(day, 1))
-            autoMarkPaidOnDay = false
-            selectedIncomeWeekday = Calendar.current.component(.weekday, from: Date())
-            customBudgetMonth = Calendar.current.component(.month, from: request.month)
-            customBudgetYear = Calendar.current.component(.year, from: request.month)
-            expenseCategory = request.initialExpenseCategory ?? (mode.needsExpenseClassification ? .needs : nil)
-            expenseName = request.initialExpenseName ?? ""
-            incomeDescription = request.initialIncomeDescription ?? ""
-            selectedCreditID = request.initialLinkedCreditID
-            selectedSavingID = request.initialLinkedSavingID
-            autoMarkPaidOnDay = request.initialAutoMarkPaidOnDay
-            customIconBrandName = request.initialCustomIconBrandName
-            customIconBrandDomain = request.initialCustomIconBrandDomain
-            customIconURL = request.initialCustomIconURL
-            if let initialTitle = request.initialTitle {
-                title = initialTitle
-                updateIncomeTypeSelection(for: initialTitle)
-            }
-            if let initialAmount = request.initialAmount {
-                amountValue = initialAmount
-            }
-            if let initialDate = request.initialDate {
-                selectedTransactionDate = initialDate
-                day = min(Calendar.current.component(.day, from: initialDate), request.month.daysInMonth)
-                hasSelectedDay = true
-            }
-            markExpenseAsPaid = request.startsMarkedAsPaid && canMarkExpenseAsPaid
-            return
         }
-
-        isClassificationSectionExpanded = false
-        title = transaction.title
-        updateIncomeTypeSelection(for: transaction.title)
-        incomeDescription = transaction.incomeDescription ?? ""
-        if let recurrence = transaction.recurrence {
-            selectedRecurrenceType = recurrence == .yearlyMonth ? .annual : recurrence
-        }
-        let initialMonth = request.editScope == .singleMonth ? request.month.monthStart : transaction.monthStart.monthStart
-        day = transaction.day <= 0 ? 0 : min(transaction.day, initialMonth.daysInMonth)
-        if selectedRecurrenceType == .weekly {
-            selectedIncomeWeekday = min(max(transaction.day, 1), 7)
-        }
-        hasSelectedDay = true
-        selectedTransactionDate = initialMonth.date(day: max(day, 1))
-        autoMarkPaidOnDay = transaction.autoMarkPaidOnDay && day > 0
-        amountValue = transaction.amount
-        expenseCategory = ExpenseCategory(rawValue: transaction.expenseCategory ?? "")
-        expenseName = transaction.expenseName ?? ""
-        selectedCreditID = transaction.linkedCreditID
-        selectedSavingID = transaction.linkedSavingID
-        selectedAccountID = transaction.accountID ?? defaultSpendAccountID
-        customIconBrandName = transaction.customIconBrandName
-        customIconBrandDomain = transaction.customIconBrandDomain
-        customIconURL = transaction.customIconURL
-        recurrenceMonth = transaction.recurrenceMonth > 0 ? transaction.recurrenceMonth : Calendar.current.component(.month, from: transaction.monthStart)
-        budgetAllocation = mode == .salary && transaction.budgetAllocation == .custom ? .currentMonth : transaction.budgetAllocation
-        let budgetMonth = transaction.budgetMonth(forReceivedMonth: initialMonth)
-        customBudgetMonth = Calendar.current.component(.month, from: budgetMonth)
-        customBudgetYear = Calendar.current.component(.year, from: budgetMonth)
-
-        if let endMonthStart = transaction.recurrenceEndMonthStart?.previousMonthStart {
+        let budget = request.budgetPeriodKey ?? request.periodKey
+        if budget == request.periodKey { budgetAllocation = .currentMonth }
+        else if budget == V2PeriodKey(rawValue: request.periodKey).addingMonths(1).rawValue { budgetAllocation = .nextMonth }
+        else { budgetAllocation = mode == .salary ? .currentMonth : .custom }
+        customBudgetMonth = V2PeriodKey(rawValue: budget).month
+        customBudgetYear = V2PeriodKey(rawValue: budget).year
+        if let end = request.endsAt, request.isEditingSeries {
             hasEndDate = true
-            endMonth = Calendar.current.component(.month, from: endMonthStart)
-            endYear = Calendar.current.component(.year, from: endMonthStart)
+            endMonth = calendar.component(.month, from: end)
+            endYear = calendar.component(.year, from: end)
         }
+        markExpenseAsPaid = request.startsMarkedAsPaid && canMarkExpenseAsPaid
     }
 
     private func updateIncomeTypeSelection(for value: String) {
@@ -1583,8 +1546,8 @@ struct TransactionEditor: View {
             }
 
             if isEditedExpenseFullyPaid,
-               let editedTransaction,
-               parsedValue > editedTransaction.amount,
+               request.isEditing,
+               parsedValue > request.amount(request.amountMinorUnits),
                !hasConfirmedValueAbovePaid,
                !hasDeclinedValueAbovePaid {
                 showsValueAbovePaidConfirmation = true
@@ -1667,7 +1630,7 @@ struct TransactionEditor: View {
             frequency: isRecurring ? frequency : "monthly",
             occurrenceDay: isRecurring && selectedRecurrenceType != .weekly ? selectedRecurrenceDay : nil,
             occurrenceWeekday: isRecurring && selectedRecurrenceType == .weekly ? selectedIncomeWeekday : nil,
-            endsAt: isRecurring && hasEndDate ? selectedEndMonthStart : nil,
+            endsAt: isRecurring && hasEndDate ? selectedEndMonthStart.nextMonthStart.addingTimeInterval(-1) : nil,
             budgetPeriodKey: kind == "income" ? V2PeriodKey(date: selectedBudgetMonthStart, calendar: .current).rawValue : nil,
             budgetPeriodRule: kind == "income" ? budgetAllocation.rawValue : nil,
             markAsPaid: !isRecurring && kind == TransactionKind.expense.rawValue && markExpenseAsPaid
@@ -1676,15 +1639,7 @@ struct TransactionEditor: View {
 
     private func persist(_ draft: V2TransactionEditorDraft) {
         do {
-            if let onV2Save {
-                try onV2Save(draft)
-            } else {
-                let series = editedTransaction?.recurrence != nil && request.editScope != .singleMonth
-                try draft.save(in: modelContext, currencyCode: selectedCurrencyCode.isEmpty ? "EUR" : selectedCurrencyCode,
-                               scale: 2, transactionID: series ? nil : editedTransaction?.id,
-                               recurringID: series ? editedTransaction?.id : nil,
-                               isRecurring: [.monthlyExpense, .periodicExpense, .salary].contains(mode))
-            }
+            try onV2Save(draft)
             onSaved(.saved(saveSuccessMessage))
             dismiss()
         } catch {
@@ -1693,7 +1648,7 @@ struct TransactionEditor: View {
     }
 
     private var saveSuccessMessage: String {
-        let isNewRecord = editedTransaction == nil || request.editScope != .normal
+        let isNewRecord = !request.isEditing
         if isIncomeMode {
             return AppStrings.text(isNewRecord ? .incomeCreatedMessage : .incomeUpdatedMessage)
         } else {

@@ -54,7 +54,12 @@ struct MoneyControlApp: App {
                 return .loaded(try SpendWiseV2PreviewContainer.makePersistent(at: url))
             }
             if NSClassFromString("XCTestCase") != nil || ProcessInfo.processInfo.arguments.contains("-SpendWiseIsolatedStore") {
-                return .loaded(try SpendWiseV2PreviewContainer.makeInMemory())
+                let container = try SpendWiseV2PreviewContainer.makeInMemory()
+                if ProcessInfo.processInfo.arguments.contains("-SpendWiseIsolatedStore"),
+                   let file = ProcessInfo.processInfo.environment["SPENDWISE_UI_BACKUP"] {
+                    try SpendWiseV2BackupService(context: container.mainContext).importData(Data(file.utf8))
+                }
+                return .loaded(container)
             }
             #endif
             let container = try SpendWiseV2ProductionContainer.makePersistent()

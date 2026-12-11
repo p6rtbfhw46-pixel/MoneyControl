@@ -93,7 +93,7 @@ final class RecurrenceGenerationServiceV2 {
             let exclusions = Set(try context.fetch(FetchDescriptor<RecurrenceExclusionV2>(
                 predicate: #Predicate { $0.periodKey == key }
             )).map(\.exclusionIdentity))
-            for recurringTransaction in recurringTransactions {
+            for recurringTransaction in recurringTransactions where (recurringTransaction.resumePeriodKey ?? key) <= key {
                 let scheduledOccurrences = scheduledDates(
                     for: recurringTransaction,
                     period: period

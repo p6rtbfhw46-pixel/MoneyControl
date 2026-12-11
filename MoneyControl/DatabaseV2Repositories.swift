@@ -306,14 +306,16 @@ final class RecurringTransactionV2Repository {
         self.context = context
     }
 
-    func transactions(status: String? = nil, limit: Int = 500) throws -> [RecurringTransactionV2] {
+    func transactions(status: String? = nil, limit: Int? = nil) throws -> [RecurringTransactionV2] {
         var descriptor = FetchDescriptor<RecurringTransactionV2>(
             sortBy: [SortDescriptor(\.kind), SortDescriptor(\.descriptionText), SortDescriptor(\.id)]
         )
         if let status {
             descriptor.predicate = #Predicate { $0.status == status }
+        } else {
+            descriptor.predicate = #Predicate { $0.status != "deleted" }
         }
-        descriptor.fetchLimit = max(1, limit)
+        descriptor.fetchLimit = limit.map { max(1, $0) }
         return try context.fetch(descriptor)
     }
 

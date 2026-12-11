@@ -50,6 +50,7 @@ final class AnalyticsV2ViewModel {
     private(set) var creditHistory: [(date: Date, balanceMinorUnits: Int64)] = []
     private(set) var lastError: Error?
     private(set) var isLoading = false
+    private(set) var revision = 0
 
     init(context: ModelContext) {
         self.context = context
@@ -58,7 +59,10 @@ final class AnalyticsV2ViewModel {
 
     func reload() {
         isLoading = true
-        defer { isLoading = false }
+        defer {
+            isLoading = false
+            revision += 1
+        }
 
         do {
             let accounts = try repositoryContext.spendAccounts.allAccounts()
@@ -105,6 +109,69 @@ final class AnalyticsV2ViewModel {
             creditHistory = []
             lastError = error
         }
+    }
+
+    struct DailyCashChange {
+        var amount: Decimal = 0
+        var markerAmount: Decimal = 0
+        var markerTitle: String?
+        var markerIsIncome = false
+
+        mutating func record(_ change: Decimal, title: String?) {
+            amount += change
+            considerMarker(change, title: title)
+        }
+
+        mutating func considerMarker(_ change: Decimal, title: String?) {
+            let magnitude = abs(change)
+            if let title, !title.isEmpty, magnitude >= 100, magnitude > markerAmount {
+                markerAmount = magnitude
+                markerTitle = title
+                markerIsIncome = change > 0
+            }
+        }
+    }
+
+    func dailyCashChanges(from start: Date, through end: Date, today: Date,
+                          calendar: Calendar = .current) throws -> [Date: DailyCashChange] {
+        let start = calendar.startOfDay(for: start)
+        guard let tomorrow = calendar.dateInterval(of: .day, for: today)?.end,
+              let endExclusive = calendar.dateInterval(of: .day, for: end)?.end else { return [:] }
+        var changes: [Date: DailyCashChange] = [:]
+        let accounts = try repositoryContext.spendAccounts.allAccounts()
+        let scaleByAccount = Dictionary(uniqueKeysWithValues: accounts.map { ($0.id, $0.minorUnitScale) })
+        for account in accounts {
+            let id = account.id
+            let cutoff = min(tomorrow, endExclusive)
+            let movements = try context.fetch(FetchDescriptor<AccountMovementV2>(
+                predicate: #Predicate { $0.accountID == id && $0.occurredAt >= start && $0.occurredAt < cutoff },
+                sortBy: [SortDescriptor(\.occurredAt), SortDescriptor(\.effectID)]))
+            for movement in movements {
+                let value = MoneyV2Value(minorUnits: movement.amountMinorUnits, currencyCode: movement.currencyCode,
+                                         minorUnitScale: account.minorUnitScale).decimalValue
+                changes[calendar.startOfDay(for: movement.occurredAt), default: DailyCashChange()]
+                    .record(value, title: movement.transactionID == nil ? nil : movement.note)
+            }
+        }
+        let rows = try context.fetch(FetchDescriptor<MonthlyTransactionV2>(
+            predicate: #Predicate { $0.scheduledDate >= start && $0.scheduledDate < endExclusive && !$0.isCancelled && !$0.isExcluded },
+            sortBy: [SortDescriptor(\.scheduledDate), SortDescriptor(\.id)]))
+        for row in rows {
+            let day = calendar.startOfDay(for: row.scheduledDate)
+            let isFuture = day >= tomorrow
+            let units = isFuture ? row.scheduledAmountMinorUnits - row.paidOrReceivedAmountMinorUnits : row.paidOrReceivedAmountMinorUnits
+            guard units > 0 else { continue }
+            let scale = row.accountID.flatMap { scaleByAccount[$0] } ?? snapshot?.minorUnitScale ?? 2
+            let value = MoneyV2Value(minorUnits: units, currencyCode: row.currencyCode, minorUnitScale: scale).decimalValue
+            let signed = row.kind == "income" ? value : -value
+            if isFuture {
+                changes[day, default: DailyCashChange()].record(signed, title: row.expenseName ?? row.descriptionText)
+            } else {
+                // Historical balances follow posting dates. The original calendar markers follow scheduled dates.
+                changes[day, default: DailyCashChange()].considerMarker(signed, title: row.expenseName ?? row.descriptionText)
+            }
+        }
+        return changes
     }
 
     func historicalSavingsBalance(for date: Date) -> Double? {

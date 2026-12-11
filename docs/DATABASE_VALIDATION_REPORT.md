@@ -122,3 +122,7 @@ Testaram-se dois backups V2 sintéticos de uma conta com 5 € iniciais e um ven
 ## Cobertura em aberto
 
 A paridade visual integral requer evidência comparável para iPhone e iPad, incluindo estados preenchidos. A duração de frames durante o scroll continua por medir. A V2 mantém tipos antigos em adaptadores de apresentação. A verificação de produção continua aberta.
+
+## Restauro e edição pelo ecrã original no iPhone
+
+O XCTest restaurou em memória um backup V2 sintético com um vencimento de 100 já recebido, sem o correspondente movimento de conta. Abriu a linha «Received», alterou o valor para 125 no editor original, confirmou o saldo de 130 e eliminou a receita pela lista. O saldo regressou a 5 e a lista ficou vazia. O percurso usa o serviço real de importação. O seletor de ficheiros do sistema fica fora deste teste. A validação em curso está limitada ao iPhone por indicação do utilizador. No ensaio anterior em iPad, o XCTest introduziu 125 mas não conseguiu acionar o botão de confirmação com o teclado aberto.

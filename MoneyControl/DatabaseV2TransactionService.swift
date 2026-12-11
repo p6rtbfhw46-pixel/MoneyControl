@@ -118,7 +118,7 @@ final class MonthlyTransactionServiceV2 {
             let oldPeriod = transaction.periodKey
             if transaction.kind == "income", transaction.paidOrReceivedAmountMinorUnits > 0,
                transaction.scheduledAmountMinorUnits != amountMinorUnits || transaction.accountID != accountID
-                || transaction.scheduledDate != scheduledDate || kind != transaction.kind {
+                || !Calendar.current.isDate(transaction.scheduledDate, inSameDayAs: scheduledDate) || kind != transaction.kind {
                 try removePostings(for: transactionID)
                 transaction.paidOrReceivedAmountMinorUnits = 0
             }

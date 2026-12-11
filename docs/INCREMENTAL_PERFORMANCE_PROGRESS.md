@@ -71,3 +71,7 @@ A implementação ativa passa a ser a da worktree V2 original, incluindo as alte
 A branch incremental-performance passou a usar o esquema V2 da aplicação. A main de referência mantém o commit 81acf34. As correções de receitas e do restauro ficaram nos commits locais ea4db0f e 8f2b2a5. Os testes usam dados fictícios. A importação de ficheiros antigos é exercitada através da V2.
 
 O simulador confirmou a alteração de valor após recebimento, o adiamento, o crédito único ao vencer e a eliminação com reposição do saldo. O teste de integração reabriu uma base SQLite temporária após mover um vencimento recorrente e verificou a preservação da ocorrência editada. A execução que inclui este cenário passou 59 testes em 22 suites. O restauro foi exercitado com um vencimento já creditado e uma despesa parcialmente paga, seguido de exportação e reimportação V2.
+
+## Validação de recebimentos no iPhone
+
+O teste de interface passou pelo restauro V2 e editou um vencimento de 100 para 125, verificando o saldo de 130. Após apagar o recebimento verificou 5 na conta. O gráfico diário passou a consultar os movimentos efetivos e as ocorrências materializadas dentro da janela apresentada. O teste de domínio cobre o efeito no gráfico antes e depois do adiamento de uma receita.
