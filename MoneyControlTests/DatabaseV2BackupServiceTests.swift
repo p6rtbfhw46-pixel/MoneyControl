@@ -185,6 +185,33 @@ struct DatabaseV2BackupServiceTests {
     }
 
     @Test
+    func nativeRestoreUsesExistingCreditBeforeSettlingPastSalary() throws {
+        let container = try SpendWiseV2PreviewContainer.makeInMemory()
+        let context = ModelContext(container)
+        let account = SpendAccountV2(name: "Conta", currencyCode: "EUR", minorUnitScale: 2, initialBalanceMinorUnits: 500)
+        let period = MonthlyPeriodV2(periodKey: 202601, year: 2026, month: 1)
+        let date = try #require(V2PeriodKey(rawValue: 202601).startDate)
+        context.insert(account)
+        context.insert(period)
+        try context.save()
+        let salary = try MonthlyTransactionServiceV2(context: context).create(occurrenceIdentity: "salary",
+            periodKey: period.periodKey, periodID: period.id, occurrenceKey: "salary", scheduledDate: date,
+            description: "Vencimento", amountMinorUnits: 10_000, currencyCode: "EUR", kind: "income", accountID: account.id)
+        let historyID = try #require(context.fetch(FetchDescriptor<PaymentHistoryEntryV2>()).first?.id)
+        salary.paidOrReceivedAmountMinorUnits = 0
+        salary.status = "projected"
+        account.currentBalanceMinorUnits = 500
+        try context.save()
+        let backup = SpendWiseV2BackupService(context: context)
+        try backup.importData(backup.exportData())
+        let restored = ModelContext(container)
+        #expect(try restored.fetch(FetchDescriptor<MonthlyTransactionV2>()).first?.status == "paid")
+        #expect(try restored.fetch(FetchDescriptor<SpendAccountV2>()).first?.currentBalanceMinorUnits == 10_500)
+        #expect(try restored.fetchCount(FetchDescriptor<AccountMovementV2>()) == 1)
+        #expect(try restored.fetch(FetchDescriptor<PaymentHistoryEntryV2>()).first?.id == historyID)
+    }
+
+    @Test
     func deleteAllDataRemovesTheV2Store() throws {
         let container = try SpendWiseV2PreviewContainer.makeInMemory()
         let context = ModelContext(container)

@@ -16,7 +16,7 @@ final class AssetMovementServiceV2 {
         operationID: String,
         effectID: String,
         note: String? = nil,
-        occurredAt: Date = .now
+        occurredAt: Date = .now, persist: Bool = true
     ) throws {
         guard amountMinorUnits != 0 else {
             throw AssetMovementServiceV2Error.invalidAmount
@@ -51,7 +51,7 @@ final class AssetMovementServiceV2 {
             creditID: accountID,
             operationID: operationID
         )
-        try saveOrRollback()
+        if persist { try saveOrRollback() }
     }
 
     func recordSavingMovement(
@@ -61,7 +61,7 @@ final class AssetMovementServiceV2 {
         operationID: String,
         effectID: String,
         note: String? = nil,
-        occurredAt: Date = .now
+        occurredAt: Date = .now, persist: Bool = true
     ) throws {
         guard amountMinorUnits != 0 else {
             throw AssetMovementServiceV2Error.invalidAmount
@@ -96,7 +96,7 @@ final class AssetMovementServiceV2 {
             savingID: accountID,
             operationID: operationID
         )
-        try saveOrRollback()
+        if persist { try saveOrRollback() }
     }
 
     func updateCreditMovement(
@@ -135,7 +135,7 @@ final class AssetMovementServiceV2 {
         try saveOrRollback()
     }
 
-    func deleteCreditMovement(effectID: String, operationID: String, occurredAt: Date = .now) throws {
+    func deleteCreditMovement(effectID: String, operationID: String, occurredAt: Date = .now, persist: Bool = true) throws {
         guard let movement = try creditMovement(effectID: effectID),
               let account = try creditAccount(id: movement.creditAccountID) else {
             throw AssetMovementServiceV2Error.creditMovementNotFound(effectID)
@@ -154,7 +154,7 @@ final class AssetMovementServiceV2 {
             creditID: account.id,
             operationID: operationID
         )
-        try saveOrRollback()
+        if persist { try saveOrRollback() }
     }
 
     func updateSavingMovement(
@@ -193,7 +193,7 @@ final class AssetMovementServiceV2 {
         try saveOrRollback()
     }
 
-    func deleteSavingMovement(effectID: String, operationID: String, occurredAt: Date = .now) throws {
+    func deleteSavingMovement(effectID: String, operationID: String, occurredAt: Date = .now, persist: Bool = true) throws {
         guard let movement = try savingMovement(effectID: effectID),
               let account = try savingAccount(id: movement.savingAccountID) else {
             throw AssetMovementServiceV2Error.savingMovementNotFound(effectID)
@@ -212,7 +212,7 @@ final class AssetMovementServiceV2 {
             savingID: account.id,
             operationID: operationID
         )
-        try saveOrRollback()
+        if persist { try saveOrRollback() }
     }
 
     private func creditAccount(id: UUID) throws -> CreditAccountV2? {
@@ -229,6 +229,17 @@ final class AssetMovementServiceV2 {
         )
         descriptor.fetchLimit = 1
         return try context.fetch(descriptor).first
+    }
+
+    func reverseLinkedEffects(paymentEffectID: String) throws {
+        let linkedID = "linked::" + paymentEffectID
+        let operation = "reverse::" + paymentEffectID
+        if try creditMovement(effectID: linkedID) != nil {
+            try deleteCreditMovement(effectID: linkedID, operationID: operation, persist: false)
+        }
+        if try savingMovement(effectID: linkedID) != nil {
+            try deleteSavingMovement(effectID: linkedID, operationID: operation, persist: false)
+        }
     }
 
     private func creditMovement(effectID: String) throws -> CreditMovementV2? {

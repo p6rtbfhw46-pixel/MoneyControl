@@ -19,6 +19,25 @@ final class PaymentServiceV2 {
         occurredAt: Date = .now,
         persist: Bool = true
     ) throws {
+        do {
+            try applyPayment(transactionID: transactionID, accountID: accountID, amountMinorUnits: amountMinorUnits,
+                             operationID: operationID, effectID: effectID, note: note, occurredAt: occurredAt, persist: persist)
+        } catch {
+            context.rollback()
+            throw error
+        }
+    }
+
+    private func applyPayment(
+        transactionID: UUID,
+        accountID: UUID,
+        amountMinorUnits: Int64,
+        operationID: String,
+        effectID: String,
+        note: String? = nil,
+        occurredAt: Date = .now,
+        persist: Bool = true
+    ) throws {
         guard amountMinorUnits > 0 else {
             throw PaymentServiceV2Error.invalidAmount
         }
@@ -98,6 +117,18 @@ final class PaymentServiceV2 {
             , note: note
         )
         context.insert(movement)
+        if !isIncome {
+            let assets = AssetMovementServiceV2(context: context)
+            let linkedID = "linked::" + effectID
+            if let creditID = transaction.linkedCreditID {
+                try assets.recordCreditMovement(accountID: creditID, amountMinorUnits: -amountMinorUnits,
+                    kind: "payment", operationID: operationID, effectID: linkedID, note: note, occurredAt: occurredAt, persist: false)
+            }
+            if let savingID = transaction.linkedSavingID {
+                try assets.recordSavingMovement(accountID: savingID, amountMinorUnits: amountMinorUnits,
+                    kind: "deposit", operationID: operationID, effectID: linkedID, note: note, occurredAt: occurredAt, persist: false)
+            }
+        }
 
         guard persist else { return }
         let summaryService = MonthlySummaryServiceV2(context: context)

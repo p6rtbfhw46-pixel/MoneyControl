@@ -117,10 +117,12 @@ final class SpendWiseV2BackupService {
             switch try detectBackupKind(data) {
             case .v2:
                 let envelope = try decoder.decode(SpendWiseV2BackupEnvelope.self, from: data)
+                try validateRecords(envelope.records)
                 try deleteAll()
                 for item in envelope.records {
                     try importRecord(item)
                 }
+                try reconcileNativeLedger()
                 try finishRestore()
             case .v1Legacy:
                 let legacy = try decoder.decode(SpendWiseBackup.self, from: data)
@@ -129,6 +131,60 @@ final class SpendWiseV2BackupService {
         } catch {
             context.rollback()
             throw error
+        }
+    }
+
+    private func validateRecords(_ records: [SpendWiseV2BackupRecord]) throws {
+        let keys = ["period": "periodKey", "summary": "periodKey", "recurring": "stableIdentity",
+                    "transaction": "occurrenceIdentity", "spendAccount": "id", "creditAccount": "id",
+                    "savingAccount": "id", "planning": "id", "planningItem": "id", "paymentHistory": "id",
+                    "accountMovement": "effectID", "creditMovement": "effectID", "savingMovement": "effectID",
+                    "planningMovement": "effectID", "recurrenceExclusion": "identity", "audit": "identity",
+                    "generationMarker": "scope"]
+        let typesWithIDs: Set<String> = ["period", "summary", "recurring", "transaction", "spendAccount",
+            "creditAccount", "savingAccount", "planning", "planningItem", "paymentHistory", "recurrenceExclusion", "audit"]
+        var seen = [String: Set<String>]()
+        var ids = [String: Set<UUID>]()
+        for record in records {
+            guard let key = keys[record.type] else { throw SpendWiseV2BackupError.unknownRecord(record.type) }
+            guard let value = record.fields[key], !value.isEmpty,
+                  seen[record.type, default: []].insert(value).inserted else { throw SpendWiseV2BackupError.invalidFormat }
+            if typesWithIDs.contains(record.type) {
+                guard let id = optionalUUID(record.fields, "id"), ids[record.type, default: []].insert(id).inserted else {
+                    throw SpendWiseV2BackupError.invalidFormat
+                }
+            }
+        }
+        let required = ["transaction": ["periodID": "period"], "summary": ["periodID": "period"],
+            "paymentHistory": ["transactionID": "transaction"], "accountMovement": ["accountID": "spendAccount"],
+            "creditMovement": ["accountID": "creditAccount"], "savingMovement": ["accountID": "savingAccount"],
+            "planningItem": ["planningID": "planning"], "planningMovement": ["planningID": "planning"]]
+        for record in records {
+            for (field, type) in required[record.type] ?? [:] {
+                guard let id = optionalUUID(record.fields, field), ids[type]?.contains(id) == true else {
+                    throw SpendWiseV2BackupError.invalidFormat
+                }
+            }
+        }
+    }
+
+    private func reconcileNativeLedger() throws {
+        let movements = try context.fetch(FetchDescriptor<AccountMovementV2>())
+        let byAccount = Dictionary(grouping: movements, by: \.accountID)
+        for account in try context.fetch(FetchDescriptor<SpendAccountV2>()) {
+            if let entries = byAccount[account.id] {
+                account.currentBalanceMinorUnits = entries.reduce(account.initialBalanceMinorUnits) { $0 + $1.amountMinorUnits }
+            }
+        }
+        let history = try context.fetch(FetchDescriptor<PaymentHistoryEntryV2>())
+        let byHistory = Dictionary(grouping: history, by: \.transactionID)
+        let byTransaction = Dictionary(grouping: movements, by: \.transactionID)
+        for row in try context.fetch(FetchDescriptor<MonthlyTransactionV2>()) where !row.isExcluded && !row.isCancelled {
+            let historyAmount = byHistory[row.id]?.reduce(Int64(0)) { $0 + $1.amountMinorUnits } ?? 0
+            let posted = byTransaction[row.id]?.reduce(Int64(0)) { $0 + (row.kind == "income" ? $1.amountMinorUnits : -$1.amountMinorUnits) } ?? 0
+            let amount = min(row.scheduledAmountMinorUnits, max(row.paidOrReceivedAmountMinorUnits, historyAmount, posted))
+            row.paidOrReceivedAmountMinorUnits = amount
+            row.status = amount == 0 ? "projected" : amount == row.scheduledAmountMinorUnits ? "paid" : "partiallyPaid"
         }
     }
 

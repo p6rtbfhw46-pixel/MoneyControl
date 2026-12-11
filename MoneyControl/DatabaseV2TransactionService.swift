@@ -228,6 +228,7 @@ final class MonthlyTransactionServiceV2 {
                 account.balanceVersion += 1
                 account.balanceUpdatedAt = .now
             }
+            try AssetMovementServiceV2(context: context).reverseLinkedEffects(paymentEffectID: movement.effectID)
             context.delete(movement)
         }
         try context.fetch(FetchDescriptor<PaymentHistoryEntryV2>(
@@ -246,6 +247,7 @@ final class MonthlyTransactionServiceV2 {
             throw MonthlyTransactionServiceV2Error.paymentNotFound(effectID)
         }
 
+        try AssetMovementServiceV2(context: context).reverseLinkedEffects(paymentEffectID: effectID)
         let amount = abs(movement.amountMinorUnits)
         account.currentBalanceMinorUnits -= movement.amountMinorUnits
         account.balanceVersion += 1

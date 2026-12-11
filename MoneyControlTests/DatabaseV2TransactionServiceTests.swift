@@ -133,4 +133,40 @@ struct DatabaseV2TransactionServiceTests {
         #expect(edited.scheduledAmountMinorUnits == 13_000)
         #expect(try context.fetch(FetchDescriptor<SpendAccountV2>()).first?.currentBalanceMinorUnits == 0)
     }
+
+    @Test
+    func linkedSavingsPaymentReversesAndMissingAssetRollsBackCash() throws {
+        let container = try SpendWiseV2PreviewContainer.makeInMemory()
+        let context = ModelContext(container)
+        let account = SpendAccountV2(name: "Conta", currencyCode: "EUR", minorUnitScale: 2, initialBalanceMinorUnits: 10000)
+        let saving = SavingAccountV2(name: "Poupança", currencyCode: "EUR")
+        let key = V2PeriodKey(date: .now, calendar: .current)
+        let period = MonthlyPeriodV2(periodKey: key.rawValue, year: key.year, month: key.month)
+        context.insert(account)
+        context.insert(saving)
+        context.insert(period)
+        try context.save()
+        let service = MonthlyTransactionServiceV2(context: context)
+        let row = try service.create(occurrenceIdentity: "saving", periodKey: key.rawValue, periodID: period.id,
+            occurrenceKey: "saving", scheduledDate: .now, description: "Reforço", amountMinorUnits: 2000,
+            currencyCode: "EUR", kind: "expense", linkedSavingID: saving.id, accountID: account.id)
+        let payments = PaymentServiceV2(context: context)
+        try payments.recordPayment(transactionID: row.id, accountID: account.id, amountMinorUnits: 1000,
+            operationID: "one", effectID: "one")
+        #expect(account.currentBalanceMinorUnits == 9000)
+        #expect(saving.currentBalanceMinorUnits == 1000)
+        try service.reversePayment(effectID: "one")
+        #expect(account.currentBalanceMinorUnits == 10000)
+        #expect(saving.currentBalanceMinorUnits == 0)
+        row.linkedSavingID = UUID()
+        try context.save()
+        #expect(throws: AssetMovementServiceV2Error.self) {
+            try payments.recordPayment(transactionID: row.id, accountID: account.id, amountMinorUnits: 1000,
+                operationID: "two", effectID: "two")
+        }
+        let reopened = ModelContext(container)
+        #expect(try reopened.fetch(FetchDescriptor<SpendAccountV2>()).first?.currentBalanceMinorUnits == 10000)
+        #expect(try reopened.fetchCount(FetchDescriptor<AccountMovementV2>()) == 0)
+        #expect(try reopened.fetchCount(FetchDescriptor<PaymentHistoryEntryV2>()) == 0)
+    }
 }
