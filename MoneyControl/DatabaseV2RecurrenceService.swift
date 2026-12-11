@@ -144,6 +144,7 @@ final class RecurrenceGenerationServiceV2 {
             period = period.addingMonths(1)
         }
 
+        try MonthlyCashFlowServiceV2(context: context).refresh()
         marker.lastCompletedPeriodKey = upperBound.rawValue
         marker.updatedAt = now
         guard persist else { return }

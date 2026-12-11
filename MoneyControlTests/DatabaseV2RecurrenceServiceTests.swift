@@ -38,7 +38,7 @@ struct DatabaseV2RecurrenceServiceTests {
         #expect(firstCount == 13)
         #expect(periodCount == 13)
         #expect(secondCount == firstCount)
-        #expect(try context.fetch(FetchDescriptor<RecurrenceGenerationMarkerV2>()).first?.lastCompletedPeriodKey == 202712)
+        #expect(try context.fetch(FetchDescriptor<RecurrenceGenerationMarkerV2>(predicate: #Predicate { $0.scopeKey == "test" })).first?.lastCompletedPeriodKey == 202712)
     }
 
     @Test(arguments: [3, 12, 18, 24])
@@ -87,7 +87,9 @@ struct DatabaseV2RecurrenceServiceTests {
         }))
 
         #expect(expectedPeriods.isSubset(of: recovered))
-        #expect(try context.fetch(FetchDescriptor<RecurrenceGenerationMarkerV2>()).first?.lastCompletedPeriodKey == expectedLast)
+        let scope = "inactive-\(inactiveMonths)"
+        let marker = FetchDescriptor<RecurrenceGenerationMarkerV2>(predicate: #Predicate { $0.scopeKey == scope })
+        #expect(try context.fetch(marker).first?.lastCompletedPeriodKey == expectedLast)
         let countAfterFirstRun = transactions.count
         try service.ensureCurrentWindow(now: now)
         #expect(try context.fetch(FetchDescriptor<MonthlyTransactionV2>()).count == countAfterFirstRun)

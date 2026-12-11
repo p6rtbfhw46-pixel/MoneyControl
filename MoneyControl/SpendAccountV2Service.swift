@@ -41,6 +41,7 @@ final class SpendAccountV2Service {
             now: now
         )
         context.insert(account)
+        try MonthlyCashFlowServiceV2(context: context).refresh()
         try context.save()
         return account
     }
@@ -72,6 +73,7 @@ final class SpendAccountV2Service {
             now: now
         )
         context.insert(account)
+        try MonthlyCashFlowServiceV2(context: context).refresh()
         try context.save()
         return account
     }
@@ -147,6 +149,7 @@ final class SpendAccountV2Service {
             accountID: accountID,
             operationID: operationID
         )
+        try MonthlyCashFlowServiceV2(context: context).apply(differenceMinorUnits, on: occurredAt)
         try context.save()
     }
 
@@ -157,10 +160,9 @@ final class SpendAccountV2Service {
             throw SpendAccountV2ServiceError.accountHasBalance
         }
 
-        let allMovements = try context.fetch(FetchDescriptor<AccountMovementV2>())
-        if allMovements.contains(where: {
-            $0.relatedAccountID == id && $0.accountID != id
-        }) {
+        var incoming = FetchDescriptor<AccountMovementV2>(predicate: #Predicate { $0.relatedAccountID == id && $0.accountID != id })
+        incoming.fetchLimit = 1
+        if try !context.fetch(incoming).isEmpty {
             throw SpendAccountV2ServiceError.accountHasRelatedTransfers
         }
 
@@ -178,6 +180,7 @@ final class SpendAccountV2Service {
             context.delete(movement)
         }
         context.delete(account)
+        try MonthlyCashFlowServiceV2(context: context).refresh(rebuild: true)
         try context.save()
     }
 }

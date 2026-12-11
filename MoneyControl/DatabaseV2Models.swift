@@ -223,6 +223,7 @@ final class MonthlySummaryV2 {
     @Attribute(.unique) var periodKey: Int
     var id: UUID
     var periodID: UUID
+    var cashMovementMinorUnits: Int64?
     var openingBalanceMinorUnits: Int64
     var projectedIncomeMinorUnits: Int64
     var receivedIncomeMinorUnits: Int64

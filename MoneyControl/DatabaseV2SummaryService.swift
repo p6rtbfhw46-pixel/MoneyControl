@@ -58,8 +58,7 @@ final class MonthlySummaryServiceV2 {
             - summary.projectedExpensesMinorUnits
         summary.actualClosingBalanceMinorUnits =
             summary.openingBalanceMinorUnits
-            + summary.receivedIncomeMinorUnits
-            - summary.paidExpensesMinorUnits
+            + (summary.cashMovementMinorUnits ?? (summary.receivedIncomeMinorUnits - summary.paidExpensesMinorUnits))
         summary.calculationVersion += 1
         summary.isDirty = false
         summary.lastUpdatedAt = updatedAt
@@ -100,6 +99,17 @@ final class MonthlySummaryServiceV2 {
         }
 
         let newSummary = MonthlySummaryV2(periodKey: periodKey, periodID: periodID)
+        var earlier = FetchDescriptor<MonthlySummaryV2>(
+            predicate: #Predicate { $0.periodKey < periodKey },
+            sortBy: [SortDescriptor(\.periodKey, order: .reverse)]
+        )
+        earlier.fetchLimit = 1
+        if let closing = try context.fetch(earlier).first?.actualClosingBalanceMinorUnits {
+            newSummary.openingBalanceMinorUnits = closing
+        } else {
+            newSummary.openingBalanceMinorUnits = try context.fetch(FetchDescriptor<SpendAccountV2>())
+                .reduce(0) { $0 + $1.initialBalanceMinorUnits }
+        }
         context.insert(newSummary)
         return newSummary
     }

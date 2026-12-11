@@ -715,12 +715,11 @@ final class SpendWiseV2BackupService {
 
     private func finishRestore() throws {
         let automatic = AutomaticPaymentServiceV2(context: context)
-        for row in try context.fetch(FetchDescriptor<MonthlyTransactionV2>()) where row.kind == "income" {
-            try automatic.settle(row)
-        }
+        try automatic.settleDueTransactions(persist: false, incomeOnly: true)
         for period in try context.fetch(FetchDescriptor<MonthlyPeriodV2>()) {
             try MonthlySummaryServiceV2(context: context).rebuildSummary(periodKey: period.periodKey, persist: false)
         }
+        try MonthlyCashFlowServiceV2(context: context).refresh(rebuild: true)
         try context.save()
     }
 

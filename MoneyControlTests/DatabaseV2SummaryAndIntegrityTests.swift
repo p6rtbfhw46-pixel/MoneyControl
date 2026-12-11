@@ -57,6 +57,39 @@ struct DatabaseV2SummaryAndIntegrityTests {
     }
 
     @Test
+    func latePaymentChangesTheEffectiveMonthAndCarriesForwardAfterReversal() throws {
+        let container = try SpendWiseV2PreviewContainer.makeInMemory()
+        let context = ModelContext(container)
+        let calendar = Calendar.current
+        let january = try #require(calendar.date(from: DateComponents(year: 2080, month: 1, day: 10)))
+        let february = try #require(calendar.date(byAdding: .month, value: 1, to: january))
+        let account = SpendAccountV2(name: "Conta", currencyCode: "EUR", minorUnitScale: 2,
+                                     initialBalanceMinorUnits: 20000)
+        let period = MonthlyPeriodV2(periodKey: 208001, year: 2080, month: 1)
+        context.insert(account)
+        context.insert(period)
+        try context.save()
+        let transactions = MonthlyTransactionServiceV2(context: context)
+        let row = try transactions.create(occurrenceIdentity: "bill", periodKey: period.periodKey, periodID: period.id,
+            occurrenceKey: "bill", scheduledDate: january, description: "Despesa", amountMinorUnits: 2000,
+            currencyCode: "EUR", kind: "expense", accountID: account.id)
+        try PaymentServiceV2(context: context).recordPayment(transactionID: row.id, accountID: account.id,
+            amountMinorUnits: 2000, operationID: "late", effectID: "late", occurredAt: february)
+        context.insert(MonthlyPeriodV2(periodKey: 208003, year: 2080, month: 3))
+        try MonthlySummaryServiceV2(context: context).rebuildSummary(periodKey: 208003)
+
+        func snapshot(_ month: Int) throws -> MonthlySummaryV2? {
+            try MonthlySummaryV2Repository(context: ModelContext(container)).summary(periodKey: month)
+        }
+        #expect(try snapshot(208001)?.actualClosingBalanceMinorUnits == 20000)
+        #expect(try snapshot(208002)?.actualClosingBalanceMinorUnits == 18000)
+        #expect(try snapshot(208003)?.openingBalanceMinorUnits == 18000)
+        try transactions.reversePayment(effectID: "late")
+        #expect(try snapshot(208002)?.actualClosingBalanceMinorUnits == 20000)
+        #expect(try snapshot(208003)?.actualClosingBalanceMinorUnits == 20000)
+    }
+
+    @Test
     func integrityServiceDetectsAndRebuildsPersistedBalance() throws {
         let container = try SpendWiseV2PreviewContainer.makeInMemory()
         let context = ModelContext(container)

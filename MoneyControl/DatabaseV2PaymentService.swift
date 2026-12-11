@@ -5,8 +5,11 @@ import SwiftData
 final class PaymentServiceV2 {
     private let context: ModelContext
 
-    init(context: ModelContext) {
+    private let updateCashFlow: (Int64, Date) throws -> Void
+
+    init(context: ModelContext, updateCashFlow: ((Int64, Date) throws -> Void)? = nil) {
         self.context = context
+        self.updateCashFlow = updateCashFlow ?? MonthlyCashFlowServiceV2(context: context).apply
     }
 
     func recordPayment(
@@ -117,6 +120,7 @@ final class PaymentServiceV2 {
             , note: note
         )
         context.insert(movement)
+        try updateCashFlow(signedAmount, occurredAt)
         if !isIncome {
             let assets = AssetMovementServiceV2(context: context)
             let linkedID = "linked::" + effectID

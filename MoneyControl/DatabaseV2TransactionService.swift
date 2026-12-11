@@ -220,6 +220,7 @@ final class MonthlyTransactionServiceV2 {
     }
 
     private func removePostings(for transactionID: UUID) throws {
+        var changes: [Int: Int64] = [:]
         for movement in try context.fetch(FetchDescriptor<AccountMovementV2>(
             predicate: #Predicate { $0.transactionID == transactionID }
         )) {
@@ -229,8 +230,11 @@ final class MonthlyTransactionServiceV2 {
                 account.balanceUpdatedAt = .now
             }
             try AssetMovementServiceV2(context: context).reverseLinkedEffects(paymentEffectID: movement.effectID)
+            let key = V2PeriodKey(date: movement.occurredAt, calendar: .current).rawValue
+            changes[key, default: 0] -= movement.amountMinorUnits
             context.delete(movement)
         }
+        if !changes.isEmpty { try MonthlyCashFlowServiceV2(context: context).refresh(changes: changes) }
         try context.fetch(FetchDescriptor<PaymentHistoryEntryV2>(
             predicate: #Predicate { $0.transactionID == transactionID }
         )).forEach(context.delete)
@@ -240,6 +244,15 @@ final class MonthlyTransactionServiceV2 {
     }
 
     func reversePayment(effectID: String) throws {
+        do {
+            try reversePosting(effectID: effectID)
+        } catch {
+            context.rollback()
+            throw error
+        }
+    }
+
+    private func reversePosting(effectID: String) throws {
         guard let movement = try accountMovement(effectID: effectID),
               let transactionID = movement.transactionID,
               let transaction = try transaction(id: transactionID),
@@ -268,7 +281,10 @@ final class MonthlyTransactionServiceV2 {
         )).first {
             context.delete(audit)
         }
+        let signed = movement.amountMinorUnits
+        let date = movement.occurredAt
         context.delete(movement)
+        try MonthlyCashFlowServiceV2(context: context).apply(-signed, on: date)
 
         try rebuildAndSave(periodKey: transaction.periodKey)
     }
