@@ -17,6 +17,7 @@ final class CurrentAccountV2ViewModel {
 
     private(set) var periodKey: Int?
     private(set) var snapshot: CurrentAccountV2Snapshot?
+    private(set) var remainingCalculation: MonthRemainingCalculation?
     private(set) var presentation: CurrentAccountV2DisplayState?
     private(set) var isLoading = false
     private(set) var lastError: Error?
@@ -44,6 +45,7 @@ final class CurrentAccountV2ViewModel {
                 kind: kind,
                 status: status
             )
+            remainingCalculation = try snapshot.map { try repository.remainingCalculation(for: $0) }
             pageSize = max(1, transactionLimit)
             nextOffset = max(0, transactionOffset) + (snapshot?.transactions.count ?? 0)
             selectedKind = kind
@@ -52,6 +54,7 @@ final class CurrentAccountV2ViewModel {
             let scale = snapshot?.accountBalances.first?.minorUnitScale ?? 2
             presentation = snapshot.map { CurrentAccountV2DisplayState(snapshot: $0, minorUnitScale: scale) }
         } catch {
+            remainingCalculation = nil
             snapshot = nil
             presentation = nil
             lastError = error
@@ -75,6 +78,16 @@ final class CurrentAccountV2ViewModel {
             presentation = CurrentAccountV2DisplayState(snapshot: combined, minorUnitScale: page.accountBalances.first?.minorUnitScale ?? 2)
         } catch {
             lastError = error
+        }
+    }
+
+    func loadCalendarMonth(_ key: Int) async {
+        while let current = snapshot, current.periodKey == key,
+              nextOffset < current.matchingTransactionCount && !Task.isCancelled {
+            let previousOffset = nextOffset
+            loadNextPage()
+            guard nextOffset > previousOffset else { return }
+            await Task.yield()
         }
     }
 

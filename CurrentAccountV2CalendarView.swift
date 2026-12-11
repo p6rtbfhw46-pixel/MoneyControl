@@ -73,13 +73,13 @@ struct CurrentAccountV2CalendarView: View {
                             Button {
                                 onPay(row.id)
                             } label: {
-                                Label("Pagar", systemImage: "checkmark.circle")
+                                Label(AppStrings.text(.pay), systemImage: "checkmark.circle")
                             }
                         }
                         Button {
                             onEdit(row.id)
                         } label: {
-                            Label("Editar", systemImage: "pencil")
+                            Label(AppStrings.text(.editPrefix), systemImage: "pencil")
                         }
                     }
                 }

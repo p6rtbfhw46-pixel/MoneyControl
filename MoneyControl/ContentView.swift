@@ -867,57 +867,54 @@ struct ContentView: View {
         calculator.monthSummary(in: month).unpaidExpenses
     }
 
-    private var unpaidExpenseLines: [UnpaidExpenseLine] {
-        let sourceTransactions = shouldApplyFiltersToSummaryCards ? selectedFilteredTransactions : selectedTransactions
-
-        return sourceTransactions
-            .filter { $0.kind == TransactionKind.expense.rawValue }
-            .flatMap { transaction in
-                transaction.occurrenceDays(in: selectedMonth, exclusions: exclusions).compactMap { day -> UnpaidExpenseLine? in
-                    let occurrenceDay = transaction.recurrence == .weekly ? day : nil
-                    let scheduledAmount = transaction.scheduledAmount(in: selectedMonth, occurrenceDay: occurrenceDay)
-                    let paidAmount = paidAmount(for: transaction, in: selectedMonth, occurrenceDay: occurrenceDay)
-                    let remainingAmount = max(scheduledAmount - paidAmount, 0)
-                    guard remainingAmount > 0.005 else { return nil }
-
-                    return UnpaidExpenseLine(
-                        title: unpaidExpenseTitle(for: transaction),
-                        subtitle: unpaidExpenseSubtitle(for: transaction, day: day),
-                        day: day,
-                        scheduledAmount: scheduledAmount,
-                        paidAmount: paidAmount,
-                        remainingAmount: remainingAmount,
-                        isWeekly: transaction.recurrence == .weekly
-                    )
-                }
-            }
-            .sorted { first, second in
-                if first.day != second.day { return first.day < second.day }
-                return first.title.localizedCaseInsensitiveCompare(second.title) == .orderedAscending
-            }
-    }
+    @State private var unpaidExpenseLines: [UnpaidExpenseLine] = []
 
     private var unpaidExpenseLinesTotal: Double {
         unpaidExpenseLines.reduce(0) { $0 + $1.remainingAmount }
     }
 
-    private func unpaidExpenseTitle(for transaction: MoneyTransaction) -> String {
-        let title = transaction.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        return title.isEmpty ? transaction.displayName : title
-    }
-
-    private func unpaidExpenseSubtitle(for transaction: MoneyTransaction, day: Int) -> String {
-        var parts = ["Dia \(day)"]
-
-        if transaction.recurrence == .weekly {
-            parts.append(AppStrings.text(.weeklyRecurrence))
+    private func openUnpaidExpensesBreakdown() {
+        do {
+            let repository = CurrentAccountV2Repository(context: modelContext)
+            var offset = 0
+            var lines: [UnpaidExpenseLine] = []
+            let query = freeTextFilter.trimmingCharacters(in: .whitespacesAndNewlines)
+            while true {
+                let page = try repository.load(periodKey: selectedMonthV2PeriodKey, transactionLimit: 200,
+                    transactionOffset: offset, kind: "expense", status: "unpaid")
+                let scale = page.accountBalances.first?.minorUnitScale ?? 2
+                for row in page.transactions {
+                    let remaining = row.scheduledAmountMinorUnits - row.paidOrReceivedAmountMinorUnits
+                    guard remaining > 0 else { continue }
+                    let name = row.expenseName ?? ""
+                    if shouldApplyFiltersToSummaryCards {
+                        if paymentFilter == .paid || currentAccountV2KindFilter == "income" { continue }
+                        if !filteredCategories.isEmpty && !filteredCategories.contains(where: { $0.rawValue == row.category }) { continue }
+                        if !filteredExpenseType.isEmpty && !name.localizedCaseInsensitiveContains(filteredExpenseType) { continue }
+                        if !query.isEmpty && !row.descriptionText.localizedCaseInsensitiveContains(query) &&
+                            !name.localizedCaseInsensitiveContains(query) { continue }
+                    }
+                    let day = Calendar.current.component(.day, from: row.scheduledDate)
+                    let weekly = row.recurrenceFrequency == "weekly"
+                    let title = row.descriptionText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    var parts = ["Dia \(day)"]
+                    if weekly { parts.append(AppStrings.text(.weeklyRecurrence)) }
+                    if !name.isEmpty && name != title { parts.append(name) }
+                    func amount(_ units: Int64) -> Double {
+                        NSDecimalNumber(decimal: MoneyV2Value(minorUnits: units, currencyCode: page.accountBalances.first?.currencyCode ?? "EUR", minorUnitScale: scale).decimalValue).doubleValue
+                    }
+                    lines.append(UnpaidExpenseLine(title: title.isEmpty ? name : title, subtitle: parts.joined(separator: " - "),
+                        day: day, scheduledAmount: amount(row.scheduledAmountMinorUnits),
+                        paidAmount: amount(row.paidOrReceivedAmountMinorUnits), remainingAmount: amount(remaining), isWeekly: weekly))
+                }
+                offset += page.transactions.count
+                if page.transactions.isEmpty || offset >= page.matchingTransactionCount { break }
+            }
+            unpaidExpenseLines = lines.sorted { $0.day == $1.day ? $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending : $0.day < $1.day }
+            showsUnpaidExpensesBreakdown = true
+        } catch {
+            saveNoticeCenter.show(.saved(error.localizedDescription))
         }
-
-        if !transaction.displayName.isEmpty, transaction.displayName != transaction.title {
-            parts.append(transaction.displayName)
-        }
-
-        return parts.joined(separator: " - ")
     }
 
     private var monthIncome: Double {
@@ -1860,6 +1857,7 @@ struct ContentView: View {
             }
         }
         .listStyle(.sidebar)
+        .accessibilityIdentifier("management.sidebar")
         .scrollContentBackground(.hidden)
         .background(AppPalette.appBackground)
         .navigationTitle(AppStrings.text(.appName))
@@ -1954,9 +1952,7 @@ struct ContentView: View {
         let primaryBalance = presentation?.accounts.first.map {
             NSDecimalNumber(decimal: $0.balance).doubleValue
         } ?? 0
-        let v2MonthRemaining = summary.map {
-            NSDecimalNumber(decimal: $0.openingBalance + $0.projectedIncome - $0.unpaidExpenses).doubleValue
-        }
+        let calculation = currentAccountV2ViewModel?.remainingCalculation
         let v2Unpaid = summary.map {
             NSDecimalNumber(decimal: $0.unpaidExpenses).doubleValue
         } ?? 0
@@ -1968,13 +1964,13 @@ struct ContentView: View {
             hasFutureReservation: false,
             shouldShowMonthUnpaid: selectedMonth.monthStart >= currentMonth.monthStart,
             monthUnpaid: v2Unpaid,
-            monthRemaining: v2MonthRemaining,
+            monthRemaining: calculation?.result,
             onMonthUnpaidTap: {
-                showsUnpaidExpensesBreakdown = true
+                openUnpaidExpensesBreakdown()
             },
             onMonthRemainingTap: {
                 presentMonthRemainingBreakdown(
-                    currentAccountSummaryMetrics?.monthRemainingCalculation
+                    calculation
                 )
             }
         )
@@ -2096,6 +2092,10 @@ struct ContentView: View {
                 onEdit: openV2TransactionEditor,
                 onPay: openV2PaymentEditor
             )
+            .task(id: presentation.periodKey) {
+                guard let model = currentAccountV2ViewModel else { return }
+                await model.loadCalendarMonth(presentation.periodKey)
+            }
             .id(selectedMonthOffset)
             .transition(monthPageTransition)
             .animation(.snappy, value: selectedMonthOffset)
@@ -3795,11 +3795,12 @@ struct ContentView: View {
         if let presentation = currentAccountV2ViewModel?.presentation {
             CurrentAccountV2SummaryBar(
                 presentation: presentation,
+                monthRemaining: currentAccountV2ViewModel?.remainingCalculation,
                 usesSidebarNavigation: usesSidebarNavigation,
                 showsBalanceCard: showsCurrentAccountBalanceCard,
                 showsPlanningCards: showsCurrentAccountPlanningCards,
                 onOpenAccounts: openAccountsManagement,
-                onOpenUnpaidExpenses: { showsUnpaidExpensesBreakdown = true },
+                onOpenUnpaidExpenses: openUnpaidExpensesBreakdown,
                 onOpenMonthRemaining: { calculation in
                     presentMonthRemainingBreakdown(calculation)
                 }
@@ -3807,11 +3808,12 @@ struct ContentView: View {
         } else {
             CurrentAccountV2SummaryBar(
                 presentation: nil,
+                monthRemaining: nil,
                 usesSidebarNavigation: usesSidebarNavigation,
                 showsBalanceCard: showsCurrentAccountBalanceCard,
                 showsPlanningCards: showsCurrentAccountPlanningCards,
                 onOpenAccounts: openAccountsManagement,
-                onOpenUnpaidExpenses: { showsUnpaidExpensesBreakdown = true },
+                onOpenUnpaidExpenses: openUnpaidExpensesBreakdown,
                 onOpenMonthRemaining: { calculation in
                     presentMonthRemainingBreakdown(calculation)
                 }

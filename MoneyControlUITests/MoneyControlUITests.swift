@@ -42,9 +42,22 @@ final class MoneyControlUITests: XCTestCase {
 
     @MainActor
     func testOpensAccountsFromManagement() throws {
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { if isPad { XCUIDevice.shared.orientation = .portrait } }
         app.launch()
         XCTAssertTrue(element(identifier: "app.main").waitForExistence(timeout: 10))
         dismissLaunchNoticeIfNeeded()
+
+        if isPad {
+            let sidebar = app.descendants(matching: .any)["management.sidebar"].firstMatch
+            let accounts = sidebar.buttons["Accounts"].firstMatch
+            for _ in 0..<4 where !accounts.isHittable { sidebar.swipeUp() }
+            XCTAssertTrue(accounts.isHittable)
+            accounts.tap()
+            XCTAssertTrue(app.navigationBars["Accounts"].waitForExistence(timeout: 5))
+            return
+        }
 
         let tabBar = app.tabBars.firstMatch
         XCTAssertTrue(tabBar.waitForExistence(timeout: 5))
@@ -98,6 +111,19 @@ final class MoneyControlUITests: XCTestCase {
                 print("SWV2_UI \(count) \(ready - start) \(end - scrollStart)")
                 app.terminate()
             }
+        }
+    }
+
+    @MainActor
+    func testScrollPerformanceWithLargeHistory() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["SPENDWISE_UI_FIXTURES"] == "1")
+        app.launchEnvironment["SPENDWISE_UI_FIXTURE"] = "500000"
+        app.launchArguments += ["-launchPaymentReminderEnabled", "NO"]
+        app.launch()
+        XCTAssertTrue(element(identifier: "app.main").waitForExistence(timeout: 30))
+        measure(metrics: [XCTOSSignpostMetric.scrollingAndDecelerationMetric, XCTHitchMetric(application: app)]) {
+            app.swipeUp()
+            app.swipeDown()
         }
     }
 

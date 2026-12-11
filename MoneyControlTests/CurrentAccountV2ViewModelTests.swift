@@ -6,6 +6,40 @@ import Testing
 @MainActor
 struct CurrentAccountV2ViewModelTests {
     @Test
+    func spendingCardSeparatesReceivedIncomeReservedForNextMonth() throws {
+        let container = try SpendWiseV2PreviewContainer.makeInMemory()
+        let context = ModelContext(container)
+        let now = try #require(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 10)))
+        let period = MonthlyPeriodV2(periodKey: 202612, year: 2026, month: 12)
+        let next = MonthlyPeriodV2(periodKey: 202701, year: 2027, month: 1)
+        context.insert(period)
+        context.insert(next)
+        let account = SpendAccountV2(name: "Conta", currencyCode: "EUR", minorUnitScale: 2, currentBalanceMinorUnits: 20000)
+        context.insert(account)
+        let reserved = MonthlyTransactionV2(occurrenceIdentity: "reserved", periodID: period.id, periodKey: period.periodKey,
+            occurrenceKey: "reserved", scheduledDate: now, descriptionText: "Vencimento", scheduledAmountMinorUnits: 10000,
+            paidOrReceivedAmountMinorUnits: 10000, currencyCode: "EUR", kind: "income", status: "paid")
+        reserved.budgetPeriodKey = next.periodKey
+        context.insert(reserved)
+        context.insert(MonthlyTransactionV2(occurrenceIdentity: "pending", periodID: period.id, periodKey: period.periodKey,
+            occurrenceKey: "pending", scheduledDate: now.addingTimeInterval(86400), descriptionText: "Receita",
+            scheduledAmountMinorUnits: 3000, currencyCode: "EUR", kind: "income"))
+        let summary = MonthlySummaryV2(periodKey: period.periodKey, periodID: period.id)
+        summary.unpaidExpensesMinorUnits = 2000
+        let upcoming = MonthlySummaryV2(periodKey: next.periodKey, periodID: next.id)
+        upcoming.projectedIncomeMinorUnits = 10000
+        upcoming.unpaidExpensesMinorUnits = 5000
+        context.insert(summary)
+        context.insert(upcoming)
+        try context.save()
+        let repository = CurrentAccountV2Repository(context: context)
+        let december = try repository.remainingCalculation(for: repository.load(periodKey: period.periodKey, transactionLimit: 1), now: now)
+        let january = try repository.remainingCalculation(for: repository.load(periodKey: next.periodKey), now: now)
+        #expect(december == MonthRemainingCalculation(base: 100, income: 30, unpaidExpenses: 20))
+        #expect(january == MonthRemainingCalculation(base: 110, income: 100, unpaidExpenses: 50))
+    }
+
+    @Test
     func reloadUsesSelectedPeriodAndPersistedSummary() throws {
         let container = try SpendWiseV2PreviewContainer.makeInMemory()
         let context = ModelContext(container)
@@ -65,7 +99,7 @@ struct CurrentAccountV2ViewModelTests {
     }
 
     @Test
-    func listPagesKeepOccurrenceIdentifiersAndEditableReceivedIncome() throws {
+    func listPagesKeepOccurrenceIdentifiersAndEditableReceivedIncome() async throws {
         let container = try SpendWiseV2PreviewContainer.makeInMemory()
         let context = ModelContext(container)
         let period = MonthlyPeriodV2(periodKey: 202612, year: 2026, month: 12)
@@ -87,7 +121,7 @@ struct CurrentAccountV2ViewModelTests {
         #expect(model.presentation?.rows.count == 2)
         model.loadNextPage()
         #expect(model.presentation?.rows.count == 4)
-        model.loadNextPage()
+        await model.loadCalendarMonth(period.periodKey)
         model.loadNextPage()
         let rows = try #require(model.presentation?.rows)
         #expect(Set(rows.map(\.id)).count == 5)

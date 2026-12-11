@@ -21,6 +21,19 @@ struct CurrentAccountV2ListView: View {
     @State private var expandedRowID: UUID?
     @State private var pendingDeleteRowID: UUID?
 
+    private var hasActiveFilters: Bool {
+        paymentFilter != .all || incomeFilter != .all || !filteredCategories.isEmpty ||
+            !filteredExpenseType.isEmpty || !freeTextFilter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var deleteConfirmationTitle: String {
+        guard let row = presentation.rows.first(where: { $0.id == pendingDeleteRowID }) else {
+            return AppStrings.text(.deleteConfirmation)
+        }
+        let type = AppStrings.text(row.isIncome ? .incomeLowercase : .expenseLowercase)
+        return "\(AppStrings.text(.deleteConfirmation)) - \(type) \(NSDecimalNumber(decimal: row.amount).doubleValue.currencyText)"
+    }
+
     private var visibleRows: [CurrentAccountV2DisplayRow] {
         presentation.rows
             .filter { row in
@@ -71,6 +84,7 @@ struct CurrentAccountV2ListView: View {
                     return first.title.localizedCaseInsensitiveCompare(second.title) == .orderedAscending
                 case .paymentStatusNewestFirst, .currentPaymentStatusOrder:
                     if first.isPending != second.isPending { return first.isPending }
+                    if sortOrder == .currentPaymentStatusOrder && !first.isPending { return first.date < second.date }
                     return first.date > second.date
                 }
             }
@@ -122,7 +136,7 @@ struct CurrentAccountV2ListView: View {
                             Button {
                                 onPay(row.id)
                             } label: {
-                                Label("Pagar", systemImage: "checkmark.circle")
+                                Label(AppStrings.text(.pay), systemImage: "checkmark.circle")
                             }
                             .tint(AppPalette.primary)
                         }
@@ -137,15 +151,15 @@ struct CurrentAccountV2ListView: View {
                         Button {
                             onEdit(row.id)
                         } label: {
-                            Label("Editar", systemImage: "pencil")
+                            Label(AppStrings.text(.editPrefix), systemImage: "pencil")
                         }
                         .tint(.blue)
 
-                        if !row.isPaidOrReceived && !row.isCancelled {
+                        if row.recurrenceFrequency != nil && !row.isPaidOrReceived && !row.isCancelled {
                             Button {
                                 onExclude(row.id)
                             } label: {
-                                Label("Excluir ocorrência", systemImage: "calendar.badge.minus")
+                                Label(AppStrings.text(.onlyThisMonth), systemImage: "calendar.badge.minus")
                             }
                             .tint(.orange)
                         }
@@ -171,13 +185,14 @@ struct CurrentAccountV2ListView: View {
         .overlay {
             if visibleRows.isEmpty {
                 ContentUnavailableView(
-                    AppStrings.text(.noTransactions),
-                    systemImage: "tray",
-                    description: Text("Não existem movimentos neste período.")
+                    AppStrings.text(hasActiveFilters ? .noFilteredTransactions : .noTransactions),
+                    systemImage: "calendar",
+                    description: Text(AppStrings.text(hasActiveFilters ? .noFilteredTransactionsDescription : .noTransactionsDescription))
                 )
+                .foregroundStyle(AppPalette.background)
             }
         }
-        .alert("Apagar movimento?", isPresented: Binding(
+        .alert(deleteConfirmationTitle, isPresented: Binding(
             get: { pendingDeleteRowID != nil },
             set: { if !$0 { pendingDeleteRowID = nil } }
         )) {
@@ -190,8 +205,6 @@ struct CurrentAccountV2ListView: View {
                 }
                 self.pendingDeleteRowID = nil
             }
-        } message: {
-            Text("Esta ação não pode ser desfeita.")
         }
     }
 

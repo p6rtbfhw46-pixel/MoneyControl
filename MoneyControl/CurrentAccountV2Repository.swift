@@ -175,10 +175,47 @@ final class CurrentAccountV2Repository {
         )
     }
 
+    func remainingCalculation(for snapshot: CurrentAccountV2Snapshot, now: Date = .now) throws -> MonthRemainingCalculation {
+        let current = V2PeriodKey(date: now, calendar: .current)
+        let key = current.rawValue
+        let selected = snapshot.periodKey
+        guard selected >= key && selected <= current.addingMonths(2).rawValue else {
+            return MonthRemainingCalculation(base: 0, income: 0, unpaidExpenses: 0)
+        }
+
+        let reserved = try context.fetch(FetchDescriptor<MonthlyTransactionV2>(predicate: #Predicate {
+            $0.kind == "income" && $0.periodKey <= key && ($0.budgetPeriodKey ?? 0) > key
+                && $0.paidOrReceivedAmountMinorUnits > 0 && !$0.isExcluded && !$0.isCancelled
+        })).reduce(Int64.zero) { $0 + $1.paidOrReceivedAmountMinorUnits }
+        let pending = try context.fetch(FetchDescriptor<MonthlyTransactionV2>(predicate: #Predicate {
+            $0.periodKey == key && $0.kind == "income" && ($0.budgetPeriodKey ?? key) == key
+                && $0.status != "paid" && !$0.isExcluded && !$0.isCancelled
+        })).reduce(Int64.zero) { $0 + max(0, $1.scheduledAmountMinorUnits - $1.paidOrReceivedAmountMinorUnits) }
+        let account = snapshot.accountBalances.first
+        func amount(_ units: Int64) -> Double {
+            NSDecimalNumber(decimal: MoneyV2Value(minorUnits: units, currencyCode: account?.currencyCode ?? "EUR",
+                                                  minorUnitScale: account?.minorUnitScale ?? 2).decimalValue).doubleValue
+        }
+
+        var base = snapshot.accountBalances.reduce(Int64.zero) { $0 + $1.currentBalanceMinorUnits } - reserved
+        for offset in 0...2 {
+            let period = current.addingMonths(offset).rawValue
+            let summary = try fetchSummary(periodKey: period)
+            let income = offset == 0 ? pending : summary?.projectedIncomeMinorUnits ?? 0
+            let unpaid = summary?.unpaidExpensesMinorUnits ?? 0
+            if period == selected {
+                return MonthRemainingCalculation(base: amount(base), income: amount(income), unpaidExpenses: amount(unpaid))
+            }
+            base += income - unpaid
+        }
+        return MonthRemainingCalculation(base: 0, income: 0, unpaidExpenses: 0)
+    }
+
     private func allAccounts() throws -> [SpendAccountV2] {
-        try context.fetch(FetchDescriptor<SpendAccountV2>(
+        let accounts = try context.fetch(FetchDescriptor<SpendAccountV2>(
             sortBy: [SortDescriptor(\.name), SortDescriptor(\.id)]
         ))
+        return accounts.filter(\.isPrimary) + accounts.filter { !$0.isPrimary }
     }
 
     private func allRecurringTransactions(ids: [UUID]) throws -> [UUID: RecurringTransactionV2] {
@@ -211,32 +248,8 @@ final class CurrentAccountV2Repository {
         kind: String?,
         status: String?
     ) throws -> [MonthlyTransactionV2] {
-        let predicate: Predicate<MonthlyTransactionV2>
-        switch (kind, status) {
-        case let (.some(kind), .some(status)):
-            if status == "unpaid" {
-                predicate = #Predicate {
-                    !$0.isCancelled && !$0.isExcluded && $0.periodKey == periodKey && $0.kind == kind && $0.status != "paid"
-                }
-            } else {
-                predicate = #Predicate {
-                    !$0.isCancelled && !$0.isExcluded && $0.periodKey == periodKey && $0.kind == kind && $0.status == status
-                }
-            }
-        case let (.some(kind), nil):
-            predicate = #Predicate { !$0.isCancelled && !$0.isExcluded && $0.periodKey == periodKey && $0.kind == kind }
-        case let (nil, .some(status)):
-            if status == "unpaid" {
-                predicate = #Predicate { !$0.isCancelled && !$0.isExcluded && $0.periodKey == periodKey && $0.status != "paid" }
-            } else {
-                predicate = #Predicate { !$0.isCancelled && !$0.isExcluded && $0.periodKey == periodKey && $0.status == status }
-            }
-        case (nil, nil):
-            predicate = #Predicate { !$0.isCancelled && !$0.isExcluded && $0.periodKey == periodKey }
-        }
-
         var descriptor = FetchDescriptor<MonthlyTransactionV2>(
-            predicate: predicate,
+            predicate: transactionPredicate(periodKey: periodKey, kind: kind, status: status),
             sortBy: [SortDescriptor(\.scheduledDate), SortDescriptor(\.id)]
         )
         descriptor.fetchLimit = max(1, limit)

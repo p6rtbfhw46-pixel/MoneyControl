@@ -3,6 +3,7 @@ import SwiftUI
 /// Original summary-card chrome backed by the V2 presentation state.
 struct CurrentAccountV2SummaryBar: View {
     let presentation: CurrentAccountV2DisplayState?
+    let monthRemaining: MonthRemainingCalculation?
     let usesSidebarNavigation: Bool
     let showsBalanceCard: Bool
     let showsPlanningCards: Bool
@@ -43,15 +44,6 @@ struct CurrentAccountV2SummaryBar: View {
         return String(
             format: AppStrings.text(.totalAllAccountsSummary),
             total.currencyText
-        )
-    }
-
-    private var monthRemaining: MonthRemainingCalculation? {
-        guard let summary else { return nil }
-        return MonthRemainingCalculation(
-            base: NSDecimalNumber(decimal: summary.openingBalance).doubleValue,
-            income: NSDecimalNumber(decimal: summary.projectedIncome).doubleValue,
-            unpaidExpenses: NSDecimalNumber(decimal: summary.unpaidExpenses).doubleValue
         )
     }
 
