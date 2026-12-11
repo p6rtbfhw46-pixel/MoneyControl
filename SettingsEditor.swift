@@ -24,17 +24,6 @@ struct SettingsEditor: View {
     private let payments: [ExpensePayment] = []
     private let paymentHistory: [PaymentHistoryEntry] = []
     private let exclusions: [RecurrenceExclusion] = []
-    private let creditAccounts: [CreditAccount] = []
-    private let creditMovements: [CreditMovement] = []
-    private let savingAccounts: [SavingAccount] = []
-    private let savingMovements: [SavingMovement] = []
-    private let spendAccounts: [SpendAccount] = []
-    private let accountMovements: [AccountMovement] = []
-    private let auditLogEntries: [AuditLogEntry] = []
-    private let plannings: [Planning] = []
-    private let planningItemTypes: [PlanningItemType] = []
-    private let planningItems: [PlanningItem] = []
-    private let planningMovements: [PlanningMovement] = []
     @State private var editorRequest: TransactionEditorRequest?
     @State private var saveNotice: SaveResultNotice?
     @State private var selectedList = 0
@@ -45,7 +34,7 @@ struct SettingsEditor: View {
     @State private var isExportingBackup = false
     @State private var isImportingBackup = false
     @State private var backupDocument = SpendWiseBackupDocument(data: Data())
-    @State private var pendingImportedBackup: SpendWiseBackup?
+    @State private var pendingImportedBackup: Data?
     @State private var pendingEncryptedBackup: EncryptedSpendWiseBackup?
     @State private var backupNotice: BackupNotice?
     @State private var backupHelp: BackupNotice?
@@ -867,9 +856,8 @@ struct SettingsEditor: View {
                 throw BackupError.passwordMismatch
             }
 
-            let backupData = try encodedBackupData()
-            let encryptedBackup = try EncryptedSpendWiseBackup(backupData: backupData, password: exportPassword)
-            backupDocument = SpendWiseBackupDocument(data: try encodedData(for: encryptedBackup))
+            let service = SpendWiseV2BackupService(context: modelContext)
+            backupDocument = SpendWiseBackupDocument(data: try service.exportEncryptedData(password: exportPassword))
             exportPassword = ""
             exportPasswordConfirmation = ""
             isExportingBackup = true
@@ -908,8 +896,8 @@ struct SettingsEditor: View {
                 }
 
                 let data = try Data(contentsOf: url)
-                if let backup = try? decodedBackup(from: data) {
-                    pendingImportedBackup = backup
+                if (try? SpendWiseV2BackupService(context: modelContext).detectBackupKind(data)) != nil {
+                    pendingImportedBackup = data
                 } else if let encryptedBackup = try? JSONDecoder().decode(EncryptedSpendWiseBackup.self, from: data) {
                     pendingEncryptedBackup = encryptedBackup
                     importPassword = ""
@@ -941,7 +929,8 @@ struct SettingsEditor: View {
             }
 
             let backupData = try pendingEncryptedBackup.decrypt(password: importPassword)
-            pendingImportedBackup = try decodedBackup(from: backupData)
+            _ = try SpendWiseV2BackupService(context: modelContext).detectBackupKind(backupData)
+            pendingImportedBackup = backupData
             self.pendingEncryptedBackup = nil
             importPassword = ""
         } catch {
@@ -950,46 +939,6 @@ struct SettingsEditor: View {
                 message: backupErrorMessage(error)
             )
         }
-    }
-
-    private func encodedBackupData() throws -> Data {
-        let backup = SpendWiseBackup(
-            transactions: transactions.map { BackupTransaction(transaction: $0) },
-            payments: payments.map { BackupPayment(payment: $0) },
-            paymentHistory: paymentHistory.map { BackupPaymentHistoryEntry(entry: $0) },
-            exclusions: exclusions.map { BackupExclusion(exclusion: $0) },
-            creditAccounts: creditAccounts.map { BackupCreditAccount(credit: $0) },
-            creditMovements: creditMovements.map { BackupCreditMovement(movement: $0) },
-            savingAccounts: savingAccounts.map { BackupSavingAccount(saving: $0) },
-            savingMovements: savingMovements.map { BackupSavingMovement(movement: $0) },
-            spendAccounts: spendAccounts.map { BackupSpendAccount(account: $0) },
-            accountMovements: accountMovements.map { BackupAccountMovement(movement: $0) },
-            auditLogEntries: auditLogEntries.map { BackupAuditLogEntry(entry: $0) },
-            plannings: plannings.map { BackupPlanning(planning: $0) },
-            planningItemTypes: planningItemTypes.map { BackupPlanningItemType(itemType: $0) },
-            planningItems: planningItems.map { BackupPlanningItem(item: $0) },
-            planningMovements: planningMovements.map { BackupPlanningMovement(movement: $0) }
-        )
-        return try encodedData(for: backup)
-    }
-
-    private func encodedData<T: Encodable>(for value: T) throws -> Data {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        return try encoder.encode(value)
-    }
-
-    private func decodedBackup(from data: Data) throws -> SpendWiseBackup {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        let backup = try decoder.decode(SpendWiseBackup.self, from: data)
-        guard backup.version == SpendWiseBackup.currentVersion,
-              backup.structureIdentifier == SpendWiseBackup.currentStructureIdentifier else {
-            throw BackupError.unsupportedVersion
-        }
-        try backup.validateIntegrity()
-        return backup
     }
 
     private func backupErrorMessage(_ error: Error) -> String {
@@ -1013,75 +962,9 @@ struct SettingsEditor: View {
         guard let backup = pendingImportedBackup else { return }
 
         do {
-            try SpendWiseV2BackupService(context: modelContext).importLegacyData(backup)
+            try SpendWiseV2BackupService(context: modelContext).importData(backup)
             pendingImportedBackup = nil
             NotificationCenter.default.post(name: .spendWiseStoreDidRestore, object: nil)
-            backupNotice = BackupNotice(
-                title: AppStrings.text(.importBackupSuccessTitle),
-                message: "O backup V1 foi convertido para o store V2. Os dados da app foram atualizados."
-            )
-        } catch {
-            modelContext.rollback()
-            backupNotice = BackupNotice(
-                title: AppStrings.text(.importBackupFailureTitle),
-                message: backupErrorMessage(error)
-            )
-        }
-        return
-
-        payments.forEach(modelContext.delete)
-        paymentHistory.forEach(modelContext.delete)
-        exclusions.forEach(modelContext.delete)
-        transactions.forEach(modelContext.delete)
-        creditMovements.forEach(modelContext.delete)
-        creditAccounts.forEach(modelContext.delete)
-        savingMovements.forEach(modelContext.delete)
-        savingAccounts.forEach(modelContext.delete)
-        accountMovements.forEach(modelContext.delete)
-        spendAccounts.forEach(modelContext.delete)
-        auditLogEntries.forEach(modelContext.delete)
-        planningMovements.forEach(modelContext.delete)
-        planningItems.forEach(modelContext.delete)
-        planningItemTypes.forEach(modelContext.delete)
-        plannings.forEach(modelContext.delete)
-
-        let importedTransactions = backup.transactions.map(\.model)
-        let importedPayments = backup.payments.map(\.model)
-        let importedPaymentHistory = backup.paymentHistory.map(\.model)
-        let importedExclusions = backup.exclusions.map(\.model)
-        let importedSpendAccounts = backup.spendAccounts.map(\.model)
-        let importedAccountMovements = backup.accountMovements.map(\.model)
-        let importedAuditLogEntries = backup.auditLogEntries.map(\.model)
-
-        importedTransactions.forEach(modelContext.insert)
-        importedPayments.forEach(modelContext.insert)
-        importedPaymentHistory.forEach(modelContext.insert)
-        importedExclusions.forEach(modelContext.insert)
-        backup.creditAccounts.map(\.model).forEach(modelContext.insert)
-        backup.creditMovements.map(\.model).forEach(modelContext.insert)
-        backup.savingAccounts.map(\.model).forEach(modelContext.insert)
-        backup.savingMovements.map(\.model).forEach(modelContext.insert)
-        importedSpendAccounts.forEach(modelContext.insert)
-        importedAccountMovements.forEach(modelContext.insert)
-        importedAuditLogEntries.forEach(modelContext.insert)
-        backup.plannings.map(\.model).forEach(modelContext.insert)
-        backup.planningItemTypes.map(\.model).forEach(modelContext.insert)
-        backup.planningItems.map(\.model).forEach(modelContext.insert)
-        backup.planningMovements.map(\.model).forEach(modelContext.insert)
-        BackupAccountMigration.normalizeImportedAccounts(
-            modelContext: modelContext,
-            transactions: importedTransactions,
-            payments: importedPayments,
-            paymentHistory: importedPaymentHistory,
-            exclusions: importedExclusions,
-            spendAccounts: importedSpendAccounts,
-            accountMovements: importedAccountMovements
-        )
-
-        pendingImportedBackup = nil
-
-        do {
-            try modelContext.save()
             backupNotice = BackupNotice(
                 title: AppStrings.text(.importBackupSuccessTitle),
                 message: AppStrings.text(.importBackupSuccessMessage)
@@ -1090,9 +973,10 @@ struct SettingsEditor: View {
             modelContext.rollback()
             backupNotice = BackupNotice(
                 title: AppStrings.text(.importBackupFailureTitle),
-                message: error.localizedDescription
+                message: backupErrorMessage(error)
             )
         }
+
     }
 
     private func perform(_ action: SettingsListAction) {

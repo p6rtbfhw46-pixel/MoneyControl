@@ -156,7 +156,11 @@ struct DatabaseV2BackupServiceTests {
             #expect(summary.unpaidExpensesMinorUnits == 3_000)
         }
         try assertRestored()
-        try restore.importData(restore.exportData())
+        let protectedBackup = try restore.exportEncryptedData(password: "fixture-password")
+        let envelope = try JSONDecoder().decode(EncryptedSpendWiseBackup.self, from: protectedBackup)
+        let contents = try envelope.decrypt(password: "fixture-password")
+        #expect(try restore.detectBackupKind(contents) == .v2)
+        try restore.importData(contents)
         try assertRestored()
         try MonthlyTransactionServiceV2(context: context).delete(transactionID: salary.id)
         #expect(try context.fetch(FetchDescriptor<SpendAccountV2>()).first?.currentBalanceMinorUnits == 18_000)
@@ -209,6 +213,45 @@ struct DatabaseV2BackupServiceTests {
         #expect(try restored.fetch(FetchDescriptor<SpendAccountV2>()).first?.currentBalanceMinorUnits == 10_500)
         #expect(try restored.fetchCount(FetchDescriptor<AccountMovementV2>()) == 1)
         #expect(try restored.fetch(FetchDescriptor<PaymentHistoryEntryV2>()).first?.id == historyID)
+    }
+
+    @Test
+    func nativeRestoreKeepsPlanningItemTypeAndLinkedMovement() throws {
+        let container = try SpendWiseV2PreviewContainer.makeInMemory()
+        let context = ModelContext(container)
+        let plan = PlanningV2(name: "Viagem")
+        plan.type = "travel"
+        plan.totalBudgetMinorUnits = 100000
+        let type = PlanningItemTypeV2(planningID: plan.id, name: "Viagem de comboio", icon: "tram", isCustom: true)
+        let item = PlanningItemV2(planningID: plan.id, title: "Lisboa", targetAmountMinorUnits: 2000, currencyCode: "EUR")
+        item.itemTypeID = type.id
+        item.sortOrder = 2.5
+        let saving = SavingAccountV2(name: "Férias", currencyCode: "EUR")
+        let expense = SavingMovementV2(effectID: "withdraw", operationID: "plan", savingAccountID: saving.id,
+            amountMinorUnits: -500, currencyCode: "EUR", kind: "withdrawal", occurredAt: .now)
+        let movement = PlanningMovementV2(effectID: "bilhete", operationID: "plan", planningID: plan.id,
+            planningItemID: item.id, amountMinorUnits: 500, currencyCode: "EUR", occurredAt: .now, kind: "saving")
+        movement.savingID = saving.id
+        movement.savingEffectID = expense.effectID
+        context.insert(plan)
+        context.insert(type)
+        context.insert(item)
+        context.insert(saving)
+        context.insert(expense)
+        context.insert(movement)
+        try context.save()
+        let service = SpendWiseV2BackupService(context: context)
+        try service.importData(service.exportData())
+        let restored = ModelContext(container)
+        #expect(try restored.fetch(FetchDescriptor<PlanningV2>()).first?.totalBudgetMinorUnits == 100000)
+        let restoredType = try #require(restored.fetch(FetchDescriptor<PlanningItemTypeV2>()).first)
+        let restoredItem = try #require(restored.fetch(FetchDescriptor<PlanningItemV2>()).first)
+        #expect(restoredType.name == "Viagem de comboio")
+        #expect(restoredItem.itemTypeID == restoredType.id)
+        #expect(restoredItem.sortOrder == 2.5)
+        let restoredMovement = try #require(restored.fetch(FetchDescriptor<PlanningMovementV2>()).first)
+        #expect(restoredMovement.planningItemID == restoredItem.id)
+        #expect(restoredMovement.savingEffectID == "withdraw")
     }
 
     @Test

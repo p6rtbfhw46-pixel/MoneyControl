@@ -169,7 +169,7 @@ struct DatabaseV2MigrationService {
             return "quarterly"
         case "semiannual", "semi-annually":
             return "semiannual"
-        case "annual", "yearly":
+        case "annual", "yearly", "yearlymonth":
             return "annual"
         default:
             return "monthly"
