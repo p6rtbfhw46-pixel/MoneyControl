@@ -1750,3 +1750,11 @@ O fluxo normal da app está V2-only no container e nas rotas migradas, mas a
 missão global ainda não pode ser declarada tecnicamente concluída enquanto os
 tipos/helpers V1 compilados não forem isolados do target normal e enquanto a
 validação Release/visual/financeira final não for executada.
+
+## 11 de dezembro de 2026 — branch incremental-performance
+
+A aplicação desta branch abre o contentor V2. A integração da antiga worktree V2 ficou no commit 18bbce4. Os testes de persistência e carga usam bases sintéticas. O benchmark V1 referido nas notas históricas já foi retirado da suite. A lista local de branches contém main e refactor/incremental-performance. O commit de referência da main continua a ser 81acf34.
+
+Foram corrigidos o restauro de pagamentos agregados, a conciliação de créditos já presentes no extrato, a edição e remoção de receitas recebidas e a reversão dos efeitos associados à conta e à poupança. Os testes abrangem a passagem da véspera para o dia 10 e a mudança da conta de destino. O relatório DATABASE_VALIDATION_REPORT.md contém medições SQLite e ensaios de interface até 500.000 transações.
+
+A compilação Release para o simulador passou. A suite de lançamento no iPad Pro de 11 polegadas passou nas quatro configurações do XCTest. A comparação visual de todos os estados com a main e a remoção dos adaptadores antigos da apresentação continuam abertas.

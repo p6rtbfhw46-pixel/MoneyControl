@@ -229,3 +229,9 @@ há ainda container V2 ativo, paridade funcional ou paridade visual validada.
 próxima integração deve preparar um container V2 isolado, adaptar os ecrãs
 originais por área e só trocar o arranque para V2 depois de todas as views
 alcançáveis deixarem de depender do schema V1.
+
+### Restauro e materialização de receitas
+
+O esquema normal não abre a base antiga. O restauro aceita ficheiros antigos e nativos. Usa a identidade da ocorrência, o mês e, nas séries semanais, o dia. Reconcilia extrato, histórico e montante pago agregado antes de processar as receitas vencidas. Os tipos personalizados de itens de planeamento são entidades PlanningItemTypeV2 ligadas ao planeamento por UUID.
+
+A data de vencimento da receita é comparada ao nível do dia civil. O processamento ocorre na utilização da aplicação, incluindo o arranque, o regresso ao primeiro plano e a mudança de dia. Uma alteração ao valor, à conta ou à data de uma receita recebida reconcilia os movimentos e o estado na mesma gravação.

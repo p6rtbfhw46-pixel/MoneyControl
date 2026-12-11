@@ -100,3 +100,7 @@ modelos monetários, repositórios, serviços de transações, pagamentos,
 recorrências, transferências, ativos, planeamentos, auditoria, integridade,
 backups e drafts de conversão. A sua presença no repositório não constitui
 inclusão num target, uso pela UI original, aprovação financeira ou equivalência.
+
+### Evidência da validação na branch incremental-performance
+
+A integração, a compilação, a regressão e os ensaios com bases temporárias são registados em DATABASE_VALIDATION_REPORT.md. A main serve de referência de código e de interface. Por indicação do utilizador, os testes e benchmarks executam exclusivamente a aplicação V2. O pedido de comparação entre arquiteturas não dispõe de medições emparelhadas nas mesmas condições.

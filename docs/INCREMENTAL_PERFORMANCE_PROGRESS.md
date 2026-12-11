@@ -1,6 +1,12 @@
 # SpendWise — Otimização incremental
 
-## Regras permanentes
+## Estado em 11 de dezembro de 2026
+
+A decisão mais recente do utilizador estabelece `refactor/incremental-performance` como branch da V2 com a interface original e reserva o formato anterior para o restauro. As regras e medições das secções de 9 e 10 de dezembro documentam a etapa histórica anterior. O relatório corrente é [DATABASE_VALIDATION_REPORT.md](DATABASE_VALIDATION_REPORT.md).
+
+A regressão V2 verifica o crédito automático no dia civil agendado, a edição de recebimentos, a reversão ao adiar ou apagar e a reconciliação do histórico após restauro. As medições mais recentes abrangem cinco bases SQLite sintéticas entre 1.000 e 500.000 transações. A validação global da interface e a remoção dos adaptadores antigos continuam abertas.
+
+## Regras da etapa incremental anterior
 - Trabalhar exclusivamente em refactor/incremental-performance, criada de main. Preservar todas as outras branches.
 - Interface, navegação, formulários, entidades e regras de negócio originais são a referência. Reutilizar MoneyCalculationService e os cálculos originais. Não reimplementar a app nem impor os modelos V2 experimentais.
 - Reduzir dados em memória: consultas por mês/data/ID; paginação para listas grandes com ordenação estável, sem truncagem silenciosa. Totais e regras financeiras abrangem todos os registos relevantes, não apenas a página visível.

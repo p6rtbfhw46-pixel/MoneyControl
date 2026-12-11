@@ -110,7 +110,8 @@ struct DatabaseV2PerformanceBenchmarks {
         setup.insert(credit)
         setup.insert(saving)
         setup.insert(plan)
-        setup.insert(PlanningItemV2(planningID: plan.id, title: "Viagem", targetAmountMinorUnits: 10000, currencyCode: "EUR"))
+        let item = PlanningItemV2(planningID: plan.id, title: "Viagem", targetAmountMinorUnits: 10000, currencyCode: "EUR")
+        setup.insert(item)
         setup.insert(RecurringTransactionV2(stableIdentity: "insurance", revisionID: "1", startsAt: .now,
             frequency: "monthly", occurrenceDay: 15, descriptionText: "Seguro", amountMinorUnits: 500,
             currencyCode: "EUR", minorUnitScale: 2, kind: "expense", accountID: accounts[0].id))
@@ -148,7 +149,19 @@ struct DatabaseV2PerformanceBenchmarks {
                 try context.save()
             }
         }
-        for key in keys.prefix(2) {
+        let assets = AssetMovementServiceV2(context: setup)
+        let plans = PlanningServiceV2(context: setup)
+        for (index, date) in dates.enumerated() {
+            let id = String(index)
+            try assets.recordCreditMovement(accountID: credit.id, amountMinorUnits: 300, kind: "charge",
+                operationID: "credit-" + id, effectID: "credit-" + id, occurredAt: date, persist: false)
+            try assets.recordSavingMovement(accountID: saving.id, amountMinorUnits: 500, kind: "deposit",
+                operationID: "saving-" + id, effectID: "saving-" + id, occurredAt: date, persist: false)
+            try plans.recordMovement(planningID: plan.id, planningItemID: item.id, amountMinorUnits: 125,
+                currencyCode: "EUR", kind: "expense", operationID: "plan-" + id, effectID: "plan-" + id, occurredAt: date)
+        }
+        try MonthlyCashFlowServiceV2(context: setup).refresh(rebuild: true)
+        for key in keys {
             try MonthlySummaryServiceV2(context: setup).rebuildSummary(periodKey: key.rawValue, persist: false)
         }
         try setup.save()

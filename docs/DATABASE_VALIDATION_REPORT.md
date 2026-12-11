@@ -65,6 +65,56 @@ Mesma fixture, simulador e protocolo. Tempos em milissegundos. A variação refe
 
 A compilação Release para o simulador passou em 11 de dezembro. Um teste adicional restaurou uma receita cujo extrato continha o crédito mas cujo estado ainda era pendente. A V2 recuperou o saldo e o estado, preservou a identidade do histórico e manteve um único movimento. Outro teste provocou uma falha depois do débito ao tentar creditar uma poupança inexistente. A leitura num contexto novo confirmou a reposição do saldo e a ausência de pagamentos parciais gravados.
 
+## Arranque e scroll com histórico preenchido
+
+O XCTest lançou a aplicação cinco vezes por volume no iPhone 18 Pro simulado, com o processo terminado entre lançamentos. A base SQLite continha 100 transações no mês corrente em todos os volumes. O primeiro intervalo termina quando o teste encontra o elemento de acessibilidade do ecrã principal. O segundo mede um gesto de subida e outro de descida, incluindo o tempo de sincronização do XCTest. São tempos de interação em segundos. A duração dos gestos não permite inferir frames perdidos. A cache de ficheiros do sistema operativo pode permanecer quente.
+
+| Transações | Primeiro lançamento | Mediana de lançamento | p95 de lançamento | Mediana dos gestos | p95 dos gestos |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1000 | 5,95 | 4,45 | 5,66 | 3,19 | 3,19 |
+| 10000 | 4,58 | 4,43 | 4,56 | 3,19 | 3,20 |
+| 50000 | 4,64 | 4,46 | 4,61 | 3,19 | 3,20 |
+| 100000 | 4,68 | 4,51 | 4,71 | 3,20 | 3,22 |
+| 500000 | 5,81 | 5,05 | 5,78 | 3,19 | 3,24 |
+
+## Saldos e nova medição de 11 de dezembro
+
+O recebimento no dia 10 foi verificado no início do dia civil, mesmo quando o agendamento indica as 15h. O teste cobre também a mudança da conta de destino e a eliminação do vencimento. Um pagamento de 20 € em fevereiro relativo a uma despesa de janeiro deixa os 200 € de janeiro intactos, fecha fevereiro com 180 € e abre março com 180 €. A reversão repõe os 200 € em ambos os meses.
+
+A série seguinte usa os saldos mensais pela data efetiva de movimento, resumos para todos os 72 meses e um movimento mensal de crédito, poupança e planeamento com auditoria. Sete repetições por volume em bases V2 isoladas. A geração fica fora das durações das operações e integra o pico de memória do processo. O simulador partilhou recursos do anfitrião com outras validações durante parte desta execução.
+
+| Operação (mediana / p95, ms) | 1000 | 10000 | 50000 | 100000 | 500000 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Reabertura de SQLite | 2,05 / 2,89 | 1,90 / 4,45 | 5,23 / 5,30 | 1,94 / 5,42 | 2,59 / 8,40 |
+| Primeira abertura do mês | 1,84 / 2,72 | 1,87 / 1,96 | 1,73 / 1,84 | 1,94 / 2,02 | 2,93 / 9,06 |
+| Reabertura do mês | 1,61 / 1,70 | 1,66 / 1,66 | 1,58 / 1,62 | 1,63 / 1,70 | 2,27 / 4,51 |
+| Mudança de mês | 1,56 / 1,68 | 1,62 / 1,64 | 1,60 / 1,62 | 1,64 / 1,71 | 2,31 / 4,02 |
+| Segunda página | 1,56 / 1,71 | 1,63 / 1,64 | 1,59 / 1,61 | 1,63 / 1,72 | 2,30 / 3,99 |
+| Criação | 3,90 / 4,85 | 4,03 / 4,21 | 3,70 / 3,85 | 3,87 / 4,33 | 5,62 / 9,84 |
+| Edição | 3,02 / 3,24 | 3,13 / 3,35 | 2,95 / 3,03 | 3,07 / 3,27 | 4,65 / 8,18 |
+| Eliminação | 3,08 / 3,46 | 3,21 / 3,32 | 3,02 / 3,05 | 3,13 / 3,27 | 4,20 / 5,76 |
+| Pagamento | 5,47 / 7,47 | 5,88 / 6,75 | 5,40 / 6,36 | 5,61 / 6,60 | 8,53 / 11,61 |
+| Reversão | 5,51 / 5,70 | 5,92 / 6,02 | 5,46 / 5,51 | 5,68 / 5,99 | 7,92 / 11,50 |
+| Leitura de saldos | 0,07 / 0,08 | 0,07 / 0,07 | 0,07 / 0,07 | 0,07 / 0,07 | 0,12 / 0,31 |
+| Análises | 2,23 / 2,40 | 2,26 / 2,31 | 2,18 / 2,19 | 2,22 / 2,32 | 2,90 / 7,57 |
+| Recorrências | 4,98 / 9,65 | 5,35 / 8,88 | 4,85 / 8,61 | 5,18 / 8,77 | 7,41 / 18,69 |
+
+| Transações | SQLite e auxiliares (MiB) | Pico do processo (MiB) | CPU das sete repetições (s) |
+| ---: | ---: | ---: | ---: |
+| 1000 | 1,39 | 371,03 | 0,28 |
+| 10000 | 5,37 | 376,70 | 0,28 |
+| 50000 | 23,84 | 410,67 | 0,26 |
+| 100000 | 48,04 | 452,39 | 0,28 |
+| 500000 | 237,82 | 452,39 | 0,43 |
+
+## Regressão de interface e orçamento
+
+O mesmo teste abriu Contas pelo terceiro separador no iPhone e pelo menu lateral no iPad. Ambas as execuções registaram sete testes de interface com sucesso e dois testes de carga opcionais ignorados. A inspeção das capturas de arranque em inglês revelou a descrição portuguesa da lista vazia e um ícone diferente do original. A correção usa as chaves de tradução e o calendário da `main`. As quatro configurações de arranque de cada dispositivo passaram com uma asserção explícita sobre a descrição em inglês.
+
+O cartão do orçamento foi exercitado com 200 € em conta, dos quais 100 € já recebidos pertencem ao orçamento de janeiro. Com 30 € ainda por receber e 20 € por pagar em dezembro, o valor disponível de dezembro é 110 €. Janeiro parte de 110 €, incorpora os 100 € reservados e desconta 50 € de despesas. O teste lê uma página de uma só linha para confirmar que a paginação da lista não altera o resultado.
+
+A edição de uma série preserva os metadados e aplica a conta e a regra de orçamento aos movimentos futuros. O teste da janela verifica o resumo do mês de imputação da última receita materializada. O detalhe de conta voltou a usar os botões e títulos da referência e consulta o extrato por páginas de 100 movimentos.
+
 ## Cobertura em aberto
 
-A paridade visual integral requer evidência comparável para iPhone e iPad, incluindo estados preenchidos. Os ensaios de repositório não medem frames perdidos durante o scroll, nem o arranque da aplicação com cada volume carregado. A V2 mantém tipos antigos em adaptadores de apresentação. A verificação de produção continua aberta.
+A paridade visual integral requer evidência comparável para iPhone e iPad, incluindo estados preenchidos. A duração de frames durante o scroll continua por medir. A V2 mantém tipos antigos em adaptadores de apresentação. A verificação de produção continua aberta.

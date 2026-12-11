@@ -41,6 +41,8 @@ struct AnalyticsV2Snapshot: Equatable {
 @MainActor
 @Observable
 final class AnalyticsV2ViewModel {
+    private let context: ModelContext
+    private var categoryTotals: [Int: [ExpenseCategory: Int64]] = [:]
     private let repositoryContext: DatabaseV2RepositoryContext
     private(set) var snapshot: AnalyticsV2Snapshot?
     private(set) var periodClosingBalances: [Int: Int64] = [:]
@@ -50,6 +52,7 @@ final class AnalyticsV2ViewModel {
     private(set) var isLoading = false
 
     init(context: ModelContext) {
+        self.context = context
         repositoryContext = DatabaseV2RepositoryContext(context: context)
     }
 
@@ -80,11 +83,23 @@ final class AnalyticsV2ViewModel {
                 result[summary.periodKey] = summary.actualClosingBalanceMinorUnits
                     ?? summary.projectedClosingBalanceMinorUnits
             }
-            savingHistory = try history(isCredit: false)
-            creditHistory = try history(isCredit: true)
+            categoryTotals = Dictionary(uniqueKeysWithValues: summaries.map { summary in
+                (summary.periodKey, [.wants: summary.wantsMinorUnits,
+                                     .savingsAndDebt: summary.savingsAndDebtMinorUnits,
+                                     .needs: summary.projectedExpensesMinorUnits - summary.wantsMinorUnits - summary.savingsAndDebtMinorUnits])
+            })
+            let savingIDs = Set(savings.map(\.id))
+            let creditIDs = Set(credits.map(\.id))
+            let savingMovements = try context.fetch(FetchDescriptor<SavingMovementV2>())
+            let creditMovements = try context.fetch(FetchDescriptor<CreditMovementV2>())
+            savingHistory = history(current: savings.reduce(0) { $0 + $1.currentBalanceMinorUnits },
+                                    movements: savingMovements.filter { savingIDs.contains($0.savingAccountID) }.map { ($0.occurredAt, $0.amountMinorUnits) })
+            creditHistory = history(current: credits.reduce(0) { $0 + $1.currentBalanceMinorUnits },
+                                    movements: creditMovements.filter { creditIDs.contains($0.creditAccountID) }.map { ($0.occurredAt, $0.amountMinorUnits) })
             lastError = nil
         } catch {
             snapshot = nil
+            categoryTotals = [:]
             periodClosingBalances = [:]
             savingHistory = []
             creditHistory = []
@@ -112,17 +127,7 @@ final class AnalyticsV2ViewModel {
         return accountBalance + savings - creditDebt
     }
 
-    private func history(isCredit: Bool) throws -> [(date: Date, balanceMinorUnits: Int64)] {
-        let accounts = isCredit
-            ? try repositoryContext.creditAccounts.allAccounts().map { ($0.id, $0.currentBalanceMinorUnits) }
-            : try repositoryContext.savingAccounts.allAccounts().map { ($0.id, $0.currentBalanceMinorUnits) }
-        let movements = try accounts.reduce(into: [(Date, Int64)]()) { result, account in
-            let accountMovements: [(Date, Int64)] = isCredit
-                ? try repositoryContext.creditAccounts.allMovements(accountID: account.0).map { ($0.occurredAt, $0.amountMinorUnits) }
-                : try repositoryContext.savingAccounts.allMovements(accountID: account.0).map { ($0.occurredAt, $0.amountMinorUnits) }
-            result.append(contentsOf: accountMovements.map { ($0.0, $0.1) })
-        }
-        let current = accounts.reduce(0) { $0 + $1.1 }
+    private func history(current: Int64, movements: [(Date, Int64)]) -> [(date: Date, balanceMinorUnits: Int64)] {
         let movementsByDate = movements.reduce(into: [Date: Int64]()) { result, movement in
             result[movement.0, default: 0] += movement.1
         }
@@ -165,23 +170,23 @@ final class AnalyticsV2ViewModel {
     func categoryExpenses(in months: [Date], calendar: Calendar = .current) -> [CategoryExpensePoint] {
         var totals: [ExpenseCategory: Int64] = [:]
         for month in months {
-            let components = calendar.dateComponents([.year, .month], from: month)
-            guard let year = components.year, let monthNumber = components.month else { continue }
-            guard let transactions = try? repositoryContext.transactions.allTransactions(periodKey: year * 100 + monthNumber) else { continue }
-            for transaction in transactions where transaction.kind.lowercased() != "income" && !transaction.isExcluded && !transaction.isCancelled {
-                let category: ExpenseCategory
-                switch transaction.category?.lowercased() {
-                case ExpenseCategory.wants.rawValue: category = .wants
-                case ExpenseCategory.savingsAndDebt.rawValue, "savings": category = .savingsAndDebt
-                default: category = .needs
-                }
-                totals[category, default: 0] += transaction.scheduledAmountMinorUnits
+            let key = V2PeriodKey(date: month, calendar: calendar).rawValue
+            for (category, amount) in categoryTotals[key] ?? [:] {
+                totals[category, default: 0] += amount
             }
         }
 
         return ExpenseCategory.allCases.map { category in
             let amount = MoneyV2Value(minorUnits: totals[category, default: 0], currencyCode: snapshot?.currencyCode ?? "EUR", minorUnitScale: snapshot?.minorUnitScale ?? 2)
             return CategoryExpensePoint(category: category, amount: NSDecimalNumber(decimal: amount.decimalValue).doubleValue)
+        }
+    }
+
+    private func expenseCategory(_ stored: String?) -> ExpenseCategory {
+        switch stored?.lowercased() {
+        case "wants": .wants
+        case "savings", "savingsanddebt": .savingsAndDebt
+        default: .needs
         }
     }
 
@@ -192,7 +197,7 @@ final class AnalyticsV2ViewModel {
             guard let year = components.year, let monthNumber = components.month else { continue }
             guard let transactions = try? repositoryContext.transactions.allTransactions(periodKey: year * 100 + monthNumber) else { continue }
             for transaction in transactions where transaction.kind.lowercased() != "income" && !transaction.isExcluded && !transaction.isCancelled {
-                let category: ExpenseCategory = transaction.category?.lowercased() == ExpenseCategory.wants.rawValue ? .wants : transaction.category?.lowercased() == "savings" ? .savingsAndDebt : .needs
+                let category: ExpenseCategory = expenseCategory(transaction.category)
                 let title = transaction.descriptionText.isEmpty ? AppStrings.text(.expense) : transaction.descriptionText
                 let key = "\(category.rawValue)-\(title)"
                 let current = totals[key] ?? (category, 0)
@@ -218,7 +223,7 @@ final class AnalyticsV2ViewModel {
             guard let year = components.year, let monthNumber = components.month else { continue }
             guard let transactions = try? repositoryContext.transactions.allTransactions(periodKey: year * 100 + monthNumber) else { continue }
             for transaction in transactions where transaction.kind.lowercased() != "income" && !transaction.isExcluded && !transaction.isCancelled {
-                let transactionCategory: ExpenseCategory = transaction.category?.lowercased() == ExpenseCategory.wants.rawValue ? .wants : transaction.category?.lowercased() == "savings" ? .savingsAndDebt : .needs
+                let transactionCategory: ExpenseCategory = expenseCategory(transaction.category)
                 guard transaction.descriptionText == title, transactionCategory == category else { continue }
                 let money = MoneyV2Value(minorUnits: transaction.scheduledAmountMinorUnits, currencyCode: transaction.currencyCode, minorUnitScale: snapshot?.minorUnitScale ?? 2)
                 lines.append(AnalyticsExpenseDetailLine(
