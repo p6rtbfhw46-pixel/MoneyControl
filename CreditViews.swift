@@ -481,7 +481,7 @@ private struct CreditEditor: View {
                 dismiss()
                 return
             } catch {
-                // Staged fallback while the active container still includes V1.
+                SaveResultNoticeCenter.shared.show(.saved(error.localizedDescription))
             }
         } else if let existingCredit = request.credit {
             let currency = AppPreferences.selectedCurrencyCode.isEmpty ? "EUR" : AppPreferences.selectedCurrencyCode
@@ -505,38 +505,11 @@ private struct CreditEditor: View {
                 dismiss()
                 return
             } catch {
-                // Staged fallback while the active container still includes V1.
+                SaveResultNoticeCenter.shared.show(.saved(error.localizedDescription))
             }
         }
 
-        let credit = request.credit ?? CreditAccount(name: trimmedName, type: type.rawValue, initialDebt: currentDebt)
-        credit.name = trimmedName
-        credit.details = trimmedDetails
-        credit.type = type.rawValue
-        if !isEditing {
-            credit.initialDebt = currentDebt
-        }
-        credit.creditLimit = creditLimit > 0 ? creditLimit : nil
-        credit.status = status.rawValue
 
-        if isNewCredit {
-            modelContext.insert(credit)
-        }
-
-        insertAuditLog(
-            action: isNewCredit ? .creditCreated : .creditUpdated,
-            title: credit.displayName,
-            amount: isNewCredit ? currentDebt : 0,
-            balanceAfter: isNewCredit ? balanceBefore - currentDebt : auditBalance,
-            creditID: credit.id,
-            note: trimmedDetails.isEmpty ? nil : trimmedDetails
-        )
-
-        SaveResultNoticeCenter.shared.show(.saved(String(
-            format: AppStrings.text(isNewCredit ? .creditCreatedMessage : .creditUpdatedMessage),
-            credit.displayName
-        )))
-        dismiss()
     }
 
     private func deleteCredit() {

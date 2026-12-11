@@ -39,6 +39,11 @@ final class RecurrenceExclusionServiceV2 {
         if let transactionID, let transaction = try transaction(id: transactionID) {
             transaction.isExcluded = true
             transaction.updatedAt = now
+            for key in Set([transaction.periodKey, transaction.budgetPeriodKey ?? transaction.periodKey]) {
+                if try MonthlyPeriodV2Repository(context: context).period(periodKey: key) != nil {
+                    try MonthlySummaryServiceV2(context: context).rebuildSummary(periodKey: key, persist: false)
+                }
+            }
         }
 
         try context.save()
@@ -75,6 +80,11 @@ final class RecurrenceExclusionServiceV2 {
         if let transactionID, let transaction = try transaction(id: transactionID) {
             transaction.isCancelled = true
             transaction.updatedAt = now
+            for key in Set([transaction.periodKey, transaction.budgetPeriodKey ?? transaction.periodKey]) {
+                if try MonthlyPeriodV2Repository(context: context).period(periodKey: key) != nil {
+                    try MonthlySummaryServiceV2(context: context).rebuildSummary(periodKey: key, persist: false)
+                }
+            }
         }
 
         try context.save()

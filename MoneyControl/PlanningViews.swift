@@ -186,44 +186,30 @@ struct PlanningManagementView: View {
     }
 
     private func savePlanning(_ draft: PlanningDraft) {
-        if let planning = draft.planning {
-            planning.name = draft.name
-            planning.planningType = draft.type
-            planning.totalBudget = draft.totalBudget
-            planning.startDate = draft.startDate
-            planning.endDate = draft.endDate
-            planning.planningStatus = draft.status
-            SaveResultNoticeCenter.shared.show(.saved(String(format: AppStrings.text(.planningUpdatedMessage), draft.name)))
-        } else {
-            let currency = AppPreferences.selectedCurrencyCode.isEmpty ? "EUR" : AppPreferences.selectedCurrencyCode
-            let targetAmount = MoneyV2Value(
-                legacyDouble: max(draft.totalBudget, 0),
-                currencyCode: currency,
-                minorUnitScale: 2
-            )
-            do {
-                _ = try PlanningServiceV2(context: modelContext).createPlanning(
-                    name: draft.name,
-                    currencyCode: currency,
-                    targetAmountMinorUnits: targetAmount.minorUnits
-                )
-                SaveResultNoticeCenter.shared.show(.saved(String(format: AppStrings.text(.planningCreatedMessage), draft.name)))
-                return
-            } catch {
-                // Staged fallback while the active container still includes V1.
+        let currency = AppPreferences.selectedCurrencyCode.isEmpty ? "EUR" : AppPreferences.selectedCurrencyCode
+        let amount = MoneyV2Value(legacyDouble: draft.totalBudget, currencyCode: currency, minorUnitScale: 2)
+        do {
+            if let id = draft.planning?.id {
+                let models = try modelContext.fetch(FetchDescriptor<PlanningV2>(predicate: #Predicate { $0.id == id }))
+                guard let planning = models.first else { throw PlanningServiceV2Error.planningNotFound(id) }
+                planning.name = draft.name
+                planning.type = draft.type.rawValue
+                planning.totalBudgetMinorUnits = amount.minorUnits
+                planning.startDate = draft.startDate
+                planning.endDate = draft.endDate
+                planning.status = draft.status.rawValue
+                planning.updatedAt = .now
+                try modelContext.save()
+            } else {
+                _ = try PlanningServiceV2(context: modelContext).createPlanning(name: draft.name, currencyCode: currency,
+                    targetAmountMinorUnits: amount.minorUnits, type: draft.type.rawValue,
+                    startDate: draft.startDate, endDate: draft.endDate, status: draft.status.rawValue)
             }
-
-            let planning = Planning(
-                name: draft.name,
-                type: draft.type.rawValue,
-                totalBudget: draft.totalBudget,
-                startDate: draft.startDate,
-                endDate: draft.endDate,
-                status: draft.status.rawValue
-            )
-            modelContext.insert(planning)
-            createSuggestedItemTypes(for: planning, type: draft.type)
-            SaveResultNoticeCenter.shared.show(.saved(String(format: AppStrings.text(.planningCreatedMessage), draft.name)))
+            let message = AppStrings.text(draft.planning == nil ? .planningCreatedMessage : .planningUpdatedMessage)
+            SaveResultNoticeCenter.shared.show(.saved(String(format: message, draft.name)))
+        } catch {
+            modelContext.rollback()
+            SaveResultNoticeCenter.shared.show(.saved(error.localizedDescription))
         }
     }
 

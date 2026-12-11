@@ -12,9 +12,17 @@ final class PlanningServiceV2 {
     func createPlanning(
         name: String,
         currencyCode: String,
-        targetAmountMinorUnits: Int64
+        targetAmountMinorUnits: Int64,
+        type: String? = nil,
+        startDate: Date? = nil,
+        endDate: Date? = nil,
+        status: String = "open"
     ) throws -> (planning: PlanningV2, item: PlanningItemV2) {
-        let planning = PlanningV2(name: name)
+        let planning = PlanningV2(name: name, status: status)
+        planning.type = type
+        planning.totalBudgetMinorUnits = targetAmountMinorUnits
+        planning.startDate = startDate
+        planning.endDate = endDate
         let item = PlanningItemV2(
             planningID: planning.id,
             title: name,
@@ -23,7 +31,7 @@ final class PlanningServiceV2 {
         )
         context.insert(planning)
         context.insert(item)
-        try context.save()
+        try saveOrRollback()
         return (planning, item)
     }
 

@@ -5,6 +5,7 @@ import SwiftUI
 struct CurrentAccountV2ListView: View {
     let presentation: CurrentAccountV2DisplayState
     let usesSidebarNavigation: Bool
+    let loadNextPage: () -> Void
     let onEdit: (UUID) -> Void
     let onPay: (UUID) -> Void
     let onDelete: (UUID) -> Void
@@ -149,6 +150,12 @@ struct CurrentAccountV2ListView: View {
                             .tint(.orange)
                         }
                     }
+            }
+            if presentation.rows.count < presentation.matchingRowCount {
+                Color.clear.frame(height: 1)
+                    .listRowSeparator(.hidden)
+                    .accessibilityHidden(true)
+                    .task(id: presentation.rows.count) { loadNextPage() }
             }
         }
         .listStyle(.plain)

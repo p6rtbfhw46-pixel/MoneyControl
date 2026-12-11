@@ -65,6 +65,40 @@ struct CurrentAccountV2ViewModelTests {
     }
 
     @Test
+    func listPagesKeepOccurrenceIdentifiersAndEditableReceivedIncome() throws {
+        let container = try SpendWiseV2PreviewContainer.makeInMemory()
+        let context = ModelContext(container)
+        let period = MonthlyPeriodV2(periodKey: 202612, year: 2026, month: 12)
+        context.insert(period)
+        let series = RecurringTransactionV2(stableIdentity: "salary", revisionID: "one", startsAt: .now,
+            frequency: "monthly", occurrenceDay: 10, descriptionText: "Vencimento", amountMinorUnits: 10000,
+            currencyCode: "EUR", minorUnitScale: 2, kind: "income")
+        context.insert(series)
+        for index in 0..<5 {
+            context.insert(MonthlyTransactionV2(occurrenceIdentity: "item-\(index)", periodID: period.id,
+                periodKey: period.periodKey, recurringTransactionID: index == 4 ? series.id : nil,
+                occurrenceKey: "item-\(index)", scheduledDate: Date(timeIntervalSince1970: Double(index)),
+                descriptionText: "Receita", scheduledAmountMinorUnits: 10000, paidOrReceivedAmountMinorUnits: 10000,
+                currencyCode: "EUR", kind: "income", status: "paid"))
+        }
+        try context.save()
+        let model = CurrentAccountV2ViewModel(context: context)
+        model.reload(periodKey: period.periodKey, transactionLimit: 2, kind: "income", status: "paid")
+        #expect(model.presentation?.rows.count == 2)
+        model.loadNextPage()
+        #expect(model.presentation?.rows.count == 4)
+        model.loadNextPage()
+        model.loadNextPage()
+        let rows = try #require(model.presentation?.rows)
+        #expect(Set(rows.map(\.id)).count == 5)
+        let last = try #require(model.snapshot?.transactions.last)
+        let request = try model.editorRequest(transactionID: last.id)
+        #expect(request.transactionID == last.id)
+        #expect(request.recurringTransactionID == series.id)
+        #expect(request.paidAmountMinorUnits == 10000)
+    }
+
+    @Test
     func repositoryAppliesKindAndStatusBeforePagination() throws {
         let container = try SpendWiseV2PreviewContainer.makeInMemory()
         let context = ModelContext(container)

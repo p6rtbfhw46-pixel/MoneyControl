@@ -135,6 +135,38 @@ struct DatabaseV2TransactionServiceTests {
     }
 
     @Test
+    func salaryOnTheTenthCreditsTheChosenAccountAtTheStartOfDay() throws {
+        let calendar = Calendar.current
+        let date = try #require(calendar.date(from: DateComponents(year: 2090, month: 6, day: 10, hour: 15)))
+        let morning = calendar.startOfDay(for: date)
+        let container = try SpendWiseV2PreviewContainer.makeInMemory()
+        let context = ModelContext(container)
+        let first = SpendAccountV2(name: "Primeira", currencyCode: "EUR", minorUnitScale: 2)
+        let second = SpendAccountV2(name: "Segunda", currencyCode: "EUR", minorUnitScale: 2)
+        let period = MonthlyPeriodV2(periodKey: 209006, year: 2090, month: 6)
+        context.insert(first)
+        context.insert(second)
+        context.insert(period)
+        try context.save()
+        let service = MonthlyTransactionServiceV2(context: context)
+        let receipt = try service.create(occurrenceIdentity: "salary-on-10", periodKey: 209006, periodID: period.id,
+            occurrenceKey: "salary-on-10", scheduledDate: date, description: "Vencimento", amountMinorUnits: 10000,
+            currencyCode: "EUR", kind: "income", accountID: first.id)
+        let timer = AutomaticPaymentServiceV2(context: context)
+        #expect(try timer.settleDueTransactions(now: morning.addingTimeInterval(-1)) == 0)
+        #expect(try timer.settleDueTransactions(now: morning) == 1)
+        #expect(first.currentBalanceMinorUnits == 10000)
+        let yesterday = try #require(calendar.date(byAdding: .day, value: -1, to: .now))
+        try service.update(transactionID: receipt.id, description: "Vencimento", amountMinorUnits: 12000,
+            kind: "income", category: nil, scheduledDate: yesterday, accountID: second.id)
+        #expect(first.currentBalanceMinorUnits == 0)
+        #expect(second.currentBalanceMinorUnits == 12000)
+        #expect(receipt.status == "paid")
+        try service.delete(transactionID: receipt.id)
+        #expect(second.currentBalanceMinorUnits == 0)
+    }
+
+    @Test
     func linkedSavingsPaymentReversesAndMissingAssetRollsBackCash() throws {
         let container = try SpendWiseV2PreviewContainer.makeInMemory()
         let context = ModelContext(container)

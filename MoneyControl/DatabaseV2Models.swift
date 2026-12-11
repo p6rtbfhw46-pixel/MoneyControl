@@ -415,6 +415,10 @@ final class PlanningV2 {
     @Attribute(.unique) var id: UUID
     var name: String
     var status: String
+    var type: String?
+    var totalBudgetMinorUnits: Int64?
+    var startDate: Date?
+    var endDate: Date?
     var createdAt: Date
     var updatedAt: Date
 
@@ -428,9 +432,37 @@ final class PlanningV2 {
 }
 
 @Model
+final class PlanningItemTypeV2 {
+    @Attribute(.unique) var id: UUID
+    var planningID: UUID
+    var name: String
+    var icon: String?
+    var colorIdentifier: String?
+    var isCustom: Bool
+    var createdAt: Date
+
+    init(id: UUID = UUID(), planningID: UUID, name: String, icon: String? = nil,
+         colorIdentifier: String? = nil, isCustom: Bool, createdAt: Date = .now) {
+        self.id = id
+        self.planningID = planningID
+        self.name = name
+        self.icon = icon
+        self.colorIdentifier = colorIdentifier
+        self.isCustom = isCustom
+        self.createdAt = createdAt
+    }
+}
+
+@Model
 final class PlanningItemV2 {
     @Attribute(.unique) var id: UUID
     var planningID: UUID
+    var itemTypeID: UUID?
+    var details: String?
+    var icon: String?
+    var colorIdentifier: String?
+    var sortOrder: Double?
+    var createdAt: Date?
     var title: String
     var targetAmountMinorUnits: Int64
     var currencyCode: String
@@ -461,6 +493,12 @@ final class PlanningMovementV2 {
     var amountMinorUnits: Int64
     var currencyCode: String
     var occurredAt: Date
+    var title: String?
+    var note: String?
+    var accountID: UUID?
+    var savingID: UUID?
+    var accountEffectID: String?
+    var savingEffectID: String?
     var kind: String
 
     init(

@@ -547,7 +547,7 @@ private struct SavingEditor: View {
                 dismiss()
                 return
             } catch {
-                // Staged fallback while the active container still includes V1.
+                SaveResultNoticeCenter.shared.show(.saved(error.localizedDescription))
             }
         } else if let existingSaving = request.saving {
             let currency = AppPreferences.selectedCurrencyCode.isEmpty ? "EUR" : AppPreferences.selectedCurrencyCode
@@ -570,37 +570,11 @@ private struct SavingEditor: View {
                 dismiss()
                 return
             } catch {
-                // Staged fallback while the active container still includes V1.
+                SaveResultNoticeCenter.shared.show(.saved(error.localizedDescription))
             }
         }
 
-        let saving = request.saving ?? SavingAccount(name: trimmedName, initialAmount: currentSaved)
-        saving.name = trimmedName
-        saving.details = trimmedDetails
-        if !isEditing {
-            saving.initialAmount = currentSaved
-        }
-        saving.targetAmount = targetAmount > 0 ? targetAmount : nil
-        saving.status = status.rawValue
 
-        if isNewSaving {
-            modelContext.insert(saving)
-        }
-
-        insertAuditLog(
-            action: isNewSaving ? .savingCreated : .savingUpdated,
-            title: saving.displayName,
-            amount: isNewSaving ? currentSaved : 0,
-            balanceAfter: isNewSaving ? balanceBefore + currentSaved : auditBalance,
-            savingID: saving.id,
-            note: trimmedDetails.isEmpty ? nil : trimmedDetails
-        )
-
-        SaveResultNoticeCenter.shared.show(.saved(String(
-            format: AppStrings.text(isNewSaving ? .savingCreatedMessage : .savingUpdatedMessage),
-            saving.displayName
-        )))
-        dismiss()
     }
 
     private func updatePurposeSelection(for value: String) {

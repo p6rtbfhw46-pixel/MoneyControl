@@ -33,6 +33,7 @@ struct ManagementV2AssetRow: Identifiable, Equatable {
 }
 
 struct ManagementV2PlanningRow: Identifiable, Equatable {
+    var type: PlanningType = .other
     let id: UUID
     let name: String
     let status: String
@@ -171,7 +172,7 @@ final class PlanningV2ViewModel {
 
         do {
             rows = try repository.plannings().map {
-                ManagementV2PlanningRow(id: $0.id, name: $0.name, status: $0.status)
+                ManagementV2PlanningRow(type: PlanningType(rawValue: $0.type ?? "") ?? .other, id: $0.id, name: $0.name, status: $0.status)
             }
             lastError = nil
         } catch {

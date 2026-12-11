@@ -21,7 +21,7 @@ struct DatabaseV2SchemaTests {
         #expect(periods.count == 1)
         #expect(summaries.count == 1)
         #expect(summaries.first?.periodKey == period.periodKey)
-        #expect(SpendWiseSchemaV2Preview.models.count == 17)
+        #expect(SpendWiseSchemaV2Preview.models.count == 18)
     }
 
     @Test
@@ -39,7 +39,7 @@ struct DatabaseV2SchemaTests {
         context.insert(period)
         try context.save()
 
-        #expect(SpendWiseSchemaV2.models.count == 17)
+        #expect(SpendWiseSchemaV2.models.count == 18)
         #expect(try context.fetch(FetchDescriptor<MonthlyPeriodV2>()).count == 1)
     }
 

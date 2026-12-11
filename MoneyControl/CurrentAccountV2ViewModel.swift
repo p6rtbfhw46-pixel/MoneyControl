@@ -10,6 +10,11 @@ final class CurrentAccountV2ViewModel {
     private let context: ModelContext
     private let repository: CurrentAccountV2Repository
 
+    private var pageSize = 200
+    private var nextOffset = 0
+    private var selectedKind: String?
+    private var selectedStatus: String?
+
     private(set) var periodKey: Int?
     private(set) var snapshot: CurrentAccountV2Snapshot?
     private(set) var presentation: CurrentAccountV2DisplayState?
@@ -39,6 +44,10 @@ final class CurrentAccountV2ViewModel {
                 kind: kind,
                 status: status
             )
+            pageSize = max(1, transactionLimit)
+            nextOffset = max(0, transactionOffset) + (snapshot?.transactions.count ?? 0)
+            selectedKind = kind
+            selectedStatus = status
             self.periodKey = periodKey
             let scale = snapshot?.accountBalances.first?.minorUnitScale ?? 2
             presentation = snapshot.map { CurrentAccountV2DisplayState(snapshot: $0, minorUnitScale: scale) }
@@ -49,6 +58,24 @@ final class CurrentAccountV2ViewModel {
         }
 
         isLoading = false
+    }
+
+    func loadNextPage() {
+        guard let current = snapshot, nextOffset < current.matchingTransactionCount else { return }
+        do {
+            let page = try repository.load(periodKey: current.periodKey, transactionLimit: pageSize,
+                transactionOffset: nextOffset, kind: selectedKind, status: selectedStatus)
+            nextOffset = page.transactions.isEmpty ? page.matchingTransactionCount : nextOffset + page.transactions.count
+            let existing = Set(current.transactions.map(\.id))
+            let combined = CurrentAccountV2Snapshot(periodKey: page.periodKey,
+                transactions: current.transactions + page.transactions.filter { !existing.contains($0.id) },
+                matchingTransactionCount: page.matchingTransactionCount, summary: page.summary,
+                accountBalances: page.accountBalances)
+            snapshot = combined
+            presentation = CurrentAccountV2DisplayState(snapshot: combined, minorUnitScale: page.accountBalances.first?.minorUnitScale ?? 2)
+        } catch {
+            lastError = error
+        }
     }
 
     /// Records a payment through the V2 atomic command service and refreshes the selected period.

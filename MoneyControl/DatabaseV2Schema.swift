@@ -21,6 +21,7 @@ enum SpendWiseSchemaV2Preview: VersionedSchema {
             CreditMovementV2.self,
             SavingMovementV2.self,
             PlanningV2.self,
+            PlanningItemTypeV2.self,
             PlanningItemV2.self,
             PlanningMovementV2.self,
             PaymentHistoryEntryV2.self,

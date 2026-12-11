@@ -139,9 +139,7 @@ final class RecurringTransactionServiceV2 {
                     && !transaction.isCancelled
             }
         )
-        for transaction in try context.fetch(futureDescriptor) {
-            context.delete(transaction)
-        }
+        try removeProjections(try context.fetch(futureDescriptor))
 
         let markerDescriptor = FetchDescriptor<RecurrenceGenerationMarkerV2>(
             predicate: #Predicate { $0.scopeKey == "default" }
@@ -177,10 +175,19 @@ final class RecurringTransactionServiceV2 {
                     && !transaction.isCancelled
             }
         )
-        for transaction in try context.fetch(descriptor) {
-            context.delete(transaction)
-        }
+        try removeProjections(try context.fetch(descriptor))
         try save()
+    }
+
+    private func removeProjections(_ transactions: [MonthlyTransactionV2]) throws {
+        let affected = Set(transactions.flatMap { [$0.periodKey, $0.budgetPeriodKey ?? $0.periodKey] })
+        for row in transactions { context.delete(row) }
+        let periods = MonthlyPeriodV2Repository(context: context)
+        for key in affected {
+            if try periods.period(periodKey: key) != nil {
+                try MonthlySummaryServiceV2(context: context).rebuildSummary(periodKey: key, persist: false)
+            }
+        }
     }
 
     private func recurring(id: UUID) throws -> RecurringTransactionV2? {

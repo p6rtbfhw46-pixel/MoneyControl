@@ -584,26 +584,9 @@ private struct AccountDetailView: View {
             dismiss()
             return
         } catch {
-            // Staged fallback while the active container still includes V1.
+            SaveResultNoticeCenter.shared.show(.saved(error.localizedDescription))
         }
-        let fallbackAccountID = accounts.first { $0.id != account.id && $0.isPrimary }?.id
-            ?? accounts.first { $0.id != account.id }?.id
-        transactions
-            .filter { $0.accountID == account.id }
-            .forEach { $0.accountID = fallbackAccountID }
-        paymentHistory
-            .filter { $0.accountID == account.id }
-            .forEach { $0.accountID = fallbackAccountID }
-        insertAuditLog(
-            action: .accountDeleted,
-            title: account.displayName,
-            amount: -balance,
-            balanceAfter: totalBalance - balance,
-            accountID: account.id
-        )
-        accountMovements.forEach(modelContext.delete)
-        modelContext.delete(account)
-        dismiss()
+
     }
 
     private var hasRecurringIncomeLinkedToAccount: Bool {
@@ -875,7 +858,7 @@ private struct AccountEditorView: View {
                 dismiss()
                 return
             } catch {
-                // Staged fallback while the active container still includes V1.
+                SaveResultNoticeCenter.shared.show(.saved(error.localizedDescription))
             }
         }
 
@@ -896,46 +879,11 @@ private struct AccountEditorView: View {
                 dismiss()
                 return
             } catch {
-                // Staged fallback while the active container still includes V1.
+                SaveResultNoticeCenter.shared.show(.saved(error.localizedDescription))
             }
         }
 
-        let target = account ?? SpendAccount(
-            name: trimmedName,
-            iconName: selectedIcon.systemName,
-            colorName: selectedColor.rawValue,
-            initialBalance: initialBalance,
-            isPrimary: accounts.isEmpty
-        )
 
-        target.name = trimmedName
-        target.iconName = selectedIcon.systemName
-        target.colorName = selectedColor.rawValue
-
-        let isNewAccount = account == nil
-        if isNewAccount {
-            modelContext.insert(target)
-        }
-
-        if account != nil && isPrimary {
-            (accounts + [target]).forEach { $0.isPrimary = $0.id == target.id }
-        } else if account == nil && !accounts.contains(where: \.isPrimary) {
-            target.isPrimary = true
-        }
-
-        insertAuditLog(
-            action: isNewAccount ? .accountCreated : .accountUpdated,
-            title: target.displayName,
-            amount: isNewAccount ? initialBalance : 0,
-            balanceAfter: totalBalance + (isNewAccount ? initialBalance : 0),
-            accountID: target.id
-        )
-
-        SaveResultNoticeCenter.shared.show(.saved(String(
-            format: AppStrings.text(isNewAccount ? .accountCreatedMessage : .accountUpdatedMessage),
-            target.displayName
-        )))
-        dismiss()
     }
 }
 
@@ -1086,38 +1034,11 @@ private struct AccountTransferEditorView: View {
                 dismiss()
                 return
             } catch {
-                // Staged fallback while the active container still includes V1.
+                SaveResultNoticeCenter.shared.show(.saved(error.localizedDescription))
             }
         }
 
-        let cleanNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
-        modelContext.insert(AccountMovement(
-            accountID: fromAccountID,
-            relatedAccountID: toAccountID,
-            type: AccountMovementKind.transferOut.rawValue,
-            amount: -abs(amount),
-            note: cleanNote
-        ))
-        modelContext.insert(AccountMovement(
-            accountID: toAccountID,
-            relatedAccountID: fromAccountID,
-            type: AccountMovementKind.transferIn.rawValue,
-            amount: abs(amount),
-            note: cleanNote
-        ))
-        let toAccountName = accounts.first(where: { $0.id == toAccountID })?.displayName ?? ""
-        modelContext.insert(AuditLogEntry(
-            action: AuditLogAction.accountTransfer.rawValue,
-            title: fromAccount.displayName,
-            details: toAccountName.isEmpty ? "" : "\(fromAccount.displayName) -> \(toAccountName)",
-            note: cleanNote,
-            amount: abs(amount),
-            balanceAfter: totalBalance,
-            accountID: fromAccountID,
-            relatedAccountID: toAccountID
-        ))
-        SaveResultNoticeCenter.shared.show(.saved(String(format: AppStrings.text(.accountTransferCreatedMessage), amount.currencyText)))
-        dismiss()
+
     }
 }
 
@@ -1192,28 +1113,9 @@ private struct AccountBalanceAdjustmentView: View {
             dismiss()
             return
         } catch {
-            // Staged fallback while the active container still includes V1.
+            SaveResultNoticeCenter.shared.show(.saved(error.localizedDescription))
         }
 
-        modelContext.insert(AccountMovement(
-            accountID: account.id,
-            type: AccountMovementKind.adjustment.rawValue,
-            amount: difference,
-            note: cleanNote
-        ))
-        modelContext.insert(AuditLogEntry(
-            action: AuditLogAction.accountBalanceAdjusted.rawValue,
-            title: account.displayName,
-            note: cleanNote,
-            amount: difference,
-            balanceAfter: totalBalance + difference,
-            accountID: account.id
-        ))
-        SaveResultNoticeCenter.shared.show(.saved(String(
-            format: AppStrings.text(.accountBalanceAdjustedMessage),
-            account.displayName,
-            newBalance.currencyText
-        )))
-        dismiss()
+
     }
 }
