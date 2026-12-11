@@ -156,6 +156,9 @@ final class SpendAccountV2Service {
     func deleteAccount(id: UUID, operationID: String, occurredAt: Date = .now) throws {
         guard let account = try repository.account(id: id) else { return }
         guard !account.isPrimary else { throw SpendAccountV2ServiceError.primaryAccountCannotBeDeleted }
+        var income = FetchDescriptor<RecurringTransactionV2>(predicate: #Predicate { $0.accountID == id && $0.kind == "income" })
+        income.fetchLimit = 1
+        if try !context.fetch(income).isEmpty { throw SpendAccountV2ServiceError.recurringIncome }
         guard account.currentBalanceMinorUnits == 0 else {
             throw SpendAccountV2ServiceError.accountHasBalance
         }
@@ -188,5 +191,6 @@ final class SpendAccountV2Service {
 enum SpendAccountV2ServiceError: Error, Equatable {
     case primaryAccountCannotBeDeleted
     case accountHasBalance
+    case recurringIncome
     case accountHasRelatedTransfers
 }

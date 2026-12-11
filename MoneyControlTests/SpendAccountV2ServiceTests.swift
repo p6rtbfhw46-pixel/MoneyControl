@@ -6,6 +6,30 @@ import Testing
 @MainActor
 struct SpendAccountV2ServiceTests {
     @Test
+    func olderAccountHistoryLoadsInStablePages() throws {
+        let container = try SpendWiseV2PreviewContainer.makeInMemory()
+        let context = ModelContext(container)
+        let account = SpendAccountV2(name: "Conta", currencyCode: "EUR", minorUnitScale: 2)
+        context.insert(account)
+        for index in 0..<204 {
+            let effect = String(format: "entry-%03d", index)
+            context.insert(AccountMovementV2(effectID: effect, operationID: effect, effectRole: "adjustment",
+                accountID: account.id, amountMinorUnits: 1, currencyCode: "EUR", occurredAt: Date(timeIntervalSince1970: 0),
+                kind: "adjustment"))
+        }
+        try context.save()
+        let model = SpendAccountDetailV2ViewModel(context: context, accountID: account.id)
+        model.reload()
+        #expect(model.movements.count == 100)
+        model.loadMoreIfNeeded(after: "entry-099")
+        #expect(model.movements.count == 200)
+        model.loadMoreIfNeeded(after: "entry-199")
+        model.loadMoreIfNeeded(after: "entry-203")
+        #expect(model.movements.count == 204)
+        #expect(Set(model.movements.map(\.id)).count == 204)
+    }
+
+    @Test
     func initialAccountIsCreatedInMinorUnitsAndRepeatedOnboardingIsIdempotent() throws {
         let container = try SpendWiseV2PreviewContainer.makeInMemory()
         let context = ModelContext(container)

@@ -17,6 +17,7 @@ struct AccountMovementV2Presentation: Identifiable, Equatable, Sendable {
 final class SpendAccountDetailV2ViewModel {
     private let repository: SpendAccountV2Repository
     let accountID: UUID
+    private(set) var accountNames: [UUID: String] = [:]
     private(set) var row: ManagementV2AccountRow?
     private(set) var movements: [AccountMovementV2Presentation] = []
     private(set) var lastError: Error?
@@ -40,6 +41,7 @@ final class SpendAccountDetailV2ViewModel {
                 movements = []
                 return
             }
+            accountNames = Dictionary(uniqueKeysWithValues: try repository.allAccounts().map { ($0.id, $0.name) })
             row = ManagementV2AccountRow(
                 id: account.id,
                 name: account.name,
@@ -50,22 +52,36 @@ final class SpendAccountDetailV2ViewModel {
                 minorUnitScale: account.minorUnitScale,
                 isPrimary: account.isPrimary
             )
-            movements = try repository.movements(accountID: accountID).map {
-                AccountMovementV2Presentation(
-                    id: $0.effectID,
-                    amountMinorUnits: $0.amountMinorUnits,
-                    currencyCode: $0.currencyCode,
-                    kind: $0.kind,
-                    occurredAt: $0.occurredAt,
-                    relatedAccountID: $0.relatedAccountID,
-                    note: $0.note
-                )
-            }
+            movements = []
+            try loadPage()
             lastError = nil
         } catch {
             row = nil
             movements = []
             lastError = error
+        }
+    }
+
+    private var hasMore = false
+
+    func loadMoreIfNeeded(after id: String) {
+        guard hasMore && movements.last?.id == id else { return }
+        do { try loadPage() } catch { lastError = error }
+    }
+
+    private func loadPage() throws {
+        let page = try repository.movements(accountID: accountID, limit: 101, offset: movements.count)
+        hasMore = page.count > 100
+        movements += page.prefix(100).map {
+            AccountMovementV2Presentation(
+                id: $0.effectID,
+                amountMinorUnits: $0.amountMinorUnits,
+                currencyCode: $0.currencyCode,
+                kind: $0.kind,
+                occurredAt: $0.occurredAt,
+                relatedAccountID: $0.relatedAccountID,
+                note: $0.note
+            )
         }
     }
 

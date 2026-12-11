@@ -93,7 +93,9 @@ final class RecurringTransactionServiceV2 {
         autoMarkPaidOnDay: Bool = false,
         customIconBrandName: String? = nil,
         customIconBrandDomain: String? = nil,
-        customIconURL: String? = nil
+        customIconURL: String? = nil,
+        accountID: UUID?,
+        budgetPeriodRule: String?
     ) throws {
         guard let recurring = try recurring(id: id) else {
             throw RecurringTransactionServiceV2Error.notFound(id)
@@ -107,6 +109,8 @@ final class RecurringTransactionServiceV2 {
             occurrenceWeekday: occurrenceWeekday
         )
 
+        recurring.accountID = accountID
+        recurring.budgetPeriodRule = budgetPeriodRule
         recurring.descriptionText = description
         recurring.amountMinorUnits = amountMinorUnits
         recurring.frequency = frequency

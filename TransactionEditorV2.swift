@@ -55,7 +55,9 @@ extension V2TransactionEditorDraft {
                     autoMarkPaidOnDay: draft.autoMarkPaidOnDay,
                     customIconBrandName: draft.customIconBrandName,
                     customIconBrandDomain: draft.customIconBrandDomain,
-                    customIconURL: draft.customIconURL
+                    customIconURL: draft.customIconURL,
+                    accountID: draft.accountID,
+                    budgetPeriodRule: draft.budgetPeriodRule
                 )
             } else if let transactionID = transactionID {
                 try MonthlyTransactionServiceV2(context: modelContext).update(

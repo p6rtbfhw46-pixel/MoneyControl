@@ -158,11 +158,13 @@ final class SpendAccountV2Repository {
         return try !context.fetch(descriptor).isEmpty
     }
 
-    func movements(accountID: UUID) throws -> [AccountMovementV2] {
-        let descriptor = FetchDescriptor<AccountMovementV2>(
+    func movements(accountID: UUID, limit: Int? = nil, offset: Int = 0) throws -> [AccountMovementV2] {
+        var descriptor = FetchDescriptor<AccountMovementV2>(
             predicate: #Predicate { $0.accountID == accountID },
             sortBy: [SortDescriptor(\.occurredAt, order: .reverse), SortDescriptor(\.effectID)]
         )
+        descriptor.fetchOffset = offset
+        descriptor.fetchLimit = limit
         return try context.fetch(descriptor)
     }
 }

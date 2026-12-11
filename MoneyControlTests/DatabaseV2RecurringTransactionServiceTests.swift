@@ -78,33 +78,41 @@ struct DatabaseV2RecurringTransactionServiceTests {
             frequency: "monthly",
             occurrenceDay: 1,
             occurrenceWeekday: nil,
-            description: "Renda antiga",
+            description: "Vencimento",
             amountMinorUnits: 100_000,
             currencyCode: "EUR",
-            kind: "expense",
-            category: "needs",
+            kind: "income",
+            category: nil,
             accountID: nil,
             budgetPeriodRule: nil
         )
 
+        let destination = SpendAccountV2(name: "Conta", currencyCode: "EUR", minorUnitScale: 2)
+        context.insert(destination)
         try service.update(
             id: recurring.id,
-            description: "Renda atualizada",
+            description: "Vencimento atualizado",
             amountMinorUnits: 125_000,
             frequency: "monthly",
             occurrenceDay: 15,
             occurrenceWeekday: nil,
             endsAt: nil,
-            kind: "expense",
-            category: "needs"
+            kind: "income",
+            category: nil,
+            accountID: destination.id,
+            budgetPeriodRule: "nextMonth"
         )
 
         let future = try context.fetch(FetchDescriptor<MonthlyTransactionV2>())
             .filter { $0.scheduledDate > Date() }
         #expect(!future.isEmpty)
+        #expect(future.allSatisfy { $0.accountID == destination.id })
+        #expect(future.allSatisfy { $0.budgetPeriodKey == V2PeriodKey(rawValue: $0.periodKey).addingMonths(1).rawValue })
         #expect(future.allSatisfy { calendar.component(.day, from: $0.scheduledDate) == 15 })
         #expect(future.allSatisfy { $0.scheduledAmountMinorUnits == 125_000 })
-        #expect(future.allSatisfy { $0.descriptionText == "Renda atualizada" })
+        #expect(future.allSatisfy { $0.descriptionText == "Vencimento atualizado" })
+        let lastBudget = try #require(future.compactMap(\.budgetPeriodKey).max())
+        #expect(try MonthlySummaryV2Repository(context: context).summary(periodKey: lastBudget)?.projectedIncomeMinorUnits == 125_000)
     }
 
     @Test

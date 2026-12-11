@@ -80,6 +80,7 @@ final class RecurrenceGenerationServiceV2 {
         let editedIdentities = Set(try context.fetch(FetchDescriptor<MonthlyTransactionV2>(
             predicate: #Predicate { $0.isIndividuallyModified && $0.recurringTransactionID != nil }
         )).map(\.occurrenceIdentity))
+        var changedPeriods = Set<Int>()
         var period = startingAt.map { V2PeriodKey(rawValue: min(firstPeriod.rawValue, V2PeriodKey(date: $0, calendar: calendar).rawValue)) } ?? firstPeriod
         while period.rawValue <= upperBound.rawValue {
             let monthlyPeriod = try periodModel(for: period)
@@ -92,7 +93,6 @@ final class RecurrenceGenerationServiceV2 {
             let exclusions = Set(try context.fetch(FetchDescriptor<RecurrenceExclusionV2>(
                 predicate: #Predicate { $0.periodKey == key }
             )).map(\.exclusionIdentity))
-            var changed = false
             for recurringTransaction in recurringTransactions {
                 let scheduledOccurrences = scheduledDates(
                     for: recurringTransaction,
@@ -134,16 +134,21 @@ final class RecurrenceGenerationServiceV2 {
                         isAutomatic: recurringTransaction.isAutomatic
                     )
                     context.insert(transaction)
-                    changed = true
+                    changedPeriods.insert(key)
+                    if transaction.kind == "income", let budgetKey = transaction.budgetPeriodKey {
+                        changedPeriods.insert(budgetKey)
+                    }
                 }
             }
 
-            if changed {
-                try MonthlySummaryServiceV2(context: context).rebuildSummary(periodKey: key, persist: false)
-            }
             period = period.addingMonths(1)
         }
 
+        let summaries = MonthlySummaryServiceV2(context: context)
+        for key in changedPeriods.sorted() {
+            _ = try periodModel(for: V2PeriodKey(rawValue: key))
+            try summaries.rebuildSummary(periodKey: key, persist: false)
+        }
         try MonthlyCashFlowServiceV2(context: context).refresh()
         marker.lastCompletedPeriodKey = upperBound.rawValue
         marker.updatedAt = now
