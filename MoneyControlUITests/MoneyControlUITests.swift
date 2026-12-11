@@ -77,6 +77,30 @@ final class MoneyControlUITests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testPopulatedLaunchAndScroll() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["SPENDWISE_UI_FIXTURES"] == "1")
+        for count in [1_000, 10_000, 50_000, 100_000, 500_000] {
+            app.launchEnvironment["SPENDWISE_UI_FIXTURE"] = String(count)
+            app.launchArguments += ["-launchPaymentReminderEnabled", "NO"]
+            for _ in 0..<5 {
+                let start = ProcessInfo.processInfo.systemUptime
+                app.launch()
+                XCTAssertTrue(element(identifier: "app.main").waitForExistence(timeout: 30))
+                let ready = ProcessInfo.processInfo.systemUptime
+                dismissLaunchNoticeIfNeeded()
+                let tab = app.tabBars.firstMatch.buttons.element(boundBy: 0)
+                if tab.exists { tab.tap() }
+                let scrollStart = ProcessInfo.processInfo.systemUptime
+                app.swipeUp()
+                app.swipeDown()
+                let end = ProcessInfo.processInfo.systemUptime
+                print("SWV2_UI \(count) \(ready - start) \(end - scrollStart)")
+                app.terminate()
+            }
+        }
+    }
+
     private func dismissLaunchNoticeIfNeeded() {
         let overdueNotice = app.navigationBars["Expenses to pay"]
         guard overdueNotice.waitForExistence(timeout: 2) else { return }

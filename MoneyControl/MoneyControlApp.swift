@@ -46,6 +46,13 @@ struct MoneyControlApp: App {
     private static func makeV2ModelContainerState() -> ModelContainerLoadState {
         do {
             #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-SpendWiseIsolatedStore"),
+               let value = ProcessInfo.processInfo.environment["SPENDWISE_UI_FIXTURE"],
+               let count = Int(value), [1000, 10000, 50000, 100000, 500000].contains(count) {
+                let url = URL.cachesDirectory.appendingPathComponent("SpendWiseUITest-\(count)/fixture.sqlite")
+                guard FileManager.default.fileExists(atPath: url.path) else { return .failed("Missing test fixture") }
+                return .loaded(try SpendWiseV2PreviewContainer.makePersistent(at: url))
+            }
             if NSClassFromString("XCTestCase") != nil || ProcessInfo.processInfo.arguments.contains("-SpendWiseIsolatedStore") {
                 return .loaded(try SpendWiseV2PreviewContainer.makeInMemory())
             }
