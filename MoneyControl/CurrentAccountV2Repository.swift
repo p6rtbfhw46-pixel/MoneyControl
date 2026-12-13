@@ -64,7 +64,7 @@ struct CurrentAccountV2TransactionSnapshot: Sendable, Identifiable {
         recurrenceFrequency = recurrence?.frequency
         recurrenceOccurrenceDay = recurrence?.occurrenceDay
         recurrenceEndsAt = recurrence?.endsAt
-        isFlexible = recurrence != nil && recurrence?.occurrenceDay == nil && recurrence?.occurrenceWeekday == nil
+        isFlexible = transaction.wholeMonthExpense ?? (transaction.kind == "expense" && recurrence != nil && recurrence?.occurrenceDay == nil && recurrence?.occurrenceWeekday == nil)
         self.hasPaymentHistory = hasPaymentHistory
         isExcluded = transaction.isExcluded
         isCancelled = transaction.isCancelled

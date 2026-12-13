@@ -142,3 +142,9 @@ Compilação Release aprovada. O Xcode registou 73 testes de domínio em 23 suit
 O benchmark de análises cronometra o carregamento do modelo de apresentação. O gráfico diário é carregado a pedido e tem cobertura funcional separada. A compilação Release em paralelo pode ter influenciado os primeiros volumes.
 
 A suite de interface do iPhone executou oito testes com sucesso e ignorou os dois testes de carga de interface opcionais. O teste de edição e eliminação do vencimento restaurado voltou a passar nesta execução completa.
+
+## Avisos de despesas no iPhone — 12 de dezembro de 2026
+
+A consulta V2 lê as despesas com saldo em aberto por páginas de 128 e inclui o próprio dia. O aviso recupera as secções da main para o mês anterior, meses mais antigos, atrasos do mês e vencimentos de hoje. O campo opcional `wholeMonthExpense` conserva a escolha de uma despesa sem dia através da edição, materialização e exportação. Para ocorrências antigas sem esse campo, usa-se a definição recorrente quando disponível.
+
+A regressão de domínio verificou 144 resultados válidos em 150 linhas, o limite de 60 lembretes, a hora local das 9 horas na véspera e o reagendamento um minuto depois quando essa hora já passou. O teste de restauro confirmou a preservação da despesa flexível. A entrega de notificações pelo sistema operativo continua por verificar.

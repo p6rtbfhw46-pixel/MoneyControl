@@ -13,7 +13,7 @@ struct DatabaseV2BackupServiceTests {
         context.insert(account)
         let period = MonthlyPeriodV2(periodKey: 202612, year: 2026, month: 12)
         context.insert(period)
-        context.insert(MonthlyTransactionV2(
+        let expense = MonthlyTransactionV2(
             occurrenceIdentity: "manual::backup",
             periodID: period.id,
             periodKey: period.periodKey,
@@ -24,7 +24,9 @@ struct DatabaseV2BackupServiceTests {
             currencyCode: "EUR",
             kind: "expense",
             accountID: account.id
-        ))
+        )
+        expense.wholeMonthExpense = true
+        context.insert(expense)
         try context.save()
 
         let data = try SpendWiseV2BackupService(context: context).exportData()
@@ -33,6 +35,7 @@ struct DatabaseV2BackupServiceTests {
         #expect(try context.fetch(FetchDescriptor<SpendAccountV2>()).count == 1)
         #expect(try context.fetch(FetchDescriptor<MonthlyPeriodV2>()).count == 1)
         #expect(try context.fetch(FetchDescriptor<MonthlyTransactionV2>()).count == 1)
+        #expect(try context.fetch(FetchDescriptor<MonthlyTransactionV2>()).first?.wholeMonthExpense == true)
         #expect(try context.fetch(FetchDescriptor<MonthlyTransactionV2>()).first?.occurrenceIdentity == "manual::backup")
     }
 

@@ -1477,7 +1477,7 @@ struct TransactionEditor: View {
             day = request.occurrenceDay ?? (mode == .monthlyExpense && selectedRecurrenceType == .monthly ? 0 : calendar.component(.day, from: date))
             hasSelectedDay = true
         } else if request.isEditing || date != request.month || request.startsMarkedAsPaid {
-            day = calendar.component(.day, from: date)
+            day = request.wholeMonthExpense ? 0 : calendar.component(.day, from: date)
             hasSelectedDay = true
         } else {
             day = min(currentMonthDay, request.month.daysInMonth)
@@ -1628,11 +1628,12 @@ struct TransactionEditor: View {
             scheduledDate: scheduledDate,
             accountID: resolvedSpendAccountID,
             frequency: isRecurring ? frequency : "monthly",
-            occurrenceDay: isRecurring && selectedRecurrenceType != .weekly ? selectedRecurrenceDay : nil,
+            occurrenceDay: isRecurring && selectedRecurrenceType != .weekly && selectedRecurrenceDay > 0 ? selectedRecurrenceDay : nil,
             occurrenceWeekday: isRecurring && selectedRecurrenceType == .weekly ? selectedIncomeWeekday : nil,
             endsAt: isRecurring && hasEndDate ? selectedEndMonthStart.nextMonthStart.addingTimeInterval(-1) : nil,
             budgetPeriodKey: kind == "income" ? V2PeriodKey(date: selectedBudgetMonthStart, calendar: .current).rawValue : nil,
             budgetPeriodRule: kind == "income" ? budgetAllocation.rawValue : nil,
+            wholeMonthExpense: kind == "expense" && day == 0,
             markAsPaid: !isRecurring && kind == TransactionKind.expense.rawValue && markExpenseAsPaid
         )
     }

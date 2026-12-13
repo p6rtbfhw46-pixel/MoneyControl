@@ -75,3 +75,9 @@ O simulador confirmou a alteração de valor após recebimento, o adiamento, o c
 ## Validação de recebimentos no iPhone
 
 O teste de interface passou pelo restauro V2 e editou um vencimento de 100 para 125, verificando o saldo de 130. Após apagar o recebimento verificou 5 na conta. O gráfico diário passou a consultar os movimentos efetivos e as ocorrências materializadas dentro da janela apresentada. O teste de domínio cobre o efeito no gráfico antes e depois do adiamento de uma receita.
+
+## Avisos de despesas no iPhone — 12 de dezembro de 2026
+
+A consulta V2 lê as despesas com saldo em aberto por páginas de 128 e inclui o próprio dia. O aviso recupera as secções da main para o mês anterior, meses mais antigos, atrasos do mês e vencimentos de hoje. O campo opcional `wholeMonthExpense` conserva a escolha de uma despesa sem dia através da edição, materialização e exportação. Para ocorrências antigas sem esse campo, usa-se a definição recorrente quando disponível.
+
+A regressão de domínio verificou 144 resultados válidos em 150 linhas, o limite de 60 lembretes, a hora local das 9 horas na véspera e o reagendamento um minuto depois quando essa hora já passou. O teste de restauro confirmou a preservação da despesa flexível. A entrega de notificações pelo sistema operativo continua por verificar.

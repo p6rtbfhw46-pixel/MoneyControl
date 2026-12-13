@@ -395,16 +395,6 @@ private struct PhoneCurrentAccountActionsOverlay: View {
     }
 }
 
-private struct ExpenseNoticeItem {
-    let transaction: MoneyTransaction
-    let month: Date
-    let occurrenceDay: Int?
-
-    var day: Int {
-        occurrenceDay ?? transaction.effectiveDay(in: month)
-    }
-}
-
 private enum SubscriptionAnalysisScope: String, CaseIterable, Identifiable {
     case monthly
     case all
@@ -511,11 +501,30 @@ private extension View {
 }
 
 
-private struct ExpensePaymentReminder: Sendable {
+struct ExpensePaymentReminder: Sendable {
     let identifier: String
     let title: String
     let body: String
     let fireDate: Date
+
+    init?(transaction row: MonthlyTransactionV2, now: Date, calendar: Calendar) {
+        guard let due = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: row.scheduledDate),
+              let reminder = calendar.date(byAdding: .day, value: -1, to: due) else { return nil }
+        if reminder <= now {
+            guard calendar.isDate(reminder, inSameDayAs: now), due > now else { return nil }
+            fireDate = now.addingTimeInterval(60)
+        } else {
+            fireDate = reminder
+        }
+        let text = row.descriptionText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let type = (row.expenseName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let day = calendar.component(.day, from: due)
+        body = text.isEmpty || type.isEmpty || text == type
+            ? String(format: AppStrings.text(.expenseDueTomorrowBody), text.isEmpty ? type : text, day)
+            : String(format: AppStrings.text(.expenseDueTomorrowBodyWithType), text, day, type)
+        title = AppStrings.text(.expenseDueTomorrowTitle)
+        identifier = "spendwise-expense-due-\(row.occurrenceIdentity)"
+    }
 }
 
 struct ContentView: View {
@@ -753,7 +762,8 @@ struct ContentView: View {
         hasher.combine(notificationsEnabled)
         hasher.combine(Calendar.current.component(.year, from: Date()))
         hasher.combine(Calendar.current.component(.month, from: Date()))
-        hasher.combine(currentAccountV2ViewModel?.presentation?.rows.count ?? 0)
+        hasher.combine(analyticsV2ViewModel?.revision)
+        hasher.combine(Calendar.current.startOfDay(for: Date()))
         return hasher.finalize()
     }
 
@@ -3845,36 +3855,38 @@ struct ContentView: View {
 
         let calendar = Calendar.current
         let startOfToday = calendar.startOfDay(for: now)
-        var descriptor = FetchDescriptor<MonthlyTransactionV2>(
-            predicate: #Predicate {
-                $0.kind == "expense"
-                    && $0.scheduledDate < startOfToday
-                    && $0.scheduledAmountMinorUnits > $0.paidOrReceivedAmountMinorUnits
-                    && !$0.isExcluded
-                    && !$0.isCancelled
-            },
-            sortBy: [SortDescriptor(\.scheduledDate), SortDescriptor(\.occurrenceIdentity)]
-        )
-        descriptor.fetchLimit = 50
-        let unpaid = (try? modelContext.fetch(descriptor)) ?? []
-        guard !unpaid.isEmpty else { return }
-
-        let currencyCode = selectedCurrencyCode.isEmpty ? "EUR" : selectedCurrencyCode
-        let lines = unpaid.map { transaction in
-            let remaining = MoneyV2Value(
-                minorUnits: transaction.scheduledAmountMinorUnits - transaction.paidOrReceivedAmountMinorUnits,
-                currencyCode: transaction.currencyCode.isEmpty ? currencyCode : transaction.currencyCode,
-                minorUnitScale: 2
-            ).decimalValue
-            let amount = NSDecimalNumber(decimal: remaining).doubleValue.currencyText
-            let title = transaction.descriptionText.trimmingCharacters(in: .whitespacesAndNewlines)
-            return "\(title.isEmpty ? "Despesa" : title) - \(AppStrings.text(.day)) \(calendar.component(.day, from: transaction.scheduledDate)) - falta \(amount)"
+        guard let tomorrow = calendar.date(byAdding: .day, value: 1, to: startOfToday),
+              let previous = calendar.date(byAdding: .month, value: -1, to: now.monthStart),
+              let rows = try? MonthlyTransactionV2Repository(context: modelContext)
+                .datedUnpaidExpenses(from: .distantPast, before: tomorrow), !rows.isEmpty else { return }
+        let byMonth = Dictionary(grouping: rows) { $0.scheduledDate.monthStart }
+        var sections: [String] = []
+        func appendSection(_ prefix: String, _ items: [MonthlyTransactionV2]) {
+            guard !items.isEmpty else { return }
+            func title(_ row: MonthlyTransactionV2) -> String {
+                let text = row.descriptionText.trimmingCharacters(in: .whitespacesAndNewlines)
+                return text.isEmpty ? row.expenseName ?? "" : text
+            }
+            let sorted = items.sorted {
+                if !calendar.isDate($0.scheduledDate, inSameDayAs: $1.scheduledDate) { return $0.scheduledDate < $1.scheduledDate }
+                return title($0).localizedCaseInsensitiveCompare(title($1)) == .orderedAscending
+            }
+            let lines = sorted.map { row in
+                let remaining = MoneyV2Value(minorUnits: row.scheduledAmountMinorUnits - row.paidOrReceivedAmountMinorUnits,
+                    currencyCode: row.currencyCode, minorUnitScale: managementAccountsV2ViewModel?.rows.first { $0.id == row.accountID }?.minorUnitScale ?? 2)
+                let amount = NSDecimalNumber(decimal: remaining.decimalValue).doubleValue.currencyText
+                return "\(title(row)) - \(AppStrings.text(.day)) \(calendar.component(.day, from: row.scheduledDate)) - falta \(amount)"
+            }
+            sections.append(([prefix] + lines).joined(separator: "\n"))
         }
-
-        overdueExpenseNotice = ExpenseNotice(
-            title: AppStrings.text(.overdueExpensesTitle),
-            message: ([AppStrings.text(.overdueExpensesMessagePrefix)] + lines).joined(separator: "\n")
-        )
+        appendSection(AppStrings.text(.previousMonthUnpaidExpensesMessagePrefix), byMonth[previous] ?? [])
+        for month in byMonth.keys.sorted() where month < previous {
+            appendSection("\(AppStrings.text(.pastMonthsUnpaidExpensesMessagePrefix)) \(month.monthTitle)", byMonth[month] ?? [])
+        }
+        let currentRows = byMonth[now.monthStart] ?? []
+        appendSection(AppStrings.text(.overdueExpensesMessagePrefix), currentRows.filter { $0.scheduledDate < startOfToday })
+        appendSection(AppStrings.text(.dueTodayExpensesMessagePrefix), currentRows.filter { $0.scheduledDate >= startOfToday })
+        overdueExpenseNotice = ExpenseNotice(title: AppStrings.text(.overdueExpensesTitle), message: sections.joined(separator: "\n\n"))
     }
 
     @MainActor
@@ -3941,9 +3953,10 @@ struct ContentView: View {
 
         let center = UNUserNotificationCenter.current()
         let pendingRequests = await center.pendingNotificationRequests()
+        guard !Task.isCancelled else { return }
         let existingReminderIDs = pendingRequests
             .map(\.identifier)
-            .filter { $0.hasPrefix("spendwise-expense-due-") }
+            .filter { $0.hasPrefix("spendwise-expense-due-") || $0.hasPrefix("spendwise-v2-expense-due-") }
         center.removePendingNotificationRequests(withIdentifiers: existingReminderIDs)
 
         guard notificationsEnabled else { return }
@@ -3968,7 +3981,8 @@ struct ContentView: View {
             return
         }
 
-        for reminder in reminders.prefix(60) {
+        for reminder in reminders {
+            guard !Task.isCancelled else { return }
             let content = UNMutableNotificationContent()
             content.title = reminder.title
             content.body = reminder.body
@@ -3983,36 +3997,11 @@ struct ContentView: View {
 
     private func upcomingV2ExpensePaymentReminders(now: Date) -> [ExpensePaymentReminder] {
         let calendar = Calendar.current
-        guard let horizon = calendar.date(byAdding: .month, value: 4, to: now) else { return [] }
-        let descriptor = FetchDescriptor<MonthlyTransactionV2>(
-            predicate: #Predicate {
-                $0.kind == "expense"
-                    && $0.scheduledDate >= now
-                    && $0.scheduledDate < horizon
-                    && !$0.isExcluded
-                    && !$0.isCancelled
-            },
-            sortBy: [SortDescriptor(\MonthlyTransactionV2.scheduledDate)]
-        )
-        let transactions = (try? modelContext.fetch(descriptor)) ?? []
-
-        return transactions.compactMap { transaction in
-            let remainingMinorUnits = transaction.scheduledAmountMinorUnits - transaction.paidOrReceivedAmountMinorUnits
-            guard remainingMinorUnits > 0,
-                  let dueDate = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: transaction.scheduledDate),
-                  let fireDate = calendar.date(byAdding: .day, value: -1, to: dueDate),
-                  fireDate > now else {
-                return nil
-            }
-
-            let title = transaction.descriptionText.trimmingCharacters(in: .whitespacesAndNewlines)
-            return ExpensePaymentReminder(
-                identifier: "spendwise-v2-expense-due-\(transaction.occurrenceIdentity)",
-                title: AppStrings.text(.expenseDueTomorrowTitle),
-                body: title,
-                fireDate: fireDate
-            )
-        }
+        guard let tomorrow = calendar.dateInterval(of: .day, for: now)?.end,
+              let horizon = calendar.date(byAdding: .month, value: 5, to: now.monthStart),
+              let rows = try? MonthlyTransactionV2Repository(context: modelContext)
+                .datedUnpaidExpenses(from: tomorrow, before: horizon, limit: 60) else { return [] }
+        return rows.compactMap { ExpensePaymentReminder(transaction: $0, now: now, calendar: calendar) }
     }
 
     private func months(from startMonth: Date, through endMonth: Date) -> [Date] {

@@ -198,6 +198,7 @@ final class CurrentAccountV2ViewModel {
             try fetchRecurringTransaction(id: id)
         }
         return V2TransactionEditorRequest(
+            wholeMonthExpense: transaction.isFlexible,
             transactionID: transaction.id,
             recurringTransactionID: recurring?.id,
             mode: transaction.kind.lowercased() == "income" ? .income : .expense,

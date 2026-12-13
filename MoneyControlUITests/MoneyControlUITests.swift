@@ -108,6 +108,45 @@ final class MoneyControlUITests: XCTestCase {
     }
 
     @MainActor
+    func testLaunchNoticeSeparatesLastMonthAndTodayAndSkipsFlexibleExpenses() throws {
+        let calendar = Calendar.current
+        let now = Date()
+        let previous = try XCTUnwrap(calendar.date(byAdding: .month, value: -1, to: now))
+        let formatter = ISO8601DateFormatter()
+        let account = UUID().uuidString
+        var records: [[String: Any]] = [
+            ["type": "spendAccount", "fields": ["id": account, "name": "Account", "currency": "EUR",
+                "scale": "2", "initial": "10000", "current": "10000", "primary": "true"]]
+        ]
+        for (date, names) in [(previous, ["Last month rent"]), (now, ["Due today bill", "Flexible envelope"])] {
+            let year = calendar.component(.year, from: date)
+            let month = calendar.component(.month, from: date)
+            let key = String(year * 100 + month)
+            let period = UUID().uuidString
+            records.append(["type": "period", "fields": ["id": period, "periodKey": key, "year": String(year), "month": String(month)]])
+            for name in names {
+                records.append(["type": "transaction", "fields": ["id": UUID().uuidString, "periodID": period,
+                    "periodKey": key, "occurrenceIdentity": name, "occurrenceKey": name, "scheduledDate": formatter.string(from: date),
+                    "kind": "expense", "status": "projected", "description": name, "currency": "EUR", "scheduledAmount": "2500",
+                    "accountID": account, "wholeMonthExpense": String(name == "Flexible envelope")]])
+            }
+        }
+        let data = try JSONSerialization.data(withJSONObject: [
+            "format": "spendwise-v2-backup", "version": 1, "createdAt": formatter.string(from: now), "records": records
+        ])
+        app.launchEnvironment["SPENDWISE_UI_BACKUP"] = String(decoding: data, as: UTF8.self)
+        app.launchArguments += ["-launchPaymentReminderEnabled", "YES", "-overdueExpenseNoticeSuppressedAt", "0"]
+        app.launch()
+        XCTAssertTrue(app.navigationBars["Expenses to pay"].waitForExistence(timeout: 10))
+        let message = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "There are unpaid expenses from last month:")).firstMatch
+        XCTAssertTrue(message.exists)
+        XCTAssertTrue(message.label.contains("Last month rent"))
+        XCTAssertTrue(message.label.contains("There are expenses due today that are still unpaid:"))
+        XCTAssertTrue(message.label.contains("Due today bill"))
+        XCTAssertFalse(message.label.contains("Flexible envelope"))
+    }
+
+    @MainActor
     func testOpensAccountsFromManagement() throws {
         let isPad = UIDevice.current.userInterfaceIdiom == .pad
         if isPad { XCUIDevice.shared.orientation = .landscapeLeft }

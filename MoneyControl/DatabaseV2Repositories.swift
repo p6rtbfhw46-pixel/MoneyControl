@@ -50,6 +50,32 @@ final class MonthlyTransactionV2Repository {
         return try context.fetch(descriptor)
     }
 
+    func datedUnpaidExpenses(from start: Date, before end: Date, limit: Int? = nil) throws -> [MonthlyTransactionV2] {
+        let flexible = try context.fetch(FetchDescriptor<RecurringTransactionV2>(
+            predicate: #Predicate { $0.kind == "expense" && $0.occurrenceDay == nil && $0.occurrenceWeekday == nil }))
+        let flexibleIDs = Set(flexible.map(\.id))
+        var query = FetchDescriptor<MonthlyTransactionV2>(
+            predicate: #Predicate {
+                $0.kind == "expense" && $0.scheduledDate >= start && $0.scheduledDate < end
+                    && $0.paidOrReceivedAmountMinorUnits < $0.scheduledAmountMinorUnits
+                    && !$0.isCancelled && !$0.isExcluded
+            }, sortBy: [SortDescriptor(\.scheduledDate), SortDescriptor(\.occurrenceIdentity)])
+        let pageSize = 128
+        query.fetchLimit = pageSize
+        var rows: [MonthlyTransactionV2] = []
+        while true {
+            let page = try context.fetch(query)
+            for row in page {
+                let flexible = row.wholeMonthExpense ?? (row.recurringTransactionID.map(flexibleIDs.contains) ?? false)
+                guard !flexible else { continue }
+                rows.append(row)
+                if rows.count == limit { return rows }
+            }
+            if page.count < pageSize { return rows }
+            query.fetchOffset = (query.fetchOffset ?? 0) + pageSize
+        }
+    }
+
     func allTransactions(periodKey: Int) throws -> [MonthlyTransactionV2] {
         let descriptor = FetchDescriptor<MonthlyTransactionV2>(
             predicate: #Predicate { $0.periodKey == periodKey },

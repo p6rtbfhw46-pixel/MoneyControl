@@ -1762,3 +1762,9 @@ A compilação Release para o simulador passou. A suite de lançamento no iPad P
 ## Restauro e ciclo das séries
 
 O restauro reconstrói o estado das séries pausadas e rejeita identificadores de estrutura desconhecidos antes da substituição dos dados. A reativação preserva os meses interrompidos mesmo após exportar e reimportar. A edição das ocorrências no formulário original usa o identificador V2, e o teste de iPhone confirma a correção do saldo no ecrã após editar e apagar o vencimento restaurado.
+
+## Avisos de despesas no iPhone — 12 de dezembro de 2026
+
+A consulta V2 lê as despesas com saldo em aberto por páginas de 128 e inclui o próprio dia. O aviso recupera as secções da main para o mês anterior, meses mais antigos, atrasos do mês e vencimentos de hoje. O campo opcional `wholeMonthExpense` conserva a escolha de uma despesa sem dia através da edição, materialização e exportação. Para ocorrências antigas sem esse campo, usa-se a definição recorrente quando disponível.
+
+A regressão de domínio verificou 144 resultados válidos em 150 linhas, o limite de 60 lembretes, a hora local das 9 horas na véspera e o reagendamento um minuto depois quando essa hora já passou. O teste de restauro confirmou a preservação da despesa flexível. A entrega de notificações pelo sistema operativo continua por verificar.

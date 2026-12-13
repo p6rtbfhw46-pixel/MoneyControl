@@ -22,6 +22,7 @@ struct V2TransactionEditorDraft {
     let endsAt: Date?
     let budgetPeriodKey: Int?
     let budgetPeriodRule: String?
+    let wholeMonthExpense: Bool
     let markAsPaid: Bool
 }
 
@@ -77,7 +78,8 @@ extension V2TransactionEditorDraft {
                     customIconURL: draft.customIconURL,
                     scheduledDate: draft.scheduledDate,
                     accountID: draft.accountID,
-                    budgetPeriodKey: draft.budgetPeriodKey
+                    budgetPeriodKey: draft.budgetPeriodKey,
+                    wholeMonthExpense: draft.wholeMonthExpense
                 )
             } else if isRecurring {
                 _ = try RecurringTransactionServiceV2(context: modelContext).create(
@@ -128,6 +130,7 @@ extension V2TransactionEditorDraft {
                     customIconURL: draft.customIconURL,
                     accountID: draft.accountID,
                     budgetPeriodKey: draft.budgetPeriodKey,
+                    wholeMonthExpense: draft.wholeMonthExpense,
                     markAsPaid: draft.markAsPaid
                 )
 

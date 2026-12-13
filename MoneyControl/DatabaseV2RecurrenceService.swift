@@ -133,6 +133,8 @@ final class RecurrenceGenerationServiceV2 {
                         budgetPeriodKey: recurringTransaction.budgetPeriodRule == "nextMonth" ? period.addingMonths(1).rawValue : nil,
                         isAutomatic: recurringTransaction.isAutomatic
                     )
+                    transaction.wholeMonthExpense = recurringTransaction.kind == "expense"
+                        && recurringTransaction.occurrenceDay == nil && recurringTransaction.occurrenceWeekday == nil
                     context.insert(transaction)
                     changedPeriods.insert(key)
                     if transaction.kind == "income", let budgetKey = transaction.budgetPeriodKey {

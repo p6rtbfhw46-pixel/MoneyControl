@@ -145,6 +145,7 @@ final class MonthlyTransactionV2 {
     var accountID: UUID?
     var budgetPeriodKey: Int?
     var operationID: String?
+    var wholeMonthExpense: Bool?
     var isIndividuallyModified: Bool
     var isExcluded: Bool
     var isCancelled: Bool

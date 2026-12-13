@@ -839,6 +839,7 @@ enum ExpenseCategory: String, CaseIterable, Identifiable {
 struct V2TransactionEditorRequest: Identifiable, Equatable {
     let id: UUID
     let titleOverride: String?
+    let wholeMonthExpense: Bool
     let startsMarkedAsPaid: Bool
     var month: Date { scheduledDate.monthStart }
     var isEditing: Bool { transactionID != nil || recurringTransactionID != nil }
@@ -879,6 +880,7 @@ struct V2TransactionEditorRequest: Identifiable, Equatable {
     init(
         titleOverride: String? = nil,
         startsMarkedAsPaid: Bool = false,
+        wholeMonthExpense: Bool = false,
         transactionID: UUID? = nil,
         recurringTransactionID: UUID? = nil,
         seriesEditStart: Date? = nil,
@@ -910,6 +912,7 @@ struct V2TransactionEditorRequest: Identifiable, Equatable {
     ) {
         self.id = transactionID ?? UUID()
         self.titleOverride = titleOverride
+        self.wholeMonthExpense = wholeMonthExpense
         self.startsMarkedAsPaid = startsMarkedAsPaid
         self.transactionID = transactionID
         self.recurringTransactionID = recurringTransactionID

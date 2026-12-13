@@ -32,6 +32,7 @@ final class MonthlyTransactionServiceV2 {
         recurringTransactionID: UUID? = nil,
         revisionID: String? = nil,
         budgetPeriodKey: Int? = nil,
+        wholeMonthExpense: Bool? = nil,
         markAsPaid: Bool = false
     ) throws -> MonthlyTransactionV2 {
         guard amountMinorUnits > 0 else { throw MonthlyTransactionServiceV2Error.invalidAmount }
@@ -68,6 +69,7 @@ final class MonthlyTransactionServiceV2 {
             budgetPeriodKey: budgetPeriodKey,
             isAutomatic: autoMarkPaidOnDay
         )
+        transaction.wholeMonthExpense = wholeMonthExpense
         context.insert(transaction)
         do {
             if markAsPaid && kind == "expense", let accountID {
@@ -103,7 +105,8 @@ final class MonthlyTransactionServiceV2 {
         customIconURL: String? = nil,
         scheduledDate: Date,
         accountID: UUID?,
-        budgetPeriodKey: Int? = nil
+        budgetPeriodKey: Int? = nil,
+        wholeMonthExpense: Bool? = nil
     ) throws {
         guard amountMinorUnits > 0 else { throw MonthlyTransactionServiceV2Error.invalidAmount }
         guard let transaction = try transaction(id: transactionID) else {
@@ -135,6 +138,7 @@ final class MonthlyTransactionServiceV2 {
             transaction.customIconBrandName = customIconBrandName
             transaction.customIconBrandDomain = customIconBrandDomain
             transaction.customIconURL = customIconURL
+            if let wholeMonthExpense { transaction.wholeMonthExpense = wholeMonthExpense }
             transaction.scheduledDate = scheduledDate
             transaction.accountID = accountID
             transaction.isIndividuallyModified = true
