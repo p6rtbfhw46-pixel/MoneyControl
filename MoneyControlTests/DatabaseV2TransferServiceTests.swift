@@ -39,6 +39,10 @@ struct DatabaseV2TransferServiceTests {
             operationID: "transfer-1"
         )
 
+        #expect(throws: TransferServiceV2Error.insufficientBalance) {
+            try service.transfer(amountMinorUnits: 1251, from: source.id, to: destination.id, operationID: "overdraft")
+        }
+        #expect(!context.hasChanges)
         let movements = try context.fetch(FetchDescriptor<AccountMovementV2>())
         #expect(source.currentBalanceMinorUnits == 1250)
         #expect(destination.currentBalanceMinorUnits == 1250)
@@ -51,5 +55,18 @@ struct DatabaseV2TransferServiceTests {
         #expect(credit?.relatedAccountID == source.id)
         #expect(debit?.effectID == "transfer-1::debit")
         #expect(credit?.effectID == "transfer-1::credit")
+        #expect(try context.fetchCount(FetchDescriptor<AuditLogEntryV2>()) == 1)
+        let from = SpendAccountDetailV2ViewModel(context: context, accountID: source.id)
+        let to = SpendAccountDetailV2ViewModel(context: context, accountID: destination.id)
+        from.reload()
+        to.reload()
+        #expect(from.movements.first?.kind == "transferOut")
+        #expect(to.movements.first?.kind == "transferIn")
+        let day = Calendar.current.startOfDay(for: .now)
+        let end = try #require(Calendar.current.date(byAdding: .day, value: 1, to: day))
+        let page = try MovementHistoryV2Repository(context: context).page(from: day, until: end, scale: 2)
+        #expect(page.lines.count == 1)
+        #expect(page.lines.first?.name == "Source → Destination")
+        #expect(page.total == Decimal(750) / 100)
     }
 }

@@ -149,3 +149,7 @@ Os pagamentos manuais usam o instante da confirmação. As compras classificadas
 ## 13 de dezembro de 2026 — menu, fecho, histórico e evolução
 
 Retirados «Ler fatura» do menu «+» e «Resumo rápido / Ver todos» da Visão Geral. A opção de fecho ao pagar explica a inclusão da nova parcela. Os cartões identificam os atalhos das simulações. O histórico financeiro lê lançamentos V2 com paginação por origem. O gráfico permite consultar o valor diário, usa uma escala única e distingue o histórico da previsão. Passaram 95 testes de domínio e sete testes de interface direcionados no simulador de iPhone. Evidência em DATABASE_VALIDATION_REPORT.md.
+
+## 13 de dezembro de 2026 — transferências, receitas e navegação para Gestão
+
+Repostos os dois seletores horizontais e a troca de contas, com proteção de saldo insuficiente e identificação da direção no extrato. A receita mostra o orçamento seguinte na lista. Os atalhos de maior poupança e crédito e os registos no final das simulações abrem o detalhe em Gestão. Corrigida a sobreposição dos botões do valor pela barra do teclado em iOS 26.5. No simulador de iPhone com iOS 27 passaram 100 testes de domínio e 32 execuções de interface. Quatro testes opcionais ficaram de fora. Em iOS 26.5 passaram os 100 testes de domínio e oito percursos de interface selecionados. Evidência e avisos em DATABASE_VALIDATION_REPORT.md.

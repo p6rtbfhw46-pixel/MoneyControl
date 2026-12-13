@@ -90,6 +90,8 @@ struct PaymentEditorV2: View {
                             )
                         }
 
+                        .id("amount.entry")
+
                         paymentCard(title: AppStrings.text(.paymentNote)) {
                             TextField(
                                 AppStrings.text(.paymentNotePlaceholder),
@@ -116,6 +118,7 @@ struct PaymentEditorV2: View {
                 }
                 .padding()
             }
+            .keepAmountActionsVisible()
             .background(AppPalette.appBackground.ignoresSafeArea())
             .navigationTitle(isHistoryOnly ? AppStrings.text(.paymentHistory) : AppStrings.text(.pay))
             .navigationBarTitleDisplayMode(.inline)

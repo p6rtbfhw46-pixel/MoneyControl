@@ -26,6 +26,8 @@ private extension ManagementV2AssetRow {
 }
 
 struct SavingsSettingsView: View {
+    var initialAccountID: UUID? = nil
+    @State private var openedInitialAccount = false
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.modelContext) private var modelContext
     @State private var model: SavingAccountsV2ViewModel?
@@ -94,6 +96,10 @@ struct SavingsSettingsView: View {
             let loaded = SavingAccountsV2ViewModel(context: modelContext)
             loaded.reload(variationMonth: .now)
             model = loaded
+            if let initialAccountID, !openedInitialAccount {
+                openedInitialAccount = true
+                selectedSaving = visibleSavings.first { $0.id == initialAccountID }
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .savingsDidChange)) { _ in
             model?.reload(variationMonth: .now)

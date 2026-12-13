@@ -1144,6 +1144,7 @@ struct TransactionEditor: View {
             maximumAmount: 1_000_000,
             onConfirm: save
         )
+        .id("amount.entry")
 
         if mode == .salary {
             recurrenceNavigationRow
@@ -1242,6 +1243,7 @@ struct TransactionEditor: View {
                 Form {
                     editorFormContent
                 }
+                .keepAmountActionsVisible()
                 .scrollContentBackground(.hidden)
                 .background(AppPalette.appBackground)
             }

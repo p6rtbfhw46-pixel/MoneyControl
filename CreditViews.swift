@@ -26,6 +26,8 @@ private extension ManagementV2AssetRow {
 }
 
 struct CreditsSettingsView: View {
+    var initialAccountID: UUID? = nil
+    @State private var openedInitialAccount = false
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.modelContext) private var modelContext
     private var creditAccounts: [ManagementV2AssetRow] { v2ViewModel?.rows ?? [] }
@@ -94,6 +96,10 @@ struct CreditsSettingsView: View {
             let viewModel = CreditAccountsV2ViewModel(context: modelContext)
             viewModel.reload(variationMonth: .now)
             v2ViewModel = viewModel
+            if let initialAccountID, !openedInitialAccount {
+                openedInitialAccount = true
+                selectedCredit = visibleCredits.first { $0.id == initialAccountID }
+            }
         }
         .sheet(item: $editorRequest, onDismiss: reload) { request in
             CreditEditor(request: request)

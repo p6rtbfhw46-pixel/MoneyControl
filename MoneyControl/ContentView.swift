@@ -480,20 +480,10 @@ private struct SavingsHistoryLine: Identifiable {
 }
 
 
-private extension View {
-    func analyticsDetailDestinations(
-        saving: Binding<SavingAccount?>,
-        credit: Binding<CreditAccount?>
-    ) -> some View {
-        navigationDestination(item: saving) { saving in
-            SavingAccountV2DetailView(accountID: saving.id)
-        }
-        .navigationDestination(item: credit) { credit in
-            CreditAccountV2DetailView(accountID: credit.id)
-        }
-    }
+private enum ManagedAsset: Hashable {
+    case saving(UUID)
+    case credit(UUID)
 }
-
 
 struct ExpensePaymentReminder: Sendable {
     let identifier: String
@@ -572,8 +562,9 @@ struct ContentView: View {
     @State private var analyticsHistoryStartDate = Date().monthStart
     @State private var analyticsHistoryEndDate = Date()
     @State private var selectedLightweightEvolutionKind: LightweightEvolutionKind = .balance
-    @State private var selectedAnalyticsSavingDetail: SavingAccount?
-    @State private var selectedAnalyticsCreditDetail: CreditAccount?
+    @State private var pendingAsset: ManagedAsset?
+    @State private var selectedAnalyticsSavingDetail: UUID?
+    @State private var selectedAnalyticsCreditDetail: UUID?
     @State private var analyticsExpenseDetailRequest: AnalyticsExpenseDetailRequest?
     @State private var lightweightEvolutionTable: LightweightEvolutionTable = .empty
     @State private var chartRevision: Int?
@@ -1693,6 +1684,7 @@ struct ContentView: View {
                 selectedAnalyticsSidebarTab = .overview
             }
             if tab == .management && selectedTab != .management {
+                pendingAsset = nil
                 managementNavigationResetID = UUID()
             }
             selectMainTab(mainTab)
@@ -1749,10 +1741,6 @@ struct ContentView: View {
                         PhoneActionPlaceholder()
                     }
                 }
-                .analyticsDetailDestinations(
-                    saving: $selectedAnalyticsSavingDetail,
-                    credit: $selectedAnalyticsCreditDetail
-                )
             },
             leading: {
                 if showsPhoneAnalyticsBackButton {
@@ -1776,6 +1764,12 @@ struct ContentView: View {
                         managementView
                     } else {
                         PhoneActionPlaceholder()
+                    }
+                }
+                .navigationDestination(item: $pendingAsset) { asset in
+                    switch asset {
+                    case .saving(let id): SavingsSettingsView(initialAccountID: id)
+                    case .credit(let id): CreditsSettingsView(initialAccountID: id)
                     }
                 }
                 .navigationDestination(isPresented: $showsPhoneAccountsManagement) {
@@ -2583,6 +2577,26 @@ struct ContentView: View {
         .frame(width: 150)
     }
 
+    private func openManagedAsset(_ asset: ManagedAsset) {
+        let tab: ManagementSidebarTab
+        switch asset {
+        case .saving: tab = .savings
+        case .credit: tab = .credits
+        }
+        selectedManagementSidebarTab = tab
+        if usesSidebarNavigation {
+            switch asset {
+            case .saving(let id): selectedAnalyticsSavingDetail = id
+            case .credit(let id): selectedAnalyticsCreditDetail = id
+            }
+        } else {
+            pendingAsset = asset
+            managementNavigationResetID = UUID()
+        }
+        selectedPhoneTab = .management
+        selectMainTab(.management)
+    }
+
     private var analyticsQuickSummaryCardsGrid: some View {
         let largestSavingV2 = analyticsV2SavingRows.max { $0.balanceMinorUnits < $1.balanceMinorUnits }
         let largestCreditV2 = analyticsV2CreditRows.max { $0.balanceMinorUnits < $1.balanceMinorUnits }
@@ -2592,8 +2606,14 @@ struct ContentView: View {
             creditIcon: "creditcard",
             creditSubtitle: largestCreditV2?.name ?? AppStrings.text(.noCredits),
             creditValue: largestCreditV2.map { (-NSDecimalNumber(decimal: $0.balance.decimalValue).doubleValue).currencyText } ?? Double.zero.currencyText,
-            savingsAction: { openAnalyticsTab(.savingsCredits, savingsCreditsFilter: .savings) },
-            creditsAction: { openAnalyticsTab(.savingsCredits, savingsCreditsFilter: .credits) }
+            savingsAction: {
+                if let row = largestSavingV2 { openManagedAsset(.saving(row.id)) }
+                else { openAnalyticsTab(.savingsCredits, savingsCreditsFilter: .savings) }
+            },
+            creditsAction: {
+                if let row = largestCreditV2 { openManagedAsset(.credit(row.id)) }
+                else { openAnalyticsTab(.savingsCredits, savingsCreditsFilter: .credits) }
+            }
         )
         .frame(maxWidth: .infinity)
     }
@@ -2818,7 +2838,7 @@ struct ContentView: View {
     private var analyticsSavingsCard: some View {
         AnalyticsChartCard(title: SavingsStrings.text(.settingsTitle), total: analyticsSavingsTotal) {
             AnalyticsSavingsAccountList(
-                accounts: analyticsV2SavingRows
+                accounts: analyticsV2SavingRows, openAccount: { openManagedAsset(.saving($0)) }
             )
         }
     }
@@ -2826,7 +2846,7 @@ struct ContentView: View {
     private var analyticsCreditsCard: some View {
         AnalyticsChartCard(title: CreditStrings.text(.settingsTitle), total: analyticsCreditDebtTotal) {
             AnalyticsCreditAccountList(
-                accounts: analyticsV2CreditRows
+                accounts: analyticsV2CreditRows, openAccount: { openManagedAsset(.credit($0)) }
             )
         }
     }
@@ -3287,6 +3307,7 @@ struct ContentView: View {
     }
 
     private func openAccountsManagement() {
+        pendingAsset = nil
         selectedManagementSidebarTab = .accounts
         selectedPhoneTab = .management
         selectMainTab(.management)

@@ -2917,6 +2917,32 @@ struct InformationBubble: View {
     }
 }
 
+// Keep the amount and its two actions together above the decimal keyboard.
+private struct AmountFocusPreference: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) {
+        value = value || nextValue()
+    }
+}
+
+private struct AmountScrollModifier: ViewModifier {
+    @State private var focused = false
+
+    func body(content: Content) -> some View {
+        ScrollViewReader { reader in
+            content
+                .onPreferenceChange(AmountFocusPreference.self) { focused = $0 }
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
+                    if focused { reader.scrollTo("amount.entry", anchor: .center) }
+                }
+        }
+    }
+}
+
+extension View {
+    func keepAmountActionsVisible() -> some View { modifier(AmountScrollModifier()) }
+}
+
 struct MoneyAmountPicker: View {
     @AppStorage(AppPreferences.selectedCurrencyCodeKey) private var selectedCurrencyCode = ""
 
@@ -3017,6 +3043,7 @@ struct MoneyAmountPicker: View {
                 .foregroundStyle(AppPalette.background)
                 .frame(maxWidth: .infinity, alignment: .center)
         }
+        .preference(key: AmountFocusPreference.self, value: isAmountFocused)
         .onAppear(perform: syncTextFromAmount)
         .onChange(of: amount) { _, _ in syncTextFromAmount() }
         .onChange(of: amountText) { _, newValue in updateAmount(from: newValue) }

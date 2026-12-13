@@ -372,9 +372,24 @@ struct CurrentAccountV2ListView: View {
             if let frequency = row.recurrenceFrequency {
                 Text(frequencyTitle(frequency)).lineLimit(1)
             }
+            if row.isIncome, let budget = row.budgetPeriodKey, budget != presentation.periodKey {
+                let next = V2PeriodKey(rawValue: presentation.periodKey).addingMonths(1).rawValue
+                if budget == next {
+                    Text(AppStrings.text(.nextMonthBudgetOnlySummary))
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if let month = budgetMonth(budget) {
+                    Text("\(AppStrings.text(.budgetMonth)) · \(month.monthTitle)")
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
         }
         .font(.caption)
         .foregroundStyle(AppPalette.mutedText)
+    }
+
+    private func budgetMonth(_ key: Int) -> Date? {
+        let period = V2PeriodKey(rawValue: key)
+        return Calendar.current.date(from: DateComponents(year: period.year, month: period.month, day: 1))
     }
 
     private func displayedDayDescription(for row: CurrentAccountV2DisplayRow) -> String {
@@ -391,6 +406,10 @@ struct CurrentAccountV2ListView: View {
             parts.append(frequencyTitle(frequency))
         } else if !row.isIncome {
             parts.append(AppStrings.text(.onlyThisMonth))
+        }
+        if row.isIncome, let key = row.budgetPeriodKey, key != presentation.periodKey,
+           let month = budgetMonth(key) {
+            parts.append("\(AppStrings.text(.budgetMonth)) · \(month.monthTitle)")
         }
         if row.autoMarkPaidOnDay {
             parts.append(AppStrings.text(.autoPaidOnDaySummary))

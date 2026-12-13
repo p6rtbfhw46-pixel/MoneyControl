@@ -1848,3 +1848,7 @@ A regressão de domínio goal-ledger26 em iOS 26.5 passou com 99 testes executad
 ## Eliminação de contas secundárias — 13 de dezembro de 2026
 
 A main transferia as referências das despesas para a conta principal. Na V2, o teste goal-account-before2 reproduziu referências inválidas e um débito repetido após restauro. A correção preserva a parcela que pertenceu à conta eliminada e desliga o movimento de planeamento do lançamento retirado. O teste goal-account-after verificou dois restauros, a reversão da parcela arquivada e da parcela ativa e a reconciliação dos valores na poupança e na conta. Passaram 100 testes de domínio com dois opcionais ignorados. A marca nova não identifica retroativamente pagamentos anteriores cuja conta foi eliminada antes desta alteração.
+
+## Transferências e orçamento da receita — 13 de dezembro de 2026
+
+A transferência valida o saldo em unidades mínimas após verificar a repetição da operação. A gravação inclui dois efeitos bancários e um evento de auditoria. O extrato de cada conta identifica a outra conta e a direção, incluindo movimentos V2 anteriores com o tipo transfer. O histórico de Análises continua a contar uma transferência apenas uma vez. O mês de orçamento, que já era lido no repositório, passa para a linha apresentada na Conta Corrente.

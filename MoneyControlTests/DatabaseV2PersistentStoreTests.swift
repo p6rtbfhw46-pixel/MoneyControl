@@ -10,7 +10,8 @@ struct DatabaseV2PersistentStoreTests {
         enum SaveFailure: Error { case injected }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        // SwiftData closes the reopened stores asynchronously. Leave this unique test
+        // directory to the simulator's temporary-file cleanup, never unlink live WAL files.
         let url = directory.appendingPathComponent("closure.sqlite")
         let schema = MoneyControlApp.makeV2Schema()
         func open() throws -> ModelContainer {

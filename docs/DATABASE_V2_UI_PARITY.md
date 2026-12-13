@@ -496,3 +496,11 @@ Ao confirmar cada parcela manual, o histórico apresenta o dia do registo. O ven
 O menu «+» deixou de mostrar «Ler fatura». Mantém-se o código de leitura. Em «Pagar», a opção «Fechar com o valor a utilizar» inclui a nova parcela e o montante já pago. O botão «Fechar com o valor usado» mantém o montante já pago.
 
 Na Visão Geral, os cartões de Poupanças e Créditos identificam as simulações respetivas e mantêm os totais. Retirou-se a linha «Resumo rápido» com «Ver todos». Os dois cartões com os maiores valores mantêm-se. A evolução temporal mantém uma janela própria de 60 dias anteriores e 90 seguintes, centrada na data atual, independente do seletor de mês ou ano. A escala da linha é a mesma do eixo vertical, sem curvas que ultrapassem os valores diários. A seleção de um dia apresenta data e valor com a moeda configurada.
+
+## Contas, receitas e atalhos de Gestão — 13 de dezembro de 2026
+
+O ecrã «Mover dinheiro» recupera da main as duas listas horizontais «De» e «Para», ordenadas por nome, e o botão «Trocar contas». Reutiliza o seletor de contas com ícone e saldo persistido da V2. Ao tocar na conta que já ocupa a outra posição, troca as seleções. Continuam disponíveis Cancelar e Guardar, e Confirmar usa a mesma validação de Guardar.
+
+Na Conta Corrente, o texto «Apenas no orçamento do mês seguinte» fica visível sem expandir a receita. O detalhe apresenta o mês e o ano do orçamento. Para um mês personalizado diferente do seguinte, o resumo já identifica o destino.
+
+Na Visão Geral, «Maior poupança» e «Maior crédito» abrem o detalhe do maior registo ativo em Gestão. Sem registos, mantêm o destino anterior. Os cartões superiores continuam a abrir as simulações. A lista após cada simulação usa o identificador do registo selecionado e o mesmo detalhe de Gestão. Ao fechar o detalhe no iPhone, a respetiva lista permanece aberta.

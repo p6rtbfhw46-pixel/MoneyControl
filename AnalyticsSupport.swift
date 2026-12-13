@@ -482,6 +482,7 @@ struct AnalyticsQuickSummaryCards: View {
                 tint: AppPalette.savings,
                 action: savingsAction
             )
+            .accessibilityIdentifier("analytics.largestSaving")
 
             AnalyticsQuickSummaryCardView(
                 icon: creditIcon,
@@ -491,6 +492,7 @@ struct AnalyticsQuickSummaryCards: View {
                 tint: AppPalette.primary,
                 action: creditsAction
             )
+            .accessibilityIdentifier("analytics.largestCredit")
         }
         .frame(maxWidth: .infinity)
     }

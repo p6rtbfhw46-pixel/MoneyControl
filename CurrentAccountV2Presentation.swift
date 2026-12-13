@@ -11,6 +11,7 @@ struct CurrentAccountV2DisplayRow: Identifiable, Sendable, Equatable {
     let category: String?
     let expenseName: String?
     let incomeDescription: String?
+    let budgetPeriodKey: Int?
     let linkedCreditID: UUID?
     let linkedSavingID: UUID?
     let linkedCreditName: String?
@@ -38,6 +39,7 @@ struct CurrentAccountV2DisplayRow: Identifiable, Sendable, Equatable {
         category: String?,
         expenseName: String? = nil,
         incomeDescription: String? = nil,
+        budgetPeriodKey: Int? = nil,
         linkedCreditID: UUID? = nil,
         linkedSavingID: UUID? = nil,
         linkedCreditName: String? = nil,
@@ -64,6 +66,7 @@ struct CurrentAccountV2DisplayRow: Identifiable, Sendable, Equatable {
         self.category = category
         self.expenseName = expenseName
         self.incomeDescription = incomeDescription
+        self.budgetPeriodKey = budgetPeriodKey
         self.linkedCreditID = linkedCreditID
         self.linkedSavingID = linkedSavingID
         self.linkedCreditName = linkedCreditName
@@ -217,6 +220,7 @@ struct CurrentAccountV2DisplayState: Sendable, Equatable {
                 category: $0.category,
                 expenseName: $0.expenseName,
                 incomeDescription: $0.incomeDescription,
+                budgetPeriodKey: $0.budgetPeriodKey,
                 linkedCreditID: $0.linkedCreditID,
                 linkedSavingID: $0.linkedSavingID,
                 linkedCreditName: $0.linkedCreditName,

@@ -12,7 +12,32 @@ struct AccountTransferV2EditorView: View {
     @State private var validationMessage: String?
     @State private var operationID = "account-transfer::\(UUID().uuidString)"
 
-    private var rows: [ManagementV2AccountRow] { viewModel?.rows ?? [] }
+    private var rows: [ManagementV2AccountRow] {
+        (viewModel?.rows ?? []).sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    private func selection(_ current: Binding<UUID?>, other: Binding<UUID?>) -> Binding<UUID?> {
+        Binding(get: { current.wrappedValue }, set: { id in
+            if id == other.wrappedValue { other.wrappedValue = current.wrappedValue }
+            current.wrappedValue = id
+        })
+    }
+
+    private func accountStrip(_ title: String, selection: Binding<UUID?>, id: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(AppPalette.background)
+            ScrollViewReader { reader in
+                SpendAccountSelectionStrip(accounts: rows, selectedAccountID: selection)
+                    .accessibilityIdentifier(id)
+                    .onChange(of: selection.wrappedValue, initial: true) { _, selected in
+                        if let selected { reader.scrollTo(selected, anchor: .center) }
+                    }
+            }
+        }
+    }
+
     private var source: ManagementV2AccountRow? {
         rows.first { $0.id == fromAccountID }
     }
@@ -24,16 +49,27 @@ struct AccountTransferV2EditorView: View {
         NavigationStack {
             Form {
                 Section(AppStrings.text(.moveMoney)) {
-                    Picker(AppStrings.text(.fromAccount), selection: $fromAccountID) {
-                        ForEach(rows) { row in Text(row.name).tag(Optional(row.id)) }
+                    accountStrip(AppStrings.text(.fromAccount),
+                                 selection: selection($fromAccountID, other: $toAccountID), id: "transfer.from")
+                    Button {
+                        (fromAccountID, toAccountID) = (toAccountID, fromAccountID)
+                    } label: {
+                        Image(systemName: "arrow.up.arrow.down")
+                            .font(.headline.weight(.semibold))
+                            .foregroundStyle(AppPalette.primary)
+                            .frame(maxWidth: .infinity, minHeight: 38)
+                            .background(AppPalette.paleOrange.opacity(0.7), in: RoundedRectangle(cornerRadius: 12))
                     }
-                    Picker(AppStrings.text(.toAccount), selection: $toAccountID) {
-                        ForEach(rows) { row in Text(row.name).tag(Optional(row.id)) }
-                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(AppStrings.text(.swapAccounts))
+                    accountStrip(AppStrings.text(.toAccount),
+                                 selection: selection($toAccountID, other: $fromAccountID), id: "transfer.to")
                     MoneyAmountPicker(title: AppStrings.text(.value), amount: $amount, maximumAmount: 999_999_999, onConfirm: save)
+                        .id("amount.entry")
                     TextField(AppStrings.text(.note), text: $note)
                 }
             }
+            .keepAmountActionsVisible()
             .navigationTitle(AppStrings.text(.moveMoney))
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(AppStrings.text(.cancel)) { dismiss() } }
@@ -45,8 +81,8 @@ struct AccountTransferV2EditorView: View {
                 let model = AccountsV2ViewModel(context: modelContext)
                 model.reload()
                 viewModel = model
-                fromAccountID = model.rows.first(where: \.isPrimary)?.id ?? model.rows.first?.id
-                toAccountID = model.rows.first { $0.id != fromAccountID }?.id
+                fromAccountID = rows.first(where: \.isPrimary)?.id ?? rows.first?.id
+                toAccountID = rows.first { $0.id != fromAccountID }?.id
             }
             .validationToast($validationMessage)
         }
@@ -76,8 +112,11 @@ struct AccountTransferV2EditorView: View {
                 operationID: operationID,
                 note: note.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
             )
+            NotificationCenter.default.post(name: .accountsDidChange, object: nil)
             SaveResultNoticeCenter.shared.show(.saved(String(format: AppStrings.text(.accountTransferCreatedMessage), amount.currencyText)))
             dismiss()
+        } catch TransferServiceV2Error.insufficientBalance {
+            validationMessage = AppStrings.text(.sourceAccountInsufficientBalance)
         } catch {
             validationMessage = error.localizedDescription
         }
@@ -85,5 +124,5 @@ struct AccountTransferV2EditorView: View {
 }
 
 private extension String {
-    var nilIfEmpty: String { isEmpty ? "" : self }
+    var nilIfEmpty: String? { isEmpty ? nil : self }
 }

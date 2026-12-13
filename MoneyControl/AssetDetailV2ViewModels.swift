@@ -78,7 +78,9 @@ final class SpendAccountDetailV2ViewModel {
                 id: $0.effectID,
                 amountMinorUnits: $0.amountMinorUnits,
                 currencyCode: $0.currencyCode,
-                kind: $0.kind,
+                kind: $0.kind == "transfer"
+                    ? ($0.amountMinorUnits < 0 ? AccountMovementKind.transferOut.rawValue : AccountMovementKind.transferIn.rawValue)
+                    : $0.kind,
                 occurredAt: $0.occurredAt,
                 relatedAccountID: $0.relatedAccountID,
                 note: $0.note

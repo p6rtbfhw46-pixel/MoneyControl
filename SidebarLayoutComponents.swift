@@ -22,8 +22,8 @@ struct SidebarNavigationLayout<Sidebar: View, Detail: View, BottomActions: View>
 
 struct SidebarMainContent<Content: View, Trailing: View>: View {
     let title: String
-    @Binding var selectedSaving: SavingAccount?
-    @Binding var selectedCredit: CreditAccount?
+    @Binding var selectedSaving: UUID?
+    @Binding var selectedCredit: UUID?
     @ViewBuilder let content: Content
     @ViewBuilder let trailing: Trailing
 
@@ -39,10 +39,10 @@ struct SidebarMainContent<Content: View, Trailing: View>: View {
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(item: $selectedSaving) { saving in
-                SavingAccountV2DetailView(accountID: saving.id)
+                SavingAccountV2DetailView(accountID: saving)
             }
             .navigationDestination(item: $selectedCredit) { credit in
-                CreditAccountV2DetailView(accountID: credit.id)
+                CreditAccountV2DetailView(accountID: credit)
             }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {

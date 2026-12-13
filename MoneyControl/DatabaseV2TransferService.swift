@@ -48,6 +48,9 @@ final class TransferServiceV2 {
             throw TransferServiceV2Error.currencyMismatch
         }
 
+        guard source.currentBalanceMinorUnits >= amountMinorUnits else {
+            throw TransferServiceV2Error.insufficientBalance
+        }
         source.currentBalanceMinorUnits -= amountMinorUnits
         destination.currentBalanceMinorUnits += amountMinorUnits
         source.balanceVersion += 1
@@ -81,6 +84,13 @@ final class TransferServiceV2 {
         ))
 
         do {
+            try AuditLogServiceV2(context: context).append(
+                eventIdentity: "transfer::\(operationID)", date: occurredAt,
+                action: AuditLogAction.accountTransfer.rawValue, title: source.name,
+                details: "\(source.name) → \(destination.name)", note: note,
+                amountMinorUnits: amountMinorUnits, accountID: source.id,
+                relatedAccountID: destination.id, operationID: operationID
+            )
             try context.save()
         } catch {
             context.rollback()
@@ -107,6 +117,7 @@ final class TransferServiceV2 {
 
 enum TransferServiceV2Error: Error, Equatable {
     case invalidAmount
+    case insufficientBalance
     case sameAccount
     case accountNotFound
     case currencyMismatch
