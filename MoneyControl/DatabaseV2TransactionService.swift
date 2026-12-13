@@ -193,24 +193,37 @@ final class MonthlyTransactionServiceV2 {
         guard let transaction = try transaction(id: transactionID) else {
             throw MonthlyTransactionServiceV2Error.transactionNotFound(transactionID)
         }
-        guard consumedAmountMinorUnits < transaction.scheduledAmountMinorUnits,
-              transaction.paidOrReceivedAmountMinorUnits >= consumedAmountMinorUnits else {
+        do {
+            try applyBudgetClosure(transaction, consumedAmountMinorUnits: consumedAmountMinorUnits,
+                                   operationID: operationID, date: .now)
+            try rebuildAndSave(periodKey: transaction.periodKey)
+        } catch {
+            context.rollback()
+            throw error
+        }
+    }
+
+    // The caller rebuilds the summary and commits the entire operation.
+    func applyBudgetClosure(_ transaction: MonthlyTransactionV2, consumedAmountMinorUnits: Int64,
+                            operationID: String, date: Date) throws {
+        guard transaction.kind == "expense", consumedAmountMinorUnits > 0,
+              consumedAmountMinorUnits < transaction.scheduledAmountMinorUnits,
+              transaction.paidOrReceivedAmountMinorUnits == consumedAmountMinorUnits else {
             throw MonthlyTransactionServiceV2Error.amountBelowPaidAmount
         }
-
         transaction.scheduledAmountMinorUnits = consumedAmountMinorUnits
         transaction.status = "paid"
         transaction.isIndividuallyModified = true
-        transaction.updatedAt = .now
+        transaction.updatedAt = date
         try AuditLogServiceV2(context: context).append(
             eventIdentity: "close-budget::\(operationID)",
-            date: .now,
+            date: date,
             action: "budgetClosedWithConsumedValue",
             title: transaction.descriptionText,
             amountMinorUnits: consumedAmountMinorUnits,
+            transactionID: transaction.id,
             operationID: operationID
         )
-        try rebuildAndSave(periodKey: transaction.periodKey)
     }
 
     func delete(transactionID: UUID, persist: Bool = true, fromPlanning: Bool = false, fromSaving: Bool = false) throws {

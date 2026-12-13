@@ -382,18 +382,9 @@ struct PaymentEditorV2: View {
                 amountMinorUnits: money.minorUnits,
                 operationID: request.operationID,
                 effectID: request.effectID,
-                note: paymentNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : paymentNote
+                note: paymentNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : paymentNote,
+                closeBudget: closesPlanningOnSave
             )
-
-            let totalPaidAfterSaving = request.paidAmountMinorUnits + money.minorUnits
-            let plannedAmount = request.paidAmountMinorUnits + request.remainingAmountMinorUnits
-            if closesPlanningOnSave, totalPaidAfterSaving < plannedAmount {
-                try MonthlyTransactionServiceV2(context: modelContext).closeBudgetWithConsumedValue(
-                    transactionID: request.transactionID,
-                    consumedAmountMinorUnits: totalPaidAfterSaving,
-                    operationID: "close-budget-on-save::\(request.operationID)"
-                )
-            }
 
             onSaved(.saved(AppStrings.text(.savedTitle)))
             dismiss()

@@ -5,10 +5,12 @@ import SwiftData
 final class PaymentServiceV2 {
     private let context: ModelContext
 
+    private let saveChanges: () throws -> Void
     private let updateCashFlow: (Int64, Date) throws -> Void
 
-    init(context: ModelContext, updateCashFlow: ((Int64, Date) throws -> Void)? = nil) {
+    init(context: ModelContext, saveChanges: (() throws -> Void)? = nil, updateCashFlow: ((Int64, Date) throws -> Void)? = nil) {
         self.context = context
+        self.saveChanges = saveChanges ?? { try context.save() }
         self.updateCashFlow = updateCashFlow ?? MonthlyCashFlowServiceV2(context: context).apply
     }
 
@@ -20,11 +22,13 @@ final class PaymentServiceV2 {
         effectID: String,
         note: String? = nil,
         occurredAt: Date = .now,
+        closeBudget: Bool = false,
         persist: Bool = true
     ) throws {
         do {
             try applyPayment(transactionID: transactionID, accountID: accountID, amountMinorUnits: amountMinorUnits,
-                             operationID: operationID, effectID: effectID, note: note, occurredAt: occurredAt, persist: persist)
+                             operationID: operationID, effectID: effectID, note: note, occurredAt: occurredAt,
+                             closeBudget: closeBudget, persist: persist)
         } catch {
             context.rollback()
             throw error
@@ -39,6 +43,7 @@ final class PaymentServiceV2 {
         effectID: String,
         note: String? = nil,
         occurredAt: Date = .now,
+        closeBudget: Bool = false,
         persist: Bool = true
     ) throws {
         guard amountMinorUnits > 0 else {
@@ -134,6 +139,10 @@ final class PaymentServiceV2 {
             }
         }
 
+        if closeBudget && transaction.paidOrReceivedAmountMinorUnits < transaction.scheduledAmountMinorUnits {
+            try MonthlyTransactionServiceV2(context: context).applyBudgetClosure(transaction,
+                consumedAmountMinorUnits: transaction.paidOrReceivedAmountMinorUnits, operationID: operationID, date: occurredAt)
+        }
         guard persist else { return }
         let summaryService = MonthlySummaryServiceV2(context: context)
         try summaryService.rebuildSummary(
@@ -142,12 +151,7 @@ final class PaymentServiceV2 {
             persist: false
         )
 
-        do {
-            try context.save()
-        } catch {
-            context.rollback()
-            throw error
-        }
+        try saveChanges()
     }
 
     private func monthlyTransaction(id: UUID) throws -> MonthlyTransactionV2? {

@@ -6,6 +6,78 @@ import Testing
 struct DatabaseV2PersistentStoreTests {
     @Test
     @MainActor
+    func paymentAndClosureCommitOnceOrRollBackTogether() throws {
+        enum SaveFailure: Error { case injected }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("closure.sqlite")
+        let schema = MoneyControlApp.makeV2Schema()
+        func open() throws -> ModelContainer {
+            let config = ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none)
+            return try ModelContainer(for: schema, configurations: [config])
+        }
+        let date = Date()
+        let key = V2PeriodKey(date: date, calendar: .current)
+        do {
+            let context = ModelContext(try open())
+            let bank = SpendAccountV2(name: "Main", currencyCode: "EUR", minorUnitScale: 2, initialBalanceMinorUnits: 20000)
+            let saving = SavingAccountV2(name: "Trip", currencyCode: "EUR")
+            let month = MonthlyPeriodV2(periodKey: key.rawValue, year: key.year, month: key.month)
+            context.insert(bank)
+            context.insert(saving)
+            context.insert(month)
+            try context.save()
+            let row = try MonthlyTransactionServiceV2(context: context).create(occurrenceIdentity: "trip",
+                periodKey: key.rawValue, periodID: month.id, occurrenceKey: "trip", scheduledDate: date,
+                description: "Trip", amountMinorUnits: 10000, currencyCode: "EUR", kind: "expense",
+                linkedSavingID: saving.id, accountID: bank.id)
+            try PaymentServiceV2(context: context).recordPayment(transactionID: row.id, accountID: bank.id,
+                amountMinorUnits: 2000, operationID: "first", effectID: "first")
+            let failing = PaymentServiceV2(context: context, saveChanges: {
+                #expect(row.scheduledAmountMinorUnits == 3500)
+                #expect(saving.currentBalanceMinorUnits == 3500)
+                throw SaveFailure.injected
+            })
+            #expect(throws: SaveFailure.self) {
+                try failing.recordPayment(transactionID: row.id, accountID: bank.id, amountMinorUnits: 1500,
+                    operationID: "last", effectID: "last", closeBudget: true)
+            }
+            #expect(!context.hasChanges)
+        }
+        for closed in [false, true] {
+            let context = ModelContext(try open())
+            let row = try #require(context.fetch(FetchDescriptor<MonthlyTransactionV2>()).first)
+            let bank = try #require(context.fetch(FetchDescriptor<SpendAccountV2>()).first)
+            let saving = try #require(context.fetch(FetchDescriptor<SavingAccountV2>()).first)
+            let summary = try #require(context.fetch(FetchDescriptor<MonthlySummaryV2>()).first)
+            let paid: Int64 = closed ? 3500 : 2000
+            #expect(bank.currentBalanceMinorUnits == 20000 - paid)
+            #expect(saving.currentBalanceMinorUnits == paid)
+            #expect(row.paidOrReceivedAmountMinorUnits == paid)
+            #expect(row.scheduledAmountMinorUnits == (closed ? 3500 : 10000))
+            #expect(row.status == (closed ? "paid" : "partiallyPaid"))
+            #expect(summary.paidExpensesMinorUnits == paid)
+            #expect(summary.unpaidExpensesMinorUnits == (closed ? 0 : 8000))
+            #expect(try context.fetchCount(FetchDescriptor<AccountMovementV2>()) == (closed ? 2 : 1))
+            #expect(try context.fetchCount(FetchDescriptor<PaymentHistoryEntryV2>()) == (closed ? 2 : 1))
+            #expect(try context.fetchCount(FetchDescriptor<SavingMovementV2>()) == (closed ? 2 : 1))
+            let events = try context.fetch(FetchDescriptor<AuditLogEntryV2>()).filter { $0.action == "budgetClosedWithConsumedValue" }
+            #expect(events.count == (closed ? 1 : 0))
+            if !closed {
+                var saves = 0
+                let service = PaymentServiceV2(context: context, saveChanges: { saves += 1; try context.save() })
+                for _ in 0..<2 {
+                    try service.recordPayment(transactionID: row.id, accountID: bank.id, amountMinorUnits: 1500,
+                        operationID: "last", effectID: "last", closeBudget: true)
+                }
+                #expect(saves == 1)
+            }
+        }
+    }
+
+    @Test
+    @MainActor
     func newInstallationKeepsItsOpeningBalanceAfterFirstRestartWithoutImport() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
