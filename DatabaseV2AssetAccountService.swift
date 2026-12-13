@@ -31,18 +31,20 @@ final class AssetAccountServiceV2 {
         account.currentBalanceMinorUnits = initialDebtMinorUnits
         context.insert(account)
 
-        if initialDebtMinorUnits > 0 {
+        do {
             let operationID = "credit-opening::\(account.id.uuidString)"
             let effectID = "\(operationID)::movement"
-            context.insert(CreditMovementV2(
-                effectID: effectID,
-                operationID: operationID,
-                creditAccountID: account.id,
-                amountMinorUnits: initialDebtMinorUnits,
-                currencyCode: currencyCode,
-                kind: "openingBalance",
-                occurredAt: now
-            ))
+            if initialDebtMinorUnits > 0 {
+                context.insert(CreditMovementV2(
+                    effectID: effectID,
+                    operationID: operationID,
+                    creditAccountID: account.id,
+                    amountMinorUnits: initialDebtMinorUnits,
+                    currencyCode: currencyCode,
+                    kind: "openingBalance",
+                    occurredAt: now
+                ))
+            }
             try AuditLogServiceV2(context: context).append(
                 eventIdentity: "credit::\(effectID)",
                 date: now,
@@ -53,10 +55,12 @@ final class AssetAccountServiceV2 {
                 creditID: account.id,
                 operationID: operationID
             )
+            try context.save()
+            return account
+        } catch {
+            context.rollback()
+            throw error
         }
-
-        try saveOrRollback()
-        return account
     }
 
     func createSavingAccount(
@@ -171,28 +175,61 @@ final class AssetAccountServiceV2 {
         try saveOrRollback()
     }
 
-    func deleteCreditAccount(id: UUID, operationID: String, now: Date = .now) throws {
+    func deleteCreditAccount(id: UUID, operationID: String, now: Date = .now, confirmed: Bool = false) throws {
         guard let account = try fetchCredit(id: id) else { throw AssetAccountServiceV2Error.accountNotFound }
-        guard account.currentBalanceMinorUnits == 0 else {
+        guard confirmed || account.currentBalanceMinorUnits == 0 else {
             throw AssetAccountServiceV2Error.accountHasBalance(account.currentBalanceMinorUnits)
         }
-        let movements = try context.fetch(FetchDescriptor<CreditMovementV2>(predicate: #Predicate { $0.creditAccountID == id }))
-        for movement in movements { context.delete(movement) }
-        try AuditLogServiceV2(context: context).append(eventIdentity: "credit-delete-account::\(operationID)", date: now, action: "creditDeleted", title: account.name, amountMinorUnits: nil, balanceAfterMinorUnits: 0, creditID: id, operationID: operationID)
-        context.delete(account)
-        try saveOrRollback()
+        do {
+            for entry in try context.fetch(FetchDescriptor<MonthlyTransactionV2>(predicate: #Predicate { $0.linkedCreditID == id })) {
+                entry.linkedCreditID = nil
+            }
+            for series in try context.fetch(FetchDescriptor<RecurringTransactionV2>(predicate: #Predicate { $0.linkedCreditID == id })) {
+                series.linkedCreditID = nil
+            }
+            for movement in try context.fetch(FetchDescriptor<CreditMovementV2>(predicate: #Predicate { $0.creditAccountID == id })) {
+                context.delete(movement)
+            }
+            try AuditLogServiceV2(context: context).append(eventIdentity: "credit-delete-account::\(operationID)",
+                date: now, action: "creditDeleted", title: account.name, amountMinorUnits: account.currentBalanceMinorUnits,
+                balanceAfterMinorUnits: 0, creditID: id, operationID: operationID)
+            context.delete(account)
+            try context.save()
+        } catch {
+            context.rollback()
+            throw error
+        }
     }
 
-    func deleteSavingAccount(id: UUID, operationID: String, now: Date = .now) throws {
+    func deleteSavingAccount(id: UUID, operationID: String, now: Date = .now, confirmed: Bool = false) throws {
         guard let account = try fetchSaving(id: id) else { throw AssetAccountServiceV2Error.accountNotFound }
-        guard account.currentBalanceMinorUnits == 0 else {
+        guard confirmed || account.currentBalanceMinorUnits == 0 else {
             throw AssetAccountServiceV2Error.accountHasBalance(account.currentBalanceMinorUnits)
         }
-        let movements = try context.fetch(FetchDescriptor<SavingMovementV2>(predicate: #Predicate { $0.savingAccountID == id }))
-        for movement in movements { context.delete(movement) }
-        try AuditLogServiceV2(context: context).append(eventIdentity: "saving-delete-account::\(operationID)", date: now, action: "savingDeleted", title: account.name, amountMinorUnits: nil, balanceAfterMinorUnits: 0, savingID: id, operationID: operationID)
-        context.delete(account)
-        try saveOrRollback()
+        do {
+            for entry in try context.fetch(FetchDescriptor<PlanningMovementV2>(predicate: #Predicate { $0.savingID == id })) {
+                entry.savingID = nil
+                entry.savingEffectID = nil
+                entry.kind = "planningOnly"
+            }
+            for entry in try context.fetch(FetchDescriptor<MonthlyTransactionV2>(predicate: #Predicate { $0.linkedSavingID == id })) {
+                entry.linkedSavingID = nil
+            }
+            for series in try context.fetch(FetchDescriptor<RecurringTransactionV2>(predicate: #Predicate { $0.linkedSavingID == id })) {
+                series.linkedSavingID = nil
+            }
+            for movement in try context.fetch(FetchDescriptor<SavingMovementV2>(predicate: #Predicate { $0.savingAccountID == id })) {
+                context.delete(movement)
+            }
+            try AuditLogServiceV2(context: context).append(eventIdentity: "saving-delete-account::\(operationID)",
+                date: now, action: "savingDeleted", title: account.name, amountMinorUnits: account.currentBalanceMinorUnits,
+                balanceAfterMinorUnits: 0, savingID: id, operationID: operationID)
+            context.delete(account)
+            try context.save()
+        } catch {
+            context.rollback()
+            throw error
+        }
     }
 
     private func fetchCredit(id: UUID) throws -> CreditAccountV2? {

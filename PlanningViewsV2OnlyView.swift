@@ -21,116 +21,31 @@ struct PlanningV2SummaryCard: View {
     }
 }
 
+extension Notification.Name {
+    static let planningDidChange = Notification.Name("SpendWisePlanningDidChange")
+}
+
 struct PlanningV2DetailView: View {
     @Environment(\.modelContext) private var modelContext
-    @Environment(\.dismiss) private var dismiss
     let planningID: UUID
     @State private var viewModel: PlanningV2DetailViewModel?
-    @State private var showsItemEditor = false
-    @State private var showsMovementEditor = false
-    @State private var itemToDelete: UUID?
-    @State private var movementToDelete: String?
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                if let viewModel {
-                    Text(viewModel.planning?.name ?? "Planeamento").font(.largeTitle.bold()).foregroundStyle(AppPalette.background)
-                    Text(viewModel.planning?.status ?? "").font(.subheadline.weight(.semibold)).foregroundStyle(AppPalette.mutedText)
-                    if !viewModel.items.isEmpty {
-                        Text("Itens").font(.headline.bold()).foregroundStyle(AppPalette.background)
-                        ForEach(viewModel.items, id: \.id) { item in
-                            HStack { Text(item.title).font(.subheadline.weight(.semibold)); Spacer(); Text(MoneyV2Value(minorUnits: item.targetAmountMinorUnits, currencyCode: item.currencyCode, minorUnitScale: 2).decimalValue.formatted(.currency(code: item.currencyCode))).font(.subheadline.bold()) }
-                            .padding(12).background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 14))
-                            .contextMenu {
-                                Button("Eliminar item", systemImage: "trash", role: .destructive) { itemToDelete = item.id }
-                            }
-                        }
-                    }
-                    Button { showsItemEditor = true } label: {
-                        Label("Adicionar item", systemImage: "plus.circle.fill")
-                            .font(.headline.weight(.semibold)).foregroundStyle(AppPalette.surface)
-                            .frame(maxWidth: .infinity, minHeight: 48)
-                            .background(AppPalette.background, in: RoundedRectangle(cornerRadius: 16))
-                    }.buttonStyle(.plain)
-                    if !viewModel.movements.isEmpty {
-                        Text("Movimentos").font(.headline.bold()).foregroundStyle(AppPalette.background)
-                        ForEach(viewModel.movements, id: \.effectID) { movement in
-                            HStack { Text(movement.kind).font(.subheadline.weight(.semibold)); Spacer(); Text(MoneyV2Value(minorUnits: movement.amountMinorUnits, currencyCode: movement.currencyCode, minorUnitScale: 2).decimalValue.formatted(.currency(code: movement.currencyCode))).font(.subheadline.bold()) }
-                            .padding(12).background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 14))
-                            .contextMenu {
-                                Button("Eliminar movimento", systemImage: "trash", role: .destructive) { movementToDelete = movement.effectID }
-                            }
-                        }
-                    }
-                    Button { showsMovementEditor = true } label: {
-                        Label("Adicionar movimento", systemImage: "plus.circle.fill")
-                            .font(.headline.weight(.semibold)).foregroundStyle(AppPalette.surface)
-                            .frame(maxWidth: .infinity, minHeight: 48)
-                            .background(AppPalette.background, in: RoundedRectangle(cornerRadius: 16))
-                    }.buttonStyle(.plain)
-                } else { ProgressView() }
-            }.padding()
-        }
-        .background(AppPalette.appBackground)
-        .navigationTitle("Planeamento")
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button("Fechar planeamento", systemImage: "checkmark.circle") { closePlanning() }
+        Group {
+            if let viewModel, let header = viewModel.header {
+                PlanningDetailView(viewModel: viewModel, planning: header)
+            } else {
+                ProgressView()
             }
         }
-        .task {
-            let loaded = PlanningV2DetailViewModel(context: modelContext, planningID: planningID)
-            loaded.reload()
-            viewModel = loaded
+        .task(id: planningID) {
+            let model = PlanningV2DetailViewModel(context: modelContext, planningID: planningID)
+            model.reload()
+            viewModel = model
         }
-        .sheet(isPresented: $showsItemEditor) {
-            PlanningItemV2Editor(planningID: planningID, currencyCode: "EUR") { viewModel?.reload() }
-        }
-        .sheet(isPresented: $showsMovementEditor) {
-            PlanningMovementV2Editor(planningID: planningID, currencyCode: "EUR") { viewModel?.reload() }
-        }
-        .confirmationDialog("Eliminar item?", isPresented: itemDeleteBinding) {
-            Button(AppStrings.text(.delete), role: .destructive) { deleteItem() }
-            Button(AppStrings.text(.cancel), role: .cancel) {}
-        }
-        .confirmationDialog("Eliminar movimento?", isPresented: movementDeleteBinding) {
-            Button(AppStrings.text(.delete), role: .destructive) { deleteMovement() }
-            Button(AppStrings.text(.cancel), role: .cancel) {}
-        }
-    }
-
-    private func closePlanning() {
-        do {
-            try PlanningServiceV2(context: modelContext).closePlanning(id: planningID)
-            dismiss()
-        } catch { SaveResultNoticeCenter.shared.show(.saved(error.localizedDescription)) }
-    }
-
-    private var itemDeleteBinding: Binding<Bool> {
-        Binding(get: { itemToDelete != nil }, set: { if !$0 { itemToDelete = nil } })
-    }
-
-    private var movementDeleteBinding: Binding<Bool> {
-        Binding(get: { movementToDelete != nil }, set: { if !$0 { movementToDelete = nil } })
-    }
-
-    private func deleteItem() {
-        guard let itemToDelete else { return }
-        do {
-            try PlanningServiceV2(context: modelContext).deleteItem(id: itemToDelete, operationID: "planning-item-ui-delete::\(UUID().uuidString)")
+        .onReceive(NotificationCenter.default.publisher(for: .planningDidChange)) { _ in
             viewModel?.reload()
-        } catch { SaveResultNoticeCenter.shared.show(.saved(error.localizedDescription)) }
-        self.itemToDelete = nil
-    }
-
-    private func deleteMovement() {
-        guard let movementToDelete else { return }
-        do {
-            try PlanningServiceV2(context: modelContext).deleteMovement(effectID: movementToDelete, operationID: "planning-movement-ui-delete::\(UUID().uuidString)")
-            viewModel?.reload()
-        } catch { SaveResultNoticeCenter.shared.show(.saved(error.localizedDescription)) }
-        self.movementToDelete = nil
+        }
     }
 }
 
@@ -138,18 +53,83 @@ struct PlanningV2DetailView: View {
 @Observable
 final class PlanningV2DetailViewModel {
     private let repository: PlanningV2Repository
+    private let context: ModelContext
+    private(set) var header: ManagementV2PlanningRow?
+    private(set) var plannedAmount = 0.0
+    private var itemTotals: [UUID: Decimal] = [:]
+    var displayItems: [PlanningItemDisplay] {
+        guard let header else { return [] }
+        return items.map { PlanningItemDisplay($0, plan: header, planned: plannedAmount, actual: itemTotals[$0.id] ?? 0) }
+    }
     let planningID: UUID
     private(set) var planning: PlanningV2?
     private(set) var items: [PlanningItemV2] = []
     private(set) var movements: [PlanningMovementV2] = []
 
-    init(context: ModelContext, planningID: UUID) { repository = PlanningV2Repository(context: context); self.planningID = planningID }
+    init(context: ModelContext, planningID: UUID) {
+        self.context = context
+        repository = PlanningV2Repository(context: context)
+        self.planningID = planningID
+    }
 
     func reload() {
         do {
-            planning = try repository.plannings().first { $0.id == planningID }
-            items = try repository.items(planningID: planningID)
+            planning = try repository.planning(id: planningID)
+            items = try repository.items(planningID: planningID, limit: max(100, items.count))
             movements = try repository.movements(planningID: planningID)
-        } catch { planning = nil; items = []; movements = [] }
+            header = nil
+            guard let plan = planning else { return }
+            let id = planningID
+            let currency = AppPreferences.selectedCurrencyCode
+            func value(_ amount: Int64) -> Decimal {
+                MoneyV2Value(minorUnits: amount, currencyCode: currency, minorUnitScale: 2).decimalValue
+            }
+            var targets = FetchDescriptor<PlanningItemV2>(predicate: #Predicate { $0.planningID == id })
+            targets.propertiesToFetch = [\.targetAmountMinorUnits]
+            var entries = FetchDescriptor<PlanningMovementV2>(predicate: #Predicate { $0.planningID == id })
+            entries.propertiesToFetch = [\.amountMinorUnits, \.planningItemID]
+            var planned: Decimal = 0
+            var actual: Decimal = 0
+            var count = 0
+            try context.enumerate(targets, batchSize: 100) {
+                count += 1
+                planned += value($0.targetAmountMinorUnits)
+            }
+            var totals: [UUID: Decimal] = [:]
+            try context.enumerate(entries, batchSize: 200) { entry in
+                let amount = abs(value(entry.amountMinorUnits))
+                actual += amount
+                if let item = entry.planningItemID { totals[item, default: 0] += amount }
+            }
+            itemTotals = totals
+            plannedAmount = NSDecimalNumber(decimal: planned).doubleValue
+            header = ManagementV2PlanningRow(type: PlanningType(rawValue: plan.type ?? "") ?? .other,
+                id: id, name: plan.name, status: plan.status,
+                totalBudget: NSDecimalNumber(decimal: value(plan.totalBudgetMinorUnits ?? 0)).doubleValue,
+                startDate: plan.startDate, endDate: plan.endDate, createdAt: plan.createdAt,
+                itemCount: count, realAmount: NSDecimalNumber(decimal: actual).doubleValue)
+        } catch {
+            planning = nil
+            header = nil
+            items = []
+            movements = []
+            SaveResultNoticeCenter.shared.show(.failure(error.localizedDescription))
+        }
+    }
+
+    func loadMoreItems(after id: UUID) {
+        guard items.last?.id == id, items.count.isMultiple(of: 100) else { return }
+        do {
+            let page = try repository.items(planningID: planningID, offset: items.count)
+            items.append(contentsOf: page)
+        } catch { SaveResultNoticeCenter.shared.show(.failure(error.localizedDescription)) }
+    }
+
+    func loadMoreMovements(after effectID: String) {
+        guard movements.last?.effectID == effectID, movements.count.isMultiple(of: 200) else { return }
+        do {
+            let page = try repository.movements(planningID: planningID, offset: movements.count)
+            movements.append(contentsOf: page)
+        } catch { SaveResultNoticeCenter.shared.show(.failure(error.localizedDescription)) }
     }
 }

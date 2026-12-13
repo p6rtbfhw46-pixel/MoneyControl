@@ -41,8 +41,9 @@ struct AccountsSettingsV2RootView: View {
                         SpendAccountV2DetailView(accountID: row.id)
                     } label: {
                         HStack(spacing: 12) {
-                            SpendWiseIcon(
-                                systemName: row.iconName,
+                            TransactionBrandIconView(
+                                brandIconURL: row.brand.url, brandDomain: row.brand.domain,
+                                fallbackSystemName: row.iconName,
                                 color: AppPalette.primary,
                                 background: AppPalette.primary.opacity(0.12),
                                 size: 42

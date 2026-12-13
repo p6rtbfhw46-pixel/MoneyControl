@@ -70,7 +70,7 @@ struct SettingsV2OnlyView: View {
                 }
 
                 Section {
-                    Text("As instalações novas utilizam exclusivamente o store V2. O restore é o único fluxo que aceita backups V1 e converte o conteúdo para V2.")
+                    Text("As instalações novas utilizam exclusivamente a base de dados V2. O restauro aceita apenas backups da SpendWise V2.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }

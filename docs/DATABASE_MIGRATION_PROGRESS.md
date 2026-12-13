@@ -1,6 +1,6 @@
 # SpendWise — Progresso da migração V2
 
-Atualizado em 2026-12-06. Estado efetivo nesta branch: componentes V2 transferidos e documentados; integração nos targets Xcode, build desta branch, container V2 ativo e ligação aos ecrãs originais ainda não validados. O arranque efetivo continua a usar `MoneyControlApp.swift`, schema V1 e `ContentView`. A missão global está autorizada para execução autónoma contínua, mas commits/pushes continuam a exigir autorização explícita.
+Atualização de 12 de dezembro de 2026. A aplicação usa ContentView e SpendWiseSchemaV2. O utilizador optou por uma instalação nova no iPhone. A conversão de backups antigos foi retirada, assim como os testes e os rascunhos exclusivos dessa conversão. Os 11 testes do restauro nativo V2 passaram. A evolução histórica abaixo inclui decisões entretanto substituídas. O estado atual consta de DATABASE_VALIDATION_REPORT.md.
 
 ## Correção de estado herdado
 
@@ -1768,3 +1768,69 @@ O restauro reconstrói o estado das séries pausadas e rejeita identificadores d
 A consulta V2 lê as despesas com saldo em aberto por páginas de 128 e inclui o próprio dia. O aviso recupera as secções da main para o mês anterior, meses mais antigos, atrasos do mês e vencimentos de hoje. O campo opcional `wholeMonthExpense` conserva a escolha de uma despesa sem dia através da edição, materialização e exportação. Para ocorrências antigas sem esse campo, usa-se a definição recorrente quando disponível.
 
 A regressão de domínio verificou 144 resultados válidos em 150 linhas, o limite de 60 lembretes, a hora local das 9 horas na véspera e o reagendamento um minuto depois quando essa hora já passou. O teste de restauro confirmou a preservação da despesa flexível. A entrega de notificações pelo sistema operativo continua por verificar.
+
+## Histórico e filtros — 12 de dezembro de 2026
+
+As contagens e os saldos de Gestão incluem as definições posteriores às primeiras 100. A opção de aplicar filtros aos cartões da Conta Corrente usa dados V2 de todo o mês e preserva pagamentos parciais. O histórico abre a pedido e deixa de limitar o total às primeiras 500 linhas.
+
+## Restauro de pagamentos e planeamentos — 12 de dezembro de 2026
+
+O restauro reconstrói o histórico ausente quando o efeito financeiro já existe no extrato. O teste com dois pagamentos parciais confirmou a ordem de reversão depois de duas importações. Os planeamentos importados conservam o identificador efetivo do débito, inclusive quando o restauro o obtém do pagamento. A eliminação do planeamento, item ou movimento reverte os efeitos ligados na mesma unidade de gravação.
+
+## Planeamentos V2 — 12 de dezembro
+
+A criação e a edição de movimentos ligados usam o serviço de despesas pagas ou de levantamentos dentro da gravação do planeamento. A reversão na origem remove a ligação e mantém o registo independente. O detalhe consulta os totais por plano em lotes e a lista do item pagina por data, título e identidade. Foram acrescentados índices para ordenação, consulta por item e procura de efeitos. Passaram oito testes do serviço de planeamentos e o percurso de interface no iPhone.
+
+## Poupanças — 12 de dezembro
+
+O saldo apresentado em Gestão vem de currentBalanceMinorUnits. A consulta de variações agrupa os movimentos do mês por poupança em lotes de 200 e exclui openingBalance. O editor usa o serviço V2 com descrição, meta e estado. A eliminação confirmada remove os movimentos da poupança e desliga as referências nos planeamentos, nas transações e nas definições recorrentes. A chamada sem confirmação conserva a proteção contra a eliminação de saldo não nulo.
+
+## Instalação nova e poupanças
+
+Primeiro arranque e reabertura validados em SQLite isolado e no simulador de iPhone. O detalhe das poupanças usa páginas de 100, saldo persistido e resumos por mês. Testes V2 cobrem a transferência para receita com edição e eliminação a partir de ambos os lados após restauro. Os tipos antigos fora do schema ainda exigem revisão.
+
+## Crédito e reabertura
+
+A lista de créditos calcula a variação sem a dívida de abertura e usa o saldo persistido. O histórico tem índices por data e por conta, data e identificador. A remoção de crédito confirmada dissocia as referências em despesas e séries sem apagar essas operações. As duas cópias idênticas do calculador antigo de cartões sem consumidores foram retiradas.
+
+## Contas, cartões e afetação das despesas
+
+Item.swift deixou de declarar entidades SwiftData. Os onze objetos auxiliares da interface são transitórios. O detalhe e as operações de crédito usam os serviços V2. Foram acrescentados campos opcionais de identificação da marca da conta e de classificação dos movimentos de crédito ao schema e ao backup V2.
+
+Testes dirigidos verificaram a personalização e reposição do símbolo, o saldo após renomear a conta, um cartão novo a zero, o pagamento de crédito pelo atalho, o adiantamento para conta e a respetiva reversão, e dois ciclos mensais de depósitos e amortizações. Os três testes de interface dirigidos passaram no iPhone.
+
+## Regressão final de 12 de dezembro
+
+A compilação Release no simulador, a compilação assinada para iPhone e a verificação de assinatura passaram. A regressão terminou com 84 testes de domínio e 15 de interface aprovados e quatro opcionais ignorados. O perfil SQLite opcional passou em separado até 500.000 transações. Sem instalação no equipamento físico. Consulte DATABASE_VALIDATION_REPORT.md para avisos, limites e medições.
+
+## Ordenação do mês
+
+A Conta Corrente lê as chaves de ordenação do mês selecionado e mantém os identificadores na ordem de apresentação. A mudança de ordenação ou de filtro começa uma nova paginação. O detalhe dos registos e os dados relacionados continuam limitados à página pedida. O menu dos tipos de despesa recebe também os tipos que não cabem na primeira página.
+
+## Atualização do calendário de séries V2
+
+A data inicial da série passa a refletir o mês selecionado no editor. A atualização valida a data de fim antes de alterar as projeções. Testes V2 confirmaram os ciclos trimestral, semestral e anual, a preservação de pagamentos, os resumos e o restauro da anual flexível. Não houve alteração de schema nem reescrita retroativa de séries.
+
+## Índice da Conta Corrente e pagamentos — 13 de dezembro de 2026
+
+O índice mensal e a apresentação usam a mesma regra para fixar Hoje, Em atraso e Flexíveis antes das restantes linhas. A prioridade é aplicada antes de paginar e a lista é atualizada na mudança de dia. Testes de paginação verificam 205 linhas sem duplicação. O editor de pagamentos calcula a pré-visualização em unidades mínimas sobre o restante persistido. Mover dinheiro usa o mesmo identificador de operação durante a apresentação do formulário e rejeita a seleção da mesma conta nos dois campos. Não houve mudança de schema.
+
+## Séries novas e simulação anual V2
+
+A criação pelo editor usa a primeira ocorrência válida também para periodicidade mensal e semanal. A simulação do ano é calculada quando se atualizam os planos ativos, com valores Decimal e pagamentos agrupados por linkedCreditID. As alterações em Recorrentes atualizam a Conta Corrente e Análises. Nenhum movimento histórico é reescrito.
+
+## Despesas por tipo e anos disponíveis
+
+A V2 agrega valores em unidades mínimas a partir de expenseName e da categoria. Os tipos conhecidos em português e inglês são normalizados para o idioma selecionado. Um registo sem tipo fica em Outros na categoria respetiva. A consulta lê por lotes os campos necessários dos períodos selecionados. Os resultados são reutilizados até mudar o período ou atualizar os dados. A lista dos anos procura o primeiro movimento válido de cada ano através do índice periodKey, sem contar períodos vazios, cancelamentos ou exclusões. Inclui receitas e despesas, também as previsões materializadas.
+
+## Pagamentos manuais e Análises — 13 de dezembro de 2026
+
+O editor V2 usava a data prevista como data de pagamento. Tal como em addPaymentAmount na main, o serviço recebe agora a hora da confirmação manual por omissão. O vencimento continua associado à ocorrência e determina o aviso de pagamento futuro. Os pagamentos automáticos conservam a sua regra. Não se reescreveram datas históricas.
+
+A análise usa os campos expenseCategory e expenseName dos movimentos de crédito existentes. Para evitar contar a compra e a amortização em duplicado, mantém um acumulado por crédito, por ordem cronológica. Só deduz de «Onde gastou» a parte paga da amortização ligada que cobre compras já contabilizadas. É uma imputação por crédito, pois não há ligação direta entre cada compra e cada prestação. Não altera a dívida nem os saldos.
+
+## Histórico financeiro e evolução temporal — 13 de dezembro de 2026
+
+O histórico em Análises passa a ler os movimentos V2 de contas, poupanças e créditos. A auditoria mantém os seus registos e o ecrã próprio. A consulta junta três sequências ordenadas por data e identificador de efeito, com posições independentes para continuar cada página. Soma os valores absolutos de todo o intervalo por lotes. Exclui saldos iniciais de ativos, a contrapartida da transferência, o crédito na conta de um levantamento a crédito, os efeitos ligados de reforços e amortizações e a saída de poupança já registada como receita. As alterações aos dados financeiros invalidam a consulta. Não há alteração ao schema nem à gravação.
+
+Na evolução, o histórico de caixa e os marcadores usam a data real do movimento. As poupanças e os créditos incluem os movimentos até ao fim do dia civil. O ponto de hoje corresponde ao saldo persistido. As previsões usam a diferença entre o previsto e o já realizado. O gráfico representa a dívida em valor positivo e limita as amortizações previstas à dívida de cada crédito. As despesas flexíveis são projetadas para o fim do mês. Os valores ainda por liquidar com data até hoje no mês corrente entram no último dia desse mês ou amanhã se hoje já for o último dia. A previsão não transporta atrasos de meses anteriores. Estas convenções aplicam-se apenas ao gráfico.

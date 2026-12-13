@@ -401,3 +401,28 @@ struct CreditBalancePoint: Identifiable {
     var id: Date { month }
     var monthLabel: String { month.formatted(.dateTime.month(.abbreviated)) }
 }
+
+enum CreditExpenseUsage {
+    static func isAdvance(_ name: String?) -> Bool {
+        let value = (name ?? "").folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current).lowercased()
+        return value.contains("cash advance") || value.contains("levantamento")
+            || value.contains("transferencia de saldo") || value.contains("balance transfer")
+    }
+
+    static func title(_ name: String?, category: ExpenseCategory) -> String {
+        // Map previous credit labels to the same types used by ordinary expenses.
+        let value = name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let canonical: String?
+        switch value {
+        case "Refeições / Restaurantes": canonical = "Refeições fora de casa"
+        case "Supermercado": canonical = "Alimentação: compras de supermercado"
+        case "Transportes": canonical = "Transportes: transporte público, prestações e combustível"
+        case "Viagens": canonical = "Viagens e férias"
+        case "Casa / Habitação": canonical = "Habitação: renda ou prestação do crédito à habitação"
+        case "Lazer": canonical = "Atividades de lazer e entretenimento"
+        case "Outro": canonical = "Outros"
+        default: canonical = value
+        }
+        return AppStrings.expenseTypeTitle(canonical, category: category)
+    }
+}

@@ -203,6 +203,34 @@ struct AnnualAllocationSimulationCard: View {
     }
 }
 
+private struct MonthSelectorDisclosureStyle: DisclosureGroupStyle {
+    let tint: Color
+
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(spacing: 0) {
+            Button {
+                withAnimation(.snappy) { configuration.isExpanded.toggle() }
+            } label: {
+                HStack(spacing: 0) {
+                    configuration.label
+                    Image(systemName: "chevron.down.circle.fill")
+                        .font(.title2)
+                        .foregroundStyle(tint)
+                        .rotationEffect(.degrees(configuration.isExpanded ? 180 : 0))
+                        .frame(width: 44, height: 44)
+                        .accessibilityHidden(true)
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if configuration.isExpanded {
+                configuration.content
+            }
+        }
+    }
+}
+
 struct AnnualAllocationMonthSelector: View {
     @Binding var isExpanded: Bool
     @Binding var excludedMonths: Set<Int>
@@ -239,6 +267,7 @@ struct AnnualAllocationMonthSelector: View {
                 .font(.caption.bold())
                 .foregroundStyle(AppPalette.background)
         }
+        .disclosureGroupStyle(MonthSelectorDisclosureStyle(tint: tint))
         .tint(tint)
     }
 

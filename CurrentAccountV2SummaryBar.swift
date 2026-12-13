@@ -4,6 +4,7 @@ import SwiftUI
 struct CurrentAccountV2SummaryBar: View {
     let presentation: CurrentAccountV2DisplayState?
     let monthRemaining: MonthRemainingCalculation?
+    var filteredUnpaidExpenses: Double? = nil
     let usesSidebarNavigation: Bool
     let showsBalanceCard: Bool
     let showsPlanningCards: Bool
@@ -26,7 +27,7 @@ struct CurrentAccountV2SummaryBar: View {
     }
 
     private var unpaidExpenses: Double {
-        NSDecimalNumber(decimal: summary?.unpaidExpenses ?? 0).doubleValue
+        filteredUnpaidExpenses ?? NSDecimalNumber(decimal: summary?.unpaidExpenses ?? 0).doubleValue
     }
 
     private var balanceTitle: String {

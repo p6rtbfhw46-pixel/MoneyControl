@@ -42,6 +42,13 @@ struct PaymentEditorV2: View {
         paidAmount + Self.doubleAmount(request.remainingAmountMinorUnits, scale: request.minorUnitScale)
     }
 
+    private var remainingAfterEntry: Double {
+        let entry = MoneyV2Value(legacyDouble: selectedAmount, currencyCode: request.currencyCode,
+                                 minorUnitScale: request.minorUnitScale)
+        return Self.doubleAmount(max(0, request.remainingAmountMinorUnits - entry.minorUnits),
+                                 scale: request.minorUnitScale)
+    }
+
     private var remainingAmount: Double {
         max(totalAmount - paidAmount, 0)
     }
@@ -78,6 +85,7 @@ struct PaymentEditorV2: View {
                                 title: AppStrings.text(.amountToPay),
                                 amount: $selectedAmount,
                                 maximumAmount: 1_000_000,
+                                footerAmount: remainingAfterEntry,
                                 onConfirm: save
                             )
                         }
@@ -105,12 +113,6 @@ struct PaymentEditorV2: View {
 
                     historySection
 
-                    if let validationMessage {
-                        Text(validationMessage)
-                            .font(.subheadline)
-                            .foregroundStyle(AppPalette.destructive)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
                 }
                 .padding()
             }
@@ -119,6 +121,7 @@ struct PaymentEditorV2: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(AppPalette.appBackground, for: .navigationBar)
             .tint(AppPalette.primary)
+            .validationToast($validationMessage)
             .toolbar {
                 if isHistoryOnly {
                     ToolbarItem(placement: .cancellationAction) {
@@ -158,8 +161,8 @@ struct PaymentEditorV2: View {
                 Button(AppStrings.text(.cancel), role: .cancel) {}
             } message: {
                 Text(Self.localized(
-                    "Está a registar um pagamento para \(request.paymentDate.formatted(date: .long, time: .omitted)).",
-                    "You are recording a payment for \(request.paymentDate.formatted(date: .long, time: .omitted))."
+                    "Está a registar um pagamento para \(request.scheduledDate.formatted(date: .long, time: .omitted)).",
+                    "You are recording a payment for \(request.scheduledDate.formatted(date: .long, time: .omitted))."
                 ))
             }
             .confirmationDialog(
@@ -240,7 +243,12 @@ struct PaymentEditorV2: View {
                                 selectedAccountID = account.id
                             } label: {
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Label(account.name, systemImage: account.iconName)
+                                    Label {
+                                        Text(account.name)
+                                    } icon: {
+                                        TransactionBrandIconView(brandIconURL: account.brand.url, brandDomain: account.brand.domain,
+                                            fallbackSystemName: account.iconName, color: .primary, background: .clear, size: 24)
+                                    }
                                         .font(.subheadline.weight(.semibold))
                                         .lineLimit(1)
                                     Text(Self.displayAmount(account.currentBalanceMinorUnits, scale: account.minorUnitScale))
@@ -353,7 +361,7 @@ struct PaymentEditorV2: View {
             validationMessage = AppStrings.text(.fillValue)
             return
         }
-        if request.paymentDate > .now && !confirmedFuturePayment {
+        if Calendar.current.startOfDay(for: request.scheduledDate) > Calendar.current.startOfDay(for: .now) && !confirmedFuturePayment {
             showingFuturePaymentConfirmation = true
             return
         }
@@ -374,8 +382,7 @@ struct PaymentEditorV2: View {
                 amountMinorUnits: money.minorUnits,
                 operationID: request.operationID,
                 effectID: request.effectID,
-                note: paymentNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : paymentNote,
-                occurredAt: request.paymentDate
+                note: paymentNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : paymentNote
             )
 
             let totalPaidAfterSaving = request.paidAmountMinorUnits + money.minorUnits

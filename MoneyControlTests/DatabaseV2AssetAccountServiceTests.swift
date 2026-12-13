@@ -6,6 +6,58 @@ import Testing
 @MainActor
 struct DatabaseV2AssetAccountServiceTests {
     @Test
+    func savingsCardsUseCurrentMonthWithoutOpeningBalanceAndDetachDeletedSavings() throws {
+        let container = try SpendWiseV2PreviewContainer.makeInMemory()
+        let context = ModelContext(container)
+        let service = AssetAccountServiceV2(context: context)
+        let month = Date().monthStart
+        let saving = try service.createSavingAccount(name: "Viagem", initialBalanceMinorUnits: 10_000,
+            currencyCode: "EUR", details: "Lisboa", targetAmountMinorUnits: 20_000, now: month)
+        let asset = AssetMovementServiceV2(context: context)
+        try asset.recordSavingMovement(accountID: saving.id, amountMinorUnits: 500, kind: "deposit",
+            operationID: "previous", effectID: "previous", occurredAt: month.addingTimeInterval(-1))
+        try asset.recordSavingMovement(accountID: saving.id, amountMinorUnits: 800, kind: "deposit",
+            operationID: "deposit", effectID: "deposit", occurredAt: month)
+        let plans = PlanningServiceV2(context: context)
+        let plan = try plans.createPlanning(name: "Férias", currencyCode: "EUR", targetAmountMinorUnits: 5_000)
+        try plans.recordMovement(planningID: plan.planning.id, planningItemID: plan.item.id, amountMinorUnits: 300,
+            currencyCode: "EUR", kind: "saving", operationID: "trip", effectID: "trip", occurredAt: month, savingID: saving.id)
+        let model = SavingAccountsV2ViewModel(context: context)
+        model.reload(variationMonth: month)
+        #expect(model.variations[saving.id] == 5)
+        #expect(model.rows.first?.balanceMinorUnits == 11_000)
+        #expect(model.rows.first?.limitOrTargetMinorUnits == 20_000)
+        #expect(throws: AssetAccountServiceV2Error.accountHasBalance(11_000)) {
+            try service.deleteSavingAccount(id: saving.id, operationID: "unconfirmed")
+        }
+        try service.deleteSavingAccount(id: saving.id, operationID: "confirmed", confirmed: true)
+        let reopened = ModelContext(container)
+        #expect(try reopened.fetchCount(FetchDescriptor<SavingMovementV2>()) == 0)
+        #expect(try reopened.fetchCount(FetchDescriptor<SavingAccountV2>()) == 0)
+        let entry = try #require(reopened.fetch(FetchDescriptor<PlanningMovementV2>()).first)
+        #expect(entry.kind == "planningOnly")
+        #expect(entry.savingID == nil)
+        #expect(entry.savingEffectID == nil)
+    }
+
+    @Test
+    func zeroDebtCreditCardCanBeEditedWithoutAnOpeningMovement() throws {
+        let container = try SpendWiseV2PreviewContainer.makeInMemory()
+        let context = ModelContext(container)
+        let service = AssetAccountServiceV2(context: context)
+        let card = try service.createCreditAccount(name: "Cartão", initialDebtMinorUnits: 0,
+            currencyCode: "EUR", details: "Teste", creditLimitMinorUnits: 100_000)
+        try service.updateCreditAccount(id: card.id, name: "Cartão", details: "Editado", creditType: "creditCard",
+            creditLimitMinorUnits: 200_000, status: "active", operationID: "change")
+        let reopened = ModelContext(container)
+        let saved = try #require(try CreditAccountV2Repository(context: reopened).account(id: card.id))
+        #expect(saved.currentBalanceMinorUnits == 0)
+        #expect(saved.details == "Editado" && saved.creditLimitMinorUnits == 200_000)
+        #expect(try reopened.fetchCount(FetchDescriptor<CreditMovementV2>()) == 0)
+        #expect(try reopened.fetchCount(FetchDescriptor<AuditLogEntryV2>()) == 2)
+    }
+
+    @Test
     func openingBalancesArePersistedWithMovementsAndAudit() throws {
         let container = try SpendWiseV2PreviewContainer.makeInMemory()
         let context = ModelContext(container)
@@ -117,5 +169,25 @@ struct DatabaseV2AssetAccountServiceTests {
             try service.deleteCreditAccount(id: credit.id, operationID: "blocked")
         }
         #expect(try context.fetch(FetchDescriptor<CreditAccountV2>()).count == 1)
+        let series = RecurringTransactionV2(stableIdentity: "bill", revisionID: "r1", startsAt: .now,
+            frequency: "monthly", occurrenceDay: 5, descriptionText: "Bill", amountMinorUnits: 100,
+            currencyCode: "EUR", minorUnitScale: 2, kind: "expense", status: "active")
+        series.linkedCreditID = credit.id
+        context.insert(series)
+        let period = try MonthlyPeriodV2Repository(context: context).periodOrCreate(periodKey: 202612, year: 2026, month: 12)
+        let entry = MonthlyTransactionV2(occurrenceIdentity: "bill-1", periodID: period.id, periodKey: 202612,
+            occurrenceKey: "bill-1", scheduledDate: .now, descriptionText: "Bill", scheduledAmountMinorUnits: 100,
+            currencyCode: "EUR", kind: "expense")
+        entry.linkedCreditID = credit.id
+        context.insert(entry)
+        try context.save()
+        try service.deleteCreditAccount(id: credit.id, operationID: "confirmed", confirmed: true)
+        let reopened = ModelContext(container)
+        #expect(try reopened.fetchCount(FetchDescriptor<CreditAccountV2>()) == 0)
+        #expect(try reopened.fetchCount(FetchDescriptor<CreditMovementV2>()) == 0)
+        let savedEntry = try #require(try reopened.fetch(FetchDescriptor<MonthlyTransactionV2>()).first)
+        let savedSeries = try #require(try reopened.fetch(FetchDescriptor<RecurringTransactionV2>()).first)
+        #expect(savedEntry.linkedCreditID == nil)
+        #expect(savedSeries.linkedCreditID == nil)
     }
 }

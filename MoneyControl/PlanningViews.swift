@@ -7,89 +7,20 @@ import SwiftData
 import SwiftUI
 import UniformTypeIdentifiers
 
-private func planningText(_ portuguese: String, _ english: String) -> String {
+func planningText(_ portuguese: String, _ english: String) -> String {
     AppStrings.currentLanguage == .portuguese ? portuguese : english
-}
-
-private func planningMovementNote(for draft: PlanningMovementDraft) -> String {
-    let planningName = draft.planning?.name ?? planningText("Planeamento", "Planning")
-    var lines = [
-        planningText("Planeamento: \(planningName)", "Planning: \(planningName)"),
-        planningText("Item: \(draft.item.name)", "Item: \(draft.item.name)"),
-        planningText("Movimento: \(draft.title)", "Movement: \(draft.title)")
-    ]
-    if !draft.item.details.isEmpty {
-        lines.append(planningText("Detalhes: \(draft.item.details)", "Details: \(draft.item.details)"))
-    }
-    if !draft.note.isEmpty {
-        lines.append(planningText("Nota: \(draft.note)", "Note: \(draft.note)"))
-    }
-    return lines.joined(separator: "\n")
-}
-
-private func createCurrentAccountEntry(
-    for draft: PlanningMovementDraft,
-    accountID: UUID,
-    accountMovement: AccountMovement,
-    modelContext: ModelContext
-) {
-    let planningName = draft.planning?.name ?? planningText("Planeamento", "Planning")
-    var itemTexts = [draft.title]
-    if !draft.note.isEmpty {
-        itemTexts.append(draft.note)
-    }
-
-    let transaction = MoneyTransaction(
-        title: itemTexts.joined(separator: " · "),
-        day: Calendar.current.component(.day, from: draft.date),
-        monthStart: draft.date.monthStart,
-        amount: abs(draft.amount),
-        kind: TransactionKind.expense.rawValue,
-        repeatsEveryMonth: false,
-        isPaid: true,
-        expenseCategory: ExpenseCategory.wants.rawValue,
-        expenseName: planningName,
-        accountID: accountID
-    )
-    let payment = ExpensePayment(
-        transactionID: transaction.id,
-        monthStart: draft.date.monthStart,
-        amountPaid: abs(draft.amount)
-    )
-    let historyEntry = PaymentHistoryEntry(
-        transactionID: transaction.id,
-        monthStart: draft.date.monthStart,
-        amount: abs(draft.amount),
-        paidAt: draft.date,
-        note: planningMovementNote(for: draft),
-        accountID: accountID
-    )
-
-    accountMovement.transactionID = transaction.id
-    accountMovement.paymentHistoryID = historyEntry.id
-    modelContext.insert(transaction)
-    modelContext.insert(payment)
-    modelContext.insert(historyEntry)
 }
 
 struct PlanningManagementView: View {
     @Environment(\.modelContext) private var modelContext
-    private let plannings: [Planning] = []
-    private let itemTypes: [PlanningItemType] = []
-    private let planningItems: [PlanningItem] = []
-    private let planningMovements: [PlanningMovement] = []
-    private let accountMovements: [AccountMovement] = []
-    private let savingMovements: [SavingMovement] = []
 
     @State private var editorRequest: PlanningEditorRequest?
-    @State private var planningToDelete: Planning?
+    @State private var planningToDelete: ManagementV2PlanningRow?
     @State private var showsDeleteConfirmation = false
     @State private var saveNotice: SaveResultNotice?
     @State private var v2ViewModel: PlanningV2ViewModel?
-    @State private var showsV2Editor = false
-
-    private var orderedPlannings: [Planning] {
-        plannings.sorted { first, second in
+    private var orderedPlannings: [ManagementV2PlanningRow] {
+        (v2ViewModel?.rows ?? []).sorted { first, second in
             if first.planningStatus != second.planningStatus {
                 return first.planningStatus.sortRank < second.planningStatus.sortRank
             }
@@ -98,10 +29,6 @@ struct PlanningManagementView: View {
             }
             return first.name.localizedCaseInsensitiveCompare(second.name) == .orderedAscending
         }
-    }
-
-    private var usesV2OnlyPlanning: Bool {
-        plannings.isEmpty && !(v2ViewModel?.rows.isEmpty ?? true)
     }
 
     var body: some View {
@@ -115,21 +42,13 @@ struct PlanningManagementView: View {
                     .shadow(color: AppPalette.background.opacity(0.10), radius: 12, y: 6)
                     .accessibilityLabel(AppStrings.text(.planningBannerTitle))
 
-                if usesV2OnlyPlanning {
-                    ForEach(v2ViewModel?.rows ?? []) { row in
-                        NavigationLink { PlanningV2DetailView(planningID: row.id) } label: { PlanningV2SummaryCard(row: row) }
-                            .buttonStyle(.plain)
-                    }
-                } else if orderedPlannings.isEmpty {
+                if orderedPlannings.isEmpty {
                     PlanningEmptyState()
                 } else {
                     PlanningListSection(
                         plannings: orderedPlannings,
-                        itemTypes: itemTypes,
-                        items: planningItems,
-                        movements: planningMovements,
                         onEdit: { planning in
-                            editorRequest = PlanningEditorRequest(planning: planning)
+                            editorRequest = PlanningEditorRequest(row: planning)
                         },
                         onDelete: { planning in
                             planningToDelete = planning
@@ -143,16 +62,18 @@ struct PlanningManagementView: View {
         .background(AppPalette.appBackground)
         .task {
             let viewModel = PlanningV2ViewModel(context: modelContext)
-            viewModel.reload()
+            viewModel.reload(includeTotals: true)
             v2ViewModel = viewModel
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .planningDidChange)) { _ in
+            v2ViewModel?.reload(includeTotals: true)
         }
         .navigationTitle(AppStrings.text(.planning))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
-                    if usesV2OnlyPlanning { showsV2Editor = true }
-                    else { editorRequest = PlanningEditorRequest() }
+                    editorRequest = PlanningEditorRequest()
                 } label: {
                     Image(systemName: "plus")
                         .font(.headline)
@@ -162,10 +83,9 @@ struct PlanningManagementView: View {
         }
         .sheet(item: $editorRequest) { request in
             PlanningEditorView(request: request) { draft in
-                savePlanning(draft)
+                savePlanning(draft, id: request.row?.id)
             }
         }
-        .sheet(isPresented: $showsV2Editor) { PlanningEditorV2View() }
         .saveResultAlert($saveNotice)
         .alert(planningText("Eliminar planeamento?", "Delete planning?"), isPresented: $showsDeleteConfirmation) {
             Button(AppStrings.text(.cancel), role: .cancel) {
@@ -173,7 +93,12 @@ struct PlanningManagementView: View {
             }
             Button(AppStrings.text(.delete), role: .destructive) {
                 if let planningToDelete {
-                    deletePlanning(planningToDelete)
+                    do {
+                        try PlanningServiceV2(context: modelContext).deletePlanning(id: planningToDelete.id)
+                        NotificationCenter.default.post(name: .planningDidChange, object: nil)
+                    } catch {
+                        SaveResultNoticeCenter.shared.show(.failure(error.localizedDescription))
+                    }
                 }
                 planningToDelete = nil
             }
@@ -185,106 +110,42 @@ struct PlanningManagementView: View {
         }
     }
 
-    private func savePlanning(_ draft: PlanningDraft) {
+    private func savePlanning(_ draft: PlanningDraft, id: UUID?) {
         let currency = AppPreferences.selectedCurrencyCode.isEmpty ? "EUR" : AppPreferences.selectedCurrencyCode
         let amount = MoneyV2Value(legacyDouble: draft.totalBudget, currencyCode: currency, minorUnitScale: 2)
         do {
-            if let id = draft.planning?.id {
-                let models = try modelContext.fetch(FetchDescriptor<PlanningV2>(predicate: #Predicate { $0.id == id }))
-                guard let planning = models.first else { throw PlanningServiceV2Error.planningNotFound(id) }
-                planning.name = draft.name
-                planning.type = draft.type.rawValue
-                planning.totalBudgetMinorUnits = amount.minorUnits
-                planning.startDate = draft.startDate
-                planning.endDate = draft.endDate
-                planning.status = draft.status.rawValue
-                planning.updatedAt = .now
-                try modelContext.save()
+            if let id {
+                try PlanningServiceV2(context: modelContext).updatePlanning(draft, id: id)
             } else {
                 _ = try PlanningServiceV2(context: modelContext).createPlanning(name: draft.name, currencyCode: currency,
                     targetAmountMinorUnits: amount.minorUnits, type: draft.type.rawValue,
                     startDate: draft.startDate, endDate: draft.endDate, status: draft.status.rawValue)
             }
-            let message = AppStrings.text(draft.planning == nil ? .planningCreatedMessage : .planningUpdatedMessage)
+            NotificationCenter.default.post(name: .planningDidChange, object: nil)
+            let message = AppStrings.text(id == nil ? .planningCreatedMessage : .planningUpdatedMessage)
             SaveResultNoticeCenter.shared.show(.saved(String(format: message, draft.name)))
         } catch {
             modelContext.rollback()
-            SaveResultNoticeCenter.shared.show(.saved(error.localizedDescription))
-        }
-    }
-
-    private func createSuggestedItemTypes(for planning: Planning, type: PlanningType) {
-        for (index, template) in type.suggestedItemTypes.enumerated() {
-            let itemType = PlanningItemType(
-                name: template.name,
-                icon: template.icon,
-                colorIdentifier: template.color,
-                planningId: planning.id,
-                isCustom: false
-            )
-            modelContext.insert(itemType)
-            modelContext.insert(PlanningItem(
-                planningId: planning.id,
-                itemTypeId: itemType.id,
-                name: template.name,
-                plannedAmount: 0,
-                icon: template.icon,
-                colorIdentifier: template.color,
-                sortOrder: Double(index)
-            ))
-        }
-    }
-
-    private func deletePlanning(_ planning: Planning) {
-        for itemType in itemTypes where itemType.planningId == planning.id {
-            modelContext.delete(itemType)
-        }
-        for item in planningItems where item.planningId == planning.id {
-            modelContext.delete(item)
-        }
-        for movement in planningMovements where movement.planningId == planning.id {
-            deleteLinkedRealMovement(for: movement)
-            modelContext.delete(movement)
-        }
-        modelContext.delete(planning)
-    }
-
-    private func deleteLinkedRealMovement(for movement: PlanningMovement) {
-        if let id = movement.linkedAccountMovementID,
-           let linkedMovement = accountMovements.first(where: { $0.id == id }) {
-            modelContext.delete(linkedMovement)
-        }
-        if let id = movement.linkedSavingMovementID,
-           let linkedMovement = savingMovements.first(where: { $0.id == id }) {
-            modelContext.delete(linkedMovement)
+            SaveResultNoticeCenter.shared.show(.failure(error.localizedDescription))
         }
     }
 }
 
 private struct PlanningListSection: View {
-    let plannings: [Planning]
-    let itemTypes: [PlanningItemType]
-    let items: [PlanningItem]
-    let movements: [PlanningMovement]
-    let onEdit: (Planning) -> Void
-    let onDelete: (Planning) -> Void
+    let plannings: [ManagementV2PlanningRow]
+    let onEdit: (ManagementV2PlanningRow) -> Void
+    let onDelete: (ManagementV2PlanningRow) -> Void
 
     var body: some View {
         VStack(spacing: 12) {
             ForEach(plannings) { planning in
-                let planningItems = items.filter { $0.planningId == planning.id }
-                let planningMovements = movements.filter { $0.planningId == planning.id }
-                let plannedAmount = planningItems.reduce(0) { $0 + $1.plannedAmount }
-                let realAmount = planningMovements.reduce(0) { $0 + abs($1.amount) }
-
                 NavigationLink {
-                    PlanningDetailView(planning: planning)
+                    PlanningV2DetailView(planningID: planning.id)
                 } label: {
                     PlanningRow(
                         planning: planning,
-                        itemTypeCount: planningItems.count,
-                        plannedAmount: plannedAmount,
-                        realAmount: realAmount
+                        itemTypeCount: planning.itemCount,
+                        realAmount: planning.realAmount
                     )
                 }
                 .buttonStyle(.plain)
@@ -401,9 +262,8 @@ private struct PlanningEmptyState: View {
 }
 
 private struct PlanningRow: View {
-    let planning: Planning
+    let planning: ManagementV2PlanningRow
     let itemTypeCount: Int
-    let plannedAmount: Double
     let realAmount: Double
 
     private var effectivePlannedAmount: Double {
@@ -479,93 +339,41 @@ private struct PlanningRow: View {
 struct PlanningDetailView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
-    private let allItemTypes: [PlanningItemType] = []
-    private let allItems: [PlanningItem] = []
-    private let allMovements: [PlanningMovement] = []
-    private let spendAccounts: [SpendAccount] = []
-    private let accountMovements: [AccountMovement] = []
-    private let savingAccounts: [SavingAccount] = []
-    private let savingMovements: [SavingMovement] = []
-
-    let planning: Planning
-
+    let viewModel: PlanningV2DetailViewModel
+    let planning: ManagementV2PlanningRow
+    private var service: PlanningServiceV2 { PlanningServiceV2(context: modelContext) }
+    private var plannedAmount: Double { viewModel.plannedAmount }
     @State private var planningEditorRequest: PlanningEditorRequest?
-    @State private var itemTypeEditorRequest: PlanningItemTypeEditorRequest?
     @State private var itemEditorRequest: PlanningItemEditorRequest?
-    @State private var movementEditorRequest: PlanningMovementEditorRequest?
-    @State private var movementConfirmation: PlanningMovementConfirmation?
-    @State private var itemTypeToDelete: PlanningItemType?
-    @State private var itemToDelete: PlanningItem?
+    @State private var itemToDelete: PlanningItemDisplay?
     @State private var showsDeletePlanningConfirmation = false
-    @State private var showsDeleteItemTypeConfirmation = false
     @State private var showsDeleteItemConfirmation = false
     @State private var saveNotice: SaveResultNotice?
-
-    private var itemTypes: [PlanningItemType] {
-        allItemTypes
-            .filter { $0.planningId == planning.id }
-            .sorted { first, second in
-                if first.createdAt != second.createdAt {
-                    return first.createdAt < second.createdAt
-                }
-                return first.name.localizedCaseInsensitiveCompare(second.name) == .orderedAscending
-            }
-    }
-
-    private var items: [PlanningItem] {
-        allItems
-            .filter { $0.planningId == planning.id }
-            .sorted { first, second in
-                let firstOrder = first.sortOrder ?? 0
-                let secondOrder = second.sortOrder ?? 0
-                if firstOrder != secondOrder {
-                    return firstOrder < secondOrder
-                }
-                if first.createdAt != second.createdAt {
-                    return first.createdAt < second.createdAt
-                }
-                return first.name.localizedCaseInsensitiveCompare(second.name) == .orderedAscending
-            }
-    }
-
-    private var movements: [PlanningMovement] {
-        allMovements.filter { $0.planningId == planning.id }
-    }
-
-    private var plannedAmount: Double {
-        items.reduce(0) { $0 + $1.plannedAmount }
-    }
-
-    private var realAmount: Double {
-        movements.reduce(0) { $0 + abs($1.amount) }
-    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 PlanningDetailHeader(
                     planning: planning,
-                    itemCount: items.count,
+                    itemCount: planning.itemCount,
                     plannedAmount: plannedAmount,
-                    realAmount: realAmount
+                    realAmount: planning.realAmount
                 )
 
                 PlanningIndependenceNotice()
 
                 PlanningBudgetItemsSection(
-                    items: items,
-                    movements: movements,
+                    items: viewModel.displayItems,
+                    loadMore: viewModel.loadMoreItems(after:),
                     onAddItem: {
                         itemEditorRequest = PlanningItemEditorRequest(
                             planning: planning,
-                            itemTypes: itemTypes,
                             maximumBudget: maximumBudgetForItem(nil)
                         )
                     },
                     onEditItem: { item in
                         itemEditorRequest = PlanningItemEditorRequest(
                             planning: planning,
-                            itemTypes: itemTypes,
                             item: item,
                             maximumBudget: maximumBudgetForItem(item)
                         )
@@ -575,7 +383,9 @@ struct PlanningDetailView: View {
                         showsDeleteItemConfirmation = true
                     },
                     onMoveItem: { sourceID, destinationID in
-                        moveItem(sourceID: sourceID, destinationID: destinationID)
+                        perform {
+                            try service.moveItem(planningID: planning.id, from: sourceID, to: destinationID)
+                        }
                     }
                 )
             }
@@ -588,7 +398,7 @@ struct PlanningDetailView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button {
-                        planningEditorRequest = PlanningEditorRequest(planning: planning)
+                        planningEditorRequest = PlanningEditorRequest(row: planning)
                     } label: {
                         Label(planningText("Editar", "Edit"), systemImage: "pencil")
                     }
@@ -605,18 +415,10 @@ struct PlanningDetailView: View {
         }
         .sheet(item: $planningEditorRequest) { request in
             PlanningEditorView(request: request) { draft in
-                planning.name = draft.name
-                planning.planningType = draft.type
-                planning.totalBudget = draft.totalBudget
-                planning.startDate = draft.startDate
-                planning.endDate = draft.endDate
-                planning.planningStatus = draft.status
-                SaveResultNoticeCenter.shared.show(.saved(String(format: AppStrings.text(.planningUpdatedMessage), draft.name)))
-            }
-        }
-        .sheet(item: $itemTypeEditorRequest) { request in
-            PlanningItemTypeEditorView(request: request) { draft in
-                saveItemType(draft)
+                perform {
+                    try service.updatePlanning(draft, id: planning.id)
+                    SaveResultNoticeCenter.shared.show(.saved(String(format: AppStrings.text(.planningUpdatedMessage), draft.name)))
+                }
             }
         }
         .sheet(item: $itemEditorRequest) { request in
@@ -624,53 +426,19 @@ struct PlanningDetailView: View {
                 saveItem(draft)
             }
         }
-        .sheet(item: $movementEditorRequest) { request in
-            PlanningMovementEditorView(request: request) { draft in
-                if draft.affectMode == .planningOnly {
-                    saveMovement(draft)
-                } else {
-                    movementConfirmation = PlanningMovementConfirmation(draft: draft, item: draft.item, planning: planning)
-                }
-            }
-        }
-        .sheet(item: $movementConfirmation) { confirmation in
-            PlanningMovementConfirmationView(
-                confirmation: confirmation,
-                account: confirmation.draft.accountID.flatMap { id in spendAccounts.first { $0.id == id } },
-                saving: confirmation.draft.savingID.flatMap { id in savingAccounts.first { $0.id == id } },
-                accountMovements: accountMovements,
-                savingMovements: savingMovements
-            ) {
-                saveMovement(confirmation.draft)
-                movementConfirmation = nil
-            }
-        }
         .saveResultAlert($saveNotice)
         .alert(planningText("Eliminar planeamento?", "Delete planning?"), isPresented: $showsDeletePlanningConfirmation) {
             Button(AppStrings.text(.cancel), role: .cancel) {}
             Button(AppStrings.text(.delete), role: .destructive) {
-                deletePlanning()
+                perform {
+                    try service.deletePlanning(id: planning.id)
+                    dismiss()
+                }
             }
         } message: {
             Text(planningText(
                 "Isto elimina o planeamento, os seus itens e os movimentos associados nas contas ou poupanças.",
                 "This deletes the planning, its items, and the associated account or savings movements."
-            ))
-        }
-        .alert(planningText("Eliminar tipo de item?", "Delete item type?"), isPresented: $showsDeleteItemTypeConfirmation) {
-            Button(AppStrings.text(.cancel), role: .cancel) {
-                itemTypeToDelete = nil
-            }
-            Button(AppStrings.text(.delete), role: .destructive) {
-                if let itemTypeToDelete {
-                    modelContext.delete(itemTypeToDelete)
-                }
-                itemTypeToDelete = nil
-            }
-        } message: {
-            Text(planningText(
-                "O planeamento mantém-se. Só remove esta categoria interna.",
-                "The planning remains. This only removes this internal category."
             ))
         }
         .alert(planningText("Eliminar item?", "Delete item?"), isPresented: $showsDeleteItemConfirmation) {
@@ -679,7 +447,7 @@ struct PlanningDetailView: View {
             }
             Button(AppStrings.text(.delete), role: .destructive) {
                 if let itemToDelete {
-                    deleteItem(itemToDelete)
+                    perform { try service.deleteItem(id: itemToDelete.id, operationID: UUID().uuidString) }
                 }
                 itemToDelete = nil
             }
@@ -689,171 +457,41 @@ struct PlanningDetailView: View {
                 "This deletes the item and its associated account or savings movements."
             ))
         }
-        .onAppear(perform: ensureItemsForItemTypes)
-        .onAppear(perform: normalizeItemSortOrderIfNeeded)
     }
 
-    private func saveItemType(_ draft: PlanningItemTypeDraft) {
-        if let itemType = draft.itemType {
-            itemType.name = draft.name
-            itemType.icon = draft.icon
-            itemType.colorIdentifier = draft.colorIdentifier
-            SaveResultNoticeCenter.shared.show(.saved(String(format: AppStrings.text(.planningItemTypeUpdatedMessage), draft.name)))
-        } else {
-            modelContext.insert(PlanningItemType(
-                name: draft.name,
-                icon: draft.icon,
-                colorIdentifier: draft.colorIdentifier,
-                planningId: planning.id,
-                isCustom: true
-            ))
-            SaveResultNoticeCenter.shared.show(.saved(String(format: AppStrings.text(.planningItemTypeCreatedMessage), draft.name)))
-        }
+    private func perform(_ action: () throws -> Void) {
+        do {
+            try action()
+            NotificationCenter.default.post(name: .planningDidChange, object: nil)
+        } catch { SaveResultNoticeCenter.shared.show(.failure(error.localizedDescription)) }
     }
 
-    private func maximumBudgetForItem(_ item: PlanningItem?) -> Double {
-        let otherItemsBudget = items
-            .filter { candidate in
-                guard let item else { return true }
-                return candidate.id != item.id
-            }
-            .reduce(0) { $0 + $1.plannedAmount }
-        return max(planning.totalBudget - otherItemsBudget, 0)
+    private func maximumBudgetForItem(_ item: PlanningItemDisplay?) -> Double {
+        max(planning.totalBudget - (item?.otherItemsBudget ?? plannedAmount), 0)
     }
 
     private func saveItem(_ draft: PlanningItemDraft) {
-        if let item = draft.item {
-            item.itemTypeId = draft.itemType?.id ?? item.itemTypeId
-            item.name = draft.name
-            item.details = draft.details
-            item.plannedAmount = draft.plannedAmount
-            item.icon = draft.icon
-            item.colorIdentifier = draft.colorIdentifier
-            SaveResultNoticeCenter.shared.show(.saved(String(format: AppStrings.text(.planningItemUpdatedMessage), draft.name)))
-        } else {
-            let nextOrder = ((items.compactMap(\.sortOrder).max() ?? -1) + 1)
-            modelContext.insert(PlanningItem(
-                planningId: planning.id,
-                itemTypeId: draft.itemType?.id,
-                name: draft.name,
-                details: draft.details,
-                plannedAmount: draft.plannedAmount,
-                icon: draft.icon,
-                colorIdentifier: draft.colorIdentifier,
-                sortOrder: nextOrder
-            ))
-            SaveResultNoticeCenter.shared.show(.saved(String(format: AppStrings.text(.planningItemCreatedMessage), draft.name)))
+        let currency = draft.item?.currencyCode ?? (AppPreferences.selectedCurrencyCode.isEmpty ? "EUR" : AppPreferences.selectedCurrencyCode)
+        let value = MoneyV2Value(legacyDouble: draft.plannedAmount, currencyCode: currency, minorUnitScale: 2)
+        perform {
+            if let item = draft.item {
+                try service.updateItem(id: item.id, title: draft.name, targetAmountMinorUnits: value.minorUnits,
+                    operationID: UUID().uuidString, details: draft.details, icon: draft.icon, color: draft.colorIdentifier)
+            } else {
+                _ = try service.createItem(planningID: planning.id, title: draft.name, targetAmountMinorUnits: value.minorUnits,
+                    currencyCode: currency, details: draft.details, icon: draft.icon, color: draft.colorIdentifier)
+            }
+            let message = AppStrings.text(draft.item == nil ? .planningItemCreatedMessage : .planningItemUpdatedMessage)
+            SaveResultNoticeCenter.shared.show(.saved(String(format: message, draft.name)))
         }
-    }
-
-    private func deleteItem(_ item: PlanningItem) {
-        for movement in movements where movement.itemId == item.id {
-            deleteLinkedRealMovement(for: movement)
-            modelContext.delete(movement)
-        }
-        if let itemTypeId = item.itemTypeId,
-           let itemType = itemTypes.first(where: { $0.id == itemTypeId }) {
-            modelContext.delete(itemType)
-        }
-        modelContext.delete(item)
-    }
-
-    private func deletePlanning() {
-        for itemType in itemTypes {
-            modelContext.delete(itemType)
-        }
-        for item in items {
-            modelContext.delete(item)
-        }
-        for movement in movements {
-            deleteLinkedRealMovement(for: movement)
-            modelContext.delete(movement)
-        }
-        modelContext.delete(planning)
-        dismiss()
-    }
-
-    private func deleteLinkedRealMovement(for movement: PlanningMovement) {
-        if let id = movement.linkedAccountMovementID,
-           let linkedMovement = accountMovements.first(where: { $0.id == id }) {
-            modelContext.delete(linkedMovement)
-        }
-        if let id = movement.linkedSavingMovementID,
-           let linkedMovement = savingMovements.first(where: { $0.id == id }) {
-            modelContext.delete(linkedMovement)
-        }
-    }
-
-    private func ensureItemsForItemTypes() {
-        var nextOrder = (items.compactMap(\.sortOrder).max() ?? -1) + 1
-        for itemType in itemTypes where items.first(where: { $0.itemTypeId == itemType.id }) == nil {
-            modelContext.insert(PlanningItem(
-                planningId: planning.id,
-                itemTypeId: itemType.id,
-                name: itemType.name,
-                plannedAmount: 0,
-                icon: itemType.icon,
-                colorIdentifier: itemType.colorIdentifier,
-                sortOrder: nextOrder
-            ))
-            nextOrder += 1
-        }
-    }
-
-    private func normalizeItemSortOrderIfNeeded() {
-        guard !items.isEmpty else { return }
-        let hasMeaningfulOrder = items.contains { ($0.sortOrder ?? 0) != 0 }
-        guard !hasMeaningfulOrder else { return }
-
-        for (index, item) in items.enumerated() {
-            item.sortOrder = Double(index)
-        }
-    }
-
-    private func moveItem(sourceID: UUID, destinationID: UUID) {
-        var orderedItems = items
-        guard let sourceIndex = orderedItems.firstIndex(where: { $0.id == sourceID }),
-              let destinationIndex = orderedItems.firstIndex(where: { $0.id == destinationID }),
-              sourceIndex != destinationIndex
-        else { return }
-
-        let movedItem = orderedItems.remove(at: sourceIndex)
-        orderedItems.insert(movedItem, at: destinationIndex)
-
-        for (index, item) in orderedItems.enumerated() {
-            item.sortOrder = Double(index)
-        }
-    }
-
-    private func movementRequest(for item: PlanningItem) -> PlanningMovementEditorRequest {
-        PlanningMovementEditorRequest(
-            item: item,
-            planning: planning,
-            accounts: spendAccounts.sorted { $0.createdAt < $1.createdAt },
-            accountMovements: accountMovements,
-            savings: savingAccounts.sorted { $0.createdAt < $1.createdAt },
-            savingMovements: savingMovements
-        )
-    }
-
-    private func saveMovement(_ draft: PlanningMovementDraft) {
-        PlanningMovementWriter.save(
-            draft,
-            modelContext: modelContext,
-            spendAccounts: spendAccounts,
-            accountMovements: accountMovements,
-            savingAccounts: savingAccounts,
-            savingMovements: savingMovements
-        )
-        SaveResultNoticeCenter.shared.show(.saved(String(format: AppStrings.text(.planningMovementSavedMessage), draft.title)))
     }
 }
 
 private struct PlanningItemTypesSection: View {
-    let itemTypes: [PlanningItemType]
+    let itemTypes: [PlanningItemTypeV2]
     let onAdd: () -> Void
-    let onEdit: (PlanningItemType) -> Void
-    let onDelete: (PlanningItemType) -> Void
+    let onEdit: (PlanningItemTypeV2) -> Void
+    let onDelete: (PlanningItemTypeV2) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -902,8 +540,19 @@ private struct PlanningItemTypesSection: View {
     }
 }
 
-private struct PlanningDetailHeader: View {
-    let planning: Planning
+protocol PlanningHeaderData {
+    var name: String { get }
+    var planningType: PlanningType { get }
+    var planningStatus: PlanningStatus { get }
+    var totalBudget: Double { get }
+    var startDate: Date? { get }
+    var endDate: Date? { get }
+}
+
+extension ManagementV2PlanningRow: PlanningHeaderData {}
+
+struct PlanningDetailHeader<Plan: PlanningHeaderData>: View {
+    let planning: Plan
     let itemCount: Int
     let plannedAmount: Double
     let realAmount: Double
@@ -1003,15 +652,15 @@ private struct PlanningMetric: View {
 }
 
 private struct PlanningBudgetItemsSection: View {
-    let items: [PlanningItem]
-    let movements: [PlanningMovement]
+    let items: [PlanningItemDisplay]
+    let loadMore: (UUID) -> Void
     let onAddItem: () -> Void
-    let onEditItem: (PlanningItem) -> Void
-    let onDeleteItem: (PlanningItem) -> Void
+    let onEditItem: (PlanningItemDisplay) -> Void
+    let onDeleteItem: (PlanningItemDisplay) -> Void
     let onMoveItem: (UUID, UUID) -> Void
 
     @State private var expandedItemID: UUID?
-    @State private var draggingItem: PlanningItem?
+    @State private var draggingItem: PlanningItemDisplay?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -1042,11 +691,11 @@ private struct PlanningBudgetItemsSection: View {
                 .foregroundStyle(AppPalette.mutedText)
                 .fixedSize(horizontal: false, vertical: true)
             } else {
-                VStack(spacing: 12) {
+                LazyVStack(spacing: 12) {
                     ForEach(items) { item in
                         PlanningItemNavigationRow(
                             item: item,
-                            realAmount: item.realAmount(from: movements),
+                            realAmount: item.realAmount,
                             isExpanded: expandedItemID == item.id,
                             draggingItem: $draggingItem,
                             onToggle: {
@@ -1064,6 +713,7 @@ private struct PlanningBudgetItemsSection: View {
                                 onMoveItem(sourceID, destinationID)
                             }
                         )
+                        .onAppear { loadMore(item.id) }
                     }
                 }
             }
@@ -1074,10 +724,10 @@ private struct PlanningBudgetItemsSection: View {
 }
 
 private struct PlanningItemNavigationRow: View {
-    let item: PlanningItem
+    let item: PlanningItemDisplay
     let realAmount: Double
     let isExpanded: Bool
-    @Binding var draggingItem: PlanningItem?
+    @Binding var draggingItem: PlanningItemDisplay?
     let onToggle: () -> Void
     let onEdit: () -> Void
     let onDelete: () -> Void
@@ -1115,8 +765,8 @@ private struct PlanningItemNavigationRow: View {
 }
 
 private struct PlanningItemDropDelegate: DropDelegate {
-    let destinationItem: PlanningItem
-    @Binding var draggingItem: PlanningItem?
+    let destinationItem: PlanningItemDisplay
+    @Binding var draggingItem: PlanningItemDisplay?
     let onMove: (UUID, UUID) -> Void
 
     func dropEntered(info: DropInfo) {
@@ -1135,7 +785,7 @@ private struct PlanningItemDropDelegate: DropDelegate {
 }
 
 private struct PlanningItemActionTray: View {
-    let item: PlanningItem
+    let item: PlanningItemDisplay
     let onEdit: () -> Void
     let onDelete: () -> Void
 
@@ -1196,7 +846,7 @@ private struct PlanningIconActionButton: View {
 }
 
 private struct PlanningItemRow: View {
-    let item: PlanningItem
+    let item: PlanningItemDisplay
     let realAmount: Double
     let isExpanded: Bool
 
@@ -1261,7 +911,7 @@ private struct PlanningItemRow: View {
     }
 }
 
-private struct PlanningIndependenceNotice: View {
+struct PlanningIndependenceNotice: View {
     var body: some View {
         Label {
             Text(planningText(
@@ -1280,8 +930,13 @@ private struct PlanningIndependenceNotice: View {
     }
 }
 
+private extension PlanningItemTypeV2 {
+    var iconName: String { icon ?? "tag.fill" }
+    var tint: Color { PlanningPalette.color(for: colorIdentifier) }
+}
+
 private struct PlanningItemTypeRow: View {
-    let itemType: PlanningItemType
+    let itemType: PlanningItemTypeV2
     let onEdit: () -> Void
     let onDelete: () -> Void
 
@@ -1332,55 +987,32 @@ private struct PlanningItemTypeRow: View {
 
 struct PlanningItemDetailView: View {
     @Environment(\.modelContext) private var modelContext
-    @Environment(\.dismiss) private var dismiss
-    private let plannings: [Planning] = []
-    private let allItems: [PlanningItem] = []
-    private let allMovements: [PlanningMovement] = []
-    private let spendAccounts: [SpendAccount] = []
-    private let accountMovements: [AccountMovement] = []
-    private let savingAccounts: [SavingAccount] = []
-    private let savingMovements: [SavingMovement] = []
-
-    let item: PlanningItem
-
+    let item: PlanningItemDisplay
+    @State private var spendAccounts: [PlanningSourceDisplay] = []
+    @State private var savingAccounts: [PlanningSourceDisplay] = []
+    @State private var itemMovements: [PlanningMovementDisplay] = []
+    @State private var actual: Double?
+    @State private var budget: Double?
     @State private var movementEditorRequest: PlanningMovementEditorRequest?
     @State private var movementConfirmation: PlanningMovementConfirmation?
-    @State private var movementToDelete: PlanningMovement?
+    @State private var movementToDelete: PlanningMovementDisplay?
     @State private var showsDeleteMovementConfirmation = false
     @State private var isBudgetExpanded = false
     @State private var saveNotice: SaveResultNotice?
-
-    private var planning: Planning? {
-        plannings.first { $0.id == item.planningId }
-    }
-
-    private var otherItemsBudget: Double {
-        allItems
-            .filter { $0.planningId == item.planningId && $0.id != item.id }
-            .reduce(0) { $0 + $1.plannedAmount }
-    }
-
-    private var maximumItemBudget: Double {
-        max((planning?.totalBudget ?? item.plannedAmount) - otherItemsBudget, 0)
-    }
-
-    private var itemMovements: [PlanningMovement] {
-        allMovements
-            .filter { $0.itemId == item.id }
-            .sorted { $0.date == $1.date ? $0.title < $1.title : $0.date > $1.date }
-    }
-
-    private var realAmount: Double {
-        itemMovements.reduce(0) { $0 + abs($1.amount) }
-    }
+    private var service: PlanningServiceV2 { PlanningServiceV2(context: modelContext) }
+    private var planning: ManagementV2PlanningRow? { item.plan }
+    private var otherItemsBudget: Double { item.otherItemsBudget }
+    private var maximumItemBudget: Double { max(item.plan.totalBudget - otherItemsBudget, 0) }
+    private var realAmount: Double { actual ?? item.realAmount }
+    private var currentBudget: Double { budget ?? item.plannedAmount }
 
     private var remainingAmount: Double {
-        max(item.plannedAmount - realAmount, 0)
+        max(currentBudget - realAmount, 0)
     }
 
     private var progress: Double {
-        guard item.plannedAmount > 0 else { return 0 }
-        return min(realAmount / item.plannedAmount, 1)
+        guard currentBudget > 0 else { return 0 }
+        return min(realAmount / currentBudget, 1)
     }
 
     var body: some View {
@@ -1389,6 +1021,7 @@ struct PlanningItemDetailView: View {
                 PlanningItemDetailHeader(
                     item: item,
                     planning: planning,
+                    plannedAmount: currentBudget,
                     realAmount: realAmount,
                     remainingAmount: remainingAmount,
                     progress: progress
@@ -1397,6 +1030,8 @@ struct PlanningItemDetailView: View {
                 DisclosureGroup(isExpanded: $isBudgetExpanded) {
                     PlanningItemBudgetConfigurator(
                         item: item,
+                        plannedAmount: currentBudget,
+                        saveBudget: saveBudget,
                         maximumBudget: maximumItemBudget,
                         otherItemsBudget: otherItemsBudget,
                         planningBudget: planning?.totalBudget ?? 0
@@ -1410,7 +1045,7 @@ struct PlanningItemDetailView: View {
 
                         Spacer()
 
-                        Text(item.plannedAmount.currencyText)
+                        Text(currentBudget.currencyText)
                             .font(.headline.bold())
                             .foregroundStyle(AppPalette.mediumBlue)
                     }
@@ -1431,39 +1066,24 @@ struct PlanningItemDetailView: View {
                         .font(.subheadline)
                         .foregroundStyle(AppPalette.mutedText)
                     } else {
-                        VStack(spacing: 12) {
+                        LazyVStack(spacing: 12) {
                             ForEach(itemMovements) { movement in
                                 PlanningMovementRow(
                                     movement: movement,
                                     accountName: movement.linkedAccountID.flatMap { id in spendAccounts.first(where: { $0.id == id })?.displayName },
                                     savingName: movement.linkedSavingID.flatMap { id in savingAccounts.first(where: { $0.id == id })?.displayName },
                                     onEdit: {
-                                        movementEditorRequest = PlanningMovementEditorRequest(
-                                            item: item,
-                                            planning: planning,
-                                            movement: movement,
-                                            accounts: spendAccounts.sorted { $0.createdAt < $1.createdAt },
-                                            accountMovements: accountMovements,
-                                            savings: savingAccounts.sorted { $0.createdAt < $1.createdAt },
-                                            savingMovements: savingMovements
-                                        )
+                                        movementEditorRequest = request(movement)
                                     },
                                     onDelete: {
                                         movementToDelete = movement
                                         showsDeleteMovementConfirmation = true
                                     }
                                 )
+                                .onAppear { if movement.id == itemMovements.last?.id { loadPage() } }
                                 .contextMenu {
                                     Button {
-                                        movementEditorRequest = PlanningMovementEditorRequest(
-                                            item: item,
-                                            planning: planning,
-                                            movement: movement,
-                                            accounts: spendAccounts.sorted { $0.createdAt < $1.createdAt },
-                                            accountMovements: accountMovements,
-                                            savings: savingAccounts.sorted { $0.createdAt < $1.createdAt },
-                                            savingMovements: savingMovements
-                                        )
+                                        movementEditorRequest = request(movement)
                                     } label: {
                                         Label(planningText("Editar", "Edit"), systemImage: "pencil")
                                     }
@@ -1481,14 +1101,7 @@ struct PlanningItemDetailView: View {
                 }
 
                 Button {
-                    movementEditorRequest = PlanningMovementEditorRequest(
-                        item: item,
-                        planning: planning,
-                        accounts: spendAccounts.sorted { $0.createdAt < $1.createdAt },
-                        accountMovements: accountMovements,
-                        savings: savingAccounts.sorted { $0.createdAt < $1.createdAt },
-                        savingMovements: savingMovements
-                    )
+                    movementEditorRequest = request(nil)
                 } label: {
                     Label(planningText("Adicionar movimento", "Add movement"), systemImage: "plus.circle.fill")
                         .font(.headline)
@@ -1503,6 +1116,7 @@ struct PlanningItemDetailView: View {
         .background(AppPalette.appBackground)
         .navigationTitle(item.name)
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear { reload() }
         .sheet(item: $movementEditorRequest) { request in
             PlanningMovementEditorView(request: request) { draft in
                 let existingAlreadyAffectsSpendWise = draft.movement != nil && draft.movement?.affectMode != .planningOnly
@@ -1517,9 +1131,7 @@ struct PlanningItemDetailView: View {
             PlanningMovementConfirmationView(
                 confirmation: confirmation,
                 account: confirmation.draft.accountID.flatMap { id in spendAccounts.first { $0.id == id } },
-                saving: confirmation.draft.savingID.flatMap { id in savingAccounts.first { $0.id == id } },
-                accountMovements: accountMovements,
-                savingMovements: savingMovements
+                saving: confirmation.draft.savingID.flatMap { id in savingAccounts.first { $0.id == id } }
             ) {
                 saveMovement(confirmation.draft)
                 movementConfirmation = nil
@@ -1532,8 +1144,9 @@ struct PlanningItemDetailView: View {
             }
             Button(AppStrings.text(.delete), role: .destructive) {
                 if let movementToDelete {
-                    deleteLinkedRealMovement(for: movementToDelete)
-                    modelContext.delete(movementToDelete)
+                    perform {
+                        try service.deleteMovement(effectID: movementToDelete.id, operationID: UUID().uuidString)
+                    }
                 }
                 movementToDelete = nil
             }
@@ -1545,126 +1158,79 @@ struct PlanningItemDetailView: View {
         }
     }
 
-    private func deleteLinkedRealMovement(for movement: PlanningMovement) {
-        if let accountMovementID = movement.linkedAccountMovementID,
-           let accountMovement = accountMovements.first(where: { $0.id == accountMovementID }) {
-            modelContext.delete(accountMovement)
-        }
-        if let savingMovementID = movement.linkedSavingMovementID,
-           let savingMovement = savingMovements.first(where: { $0.id == savingMovementID }) {
-            modelContext.delete(savingMovement)
-        }
+    private func request(_ movement: PlanningMovementDisplay?) -> PlanningMovementEditorRequest {
+        PlanningMovementEditorRequest(item: item, planning: planning, movement: movement,
+            accounts: spendAccounts, savings: savingAccounts)
+    }
+
+    private func reload() {
+        do {
+            spendAccounts = try SpendAccountV2Repository(context: modelContext).allAccounts()
+                .filter { $0.currencyCode == item.currencyCode }.map { PlanningSourceDisplay($0) }
+            savingAccounts = try SavingAccountV2Repository(context: modelContext).allAccounts()
+                .filter { $0.currencyCode == item.currencyCode }.map { PlanningSourceDisplay($0) }
+            var query = movementQuery()
+            query.propertiesToFetch = [\.amountMinorUnits]
+            var total: Decimal = 0
+            try modelContext.enumerate(query, batchSize: 200) { row in
+                total += abs(MoneyV2Value(minorUnits: row.amountMinorUnits,
+                    currencyCode: item.currencyCode, minorUnitScale: 2).decimalValue)
+            }
+            actual = NSDecimalNumber(decimal: total).doubleValue
+            itemMovements = []
+            loadPage()
+        } catch { SaveResultNoticeCenter.shared.show(.failure(error.localizedDescription)) }
+    }
+
+    private func movementQuery() -> FetchDescriptor<PlanningMovementV2> {
+        let id = item.id
+        let plan = item.planningId
+        return FetchDescriptor<PlanningMovementV2>(
+            predicate: #Predicate { $0.planningItemID == id && $0.planningID == plan },
+            sortBy: [SortDescriptor(\.occurredAt, order: .reverse), SortDescriptor(\.title), SortDescriptor(\.effectID)])
+    }
+
+    private func loadPage() {
+        guard itemMovements.count.isMultiple(of: 200) else { return }
+        var query = movementQuery()
+        query.fetchLimit = 200
+        query.fetchOffset = itemMovements.count
+        do {
+            itemMovements += try modelContext.fetch(query).map { PlanningMovementDisplay($0) }
+        } catch { SaveResultNoticeCenter.shared.show(.failure(error.localizedDescription)) }
+    }
+
+    private func perform(_ action: () throws -> Void) {
+        do {
+            try action()
+            reload()
+            NotificationCenter.default.post(name: .planningDidChange, object: nil)
+        } catch { SaveResultNoticeCenter.shared.show(.failure(error.localizedDescription)) }
+    }
+
+    private func saveBudget(_ amount: Double) {
+        guard amount != currentBudget else { return }
+        let value = MoneyV2Value(legacyDouble: amount, currencyCode: item.currencyCode, minorUnitScale: 2)
+        do {
+            try service.updateItem(id: item.id, title: item.name, targetAmountMinorUnits: value.minorUnits,
+                operationID: UUID().uuidString)
+            budget = amount
+            NotificationCenter.default.post(name: .planningDidChange, object: nil)
+        } catch { SaveResultNoticeCenter.shared.show(.failure(error.localizedDescription)) }
     }
 
     private func saveMovement(_ draft: PlanningMovementDraft) {
-        let isNewMovement = draft.movement == nil
-        let movement = draft.movement ?? PlanningMovement(
-            planningId: item.planningId,
-            itemId: item.id,
-            date: draft.date,
-            title: draft.title,
-            amount: draft.amount,
-            note: draft.note,
-            affectModeRawValue: draft.affectMode.rawValue,
-            linkedAccountID: draft.accountID,
-            linkedSavingID: draft.savingID
-        )
-
-        let wasPlanningOnly = movement.affectMode == .planningOnly
-        movement.date = draft.date
-        movement.title = draft.title
-        movement.amount = draft.amount
-        movement.note = draft.note
-        let realMovementNote = planningMovementNote(for: draft)
-
-        if wasPlanningOnly {
-            movement.affectModeRawValue = draft.affectMode.rawValue
-            movement.linkedAccountID = draft.accountID
-            movement.linkedSavingID = draft.savingID
+        perform {
+            try service.saveMovement(draft, operationID: draft.id.uuidString)
+            SaveResultNoticeCenter.shared.show(.saved(String(format: AppStrings.text(.planningMovementSavedMessage), draft.title)))
         }
-
-        switch wasPlanningOnly ? draft.affectMode : movement.affectMode {
-        case .planningOnly:
-            break
-        case .account:
-            if (isNewMovement || wasPlanningOnly), let accountID = draft.accountID {
-                let realMovement = AccountMovement(
-                    accountID: accountID,
-                    date: draft.date,
-                    type: AccountMovementKind.expensePayment.rawValue,
-                    amount: -abs(draft.amount),
-                    note: realMovementNote
-                )
-                modelContext.insert(realMovement)
-                movement.linkedAccountMovementID = realMovement.id
-                createCurrentAccountEntry(
-                    for: draft,
-                    accountID: accountID,
-                    accountMovement: realMovement,
-                    modelContext: modelContext
-                )
-                insertAccountAudit(for: realMovement)
-            } else if let movementID = movement.linkedAccountMovementID,
-                      let realMovement = accountMovements.first(where: { $0.id == movementID }) {
-                realMovement.date = draft.date
-                realMovement.amount = -abs(draft.amount)
-                realMovement.note = realMovementNote
-            }
-        case .saving:
-            if (isNewMovement || wasPlanningOnly), let savingID = draft.savingID {
-                let realMovement = SavingMovement(
-                    savingID: savingID,
-                    date: draft.date,
-                    type: SavingMovementKind.withdrawal.rawValue,
-                    amount: abs(draft.amount),
-                    note: realMovementNote
-                )
-                modelContext.insert(realMovement)
-                movement.linkedSavingMovementID = realMovement.id
-                insertSavingAudit(for: realMovement)
-            } else if let movementID = movement.linkedSavingMovementID,
-                      let realMovement = savingMovements.first(where: { $0.id == movementID }) {
-                realMovement.date = draft.date
-                realMovement.amount = abs(draft.amount)
-                realMovement.note = realMovementNote
-            }
-        }
-
-        if isNewMovement {
-            modelContext.insert(movement)
-        }
-
-        SaveResultNoticeCenter.shared.show(.saved(String(format: AppStrings.text(.planningMovementSavedMessage), draft.title)))
-    }
-
-    private func insertAccountAudit(for movement: AccountMovement) {
-        let balanceAfter = spendAccounts.first { $0.id == movement.accountID }?.balance(with: accountMovements) ?? 0
-        modelContext.insert(AuditLogEntry(
-            action: AuditLogAction.accountBalanceAdjusted.rawValue,
-            title: movement.note,
-            details: planningText("Movimento de planeamento", "Planning movement"),
-            amount: movement.amount,
-            balanceAfter: balanceAfter + movement.amount,
-            accountID: movement.accountID
-        ))
-    }
-
-    private func insertSavingAudit(for movement: SavingMovement) {
-        let balanceAfter = savingAccounts.first { $0.id == movement.savingID }?.balance(with: savingMovements) ?? 0
-        modelContext.insert(AuditLogEntry(
-            action: AuditLogAction.savingMovementCreated.rawValue,
-            title: movement.note,
-            details: planningText("Movimento de planeamento", "Planning movement"),
-            amount: -abs(movement.amount),
-            balanceAfter: max(balanceAfter - abs(movement.amount), 0),
-            savingID: movement.savingID
-        ))
     }
 }
 
 private struct PlanningItemDetailHeader: View {
-    let item: PlanningItem
-    let planning: Planning?
+    let item: PlanningItemDisplay
+    let planning: ManagementV2PlanningRow?
+    let plannedAmount: Double
     let realAmount: Double
     let remainingAmount: Double
     let progress: Double
@@ -1693,7 +1259,7 @@ private struct PlanningItemDetailHeader: View {
             }
 
             HStack(spacing: 12) {
-                PlanningMetric(title: planningText("Planeado", "Planned"), value: item.plannedAmount.currencyText)
+                PlanningMetric(title: planningText("Planeado", "Planned"), value: plannedAmount.currencyText)
                 PlanningMetric(title: planningText("Movimentos Feitos", "Completed movements"), value: realAmount.currencyText)
                 PlanningMetric(title: planningText("Restante", "Remaining"), value: remainingAmount.currencyText)
             }
@@ -1715,7 +1281,9 @@ private struct PlanningItemDetailHeader: View {
 }
 
 private struct PlanningItemBudgetConfigurator: View {
-    let item: PlanningItem
+    let item: PlanningItemDisplay
+    let plannedAmount: Double
+    let saveBudget: (Double) -> Void
     let maximumBudget: Double
     let otherItemsBudget: Double
     let planningBudget: Double
@@ -1766,7 +1334,7 @@ private struct PlanningItemBudgetConfigurator: View {
                 Slider(value: $draftBudget, in: sliderRange, step: 1)
                     .tint(item.tint)
                     .onChange(of: draftBudget) { _, newValue in
-                        item.plannedAmount = min(max(newValue, 0), maximumBudget)
+                        saveBudget(min(max(newValue, 0), maximumBudget))
                     }
 
                 Button {
@@ -1799,9 +1367,9 @@ private struct PlanningItemBudgetConfigurator: View {
         .padding(18)
         .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 22))
         .onAppear {
-            draftBudget = min(max(item.plannedAmount, 0), maximumBudget)
+            draftBudget = min(max(plannedAmount, 0), maximumBudget)
         }
-        .onChange(of: item.plannedAmount) { _, newValue in
+        .onChange(of: plannedAmount) { _, newValue in
             draftBudget = min(max(newValue, 0), maximumBudget)
         }
     }
@@ -1809,12 +1377,11 @@ private struct PlanningItemBudgetConfigurator: View {
     private func adjustBudget(by delta: Double) {
         let adjusted = min(max(draftBudget + delta, 0), maximumBudget)
         draftBudget = adjusted
-        item.plannedAmount = adjusted
     }
 }
 
 private struct PlanningMovementRow: View {
-    let movement: PlanningMovement
+    let movement: PlanningMovementDisplay
     let accountName: String?
     let savingName: String?
     let onEdit: () -> Void
@@ -1903,22 +1470,19 @@ private struct PlanningMovementRow: View {
 
 struct PlanningItemEditorRequest: Identifiable {
     let id = UUID()
-    let planning: Planning
-    let itemTypes: [PlanningItemType]
-    let item: PlanningItem?
+    let planning: ManagementV2PlanningRow
+    let item: PlanningItemDisplay?
     let maximumBudget: Double
 
-    init(planning: Planning, itemTypes: [PlanningItemType], item: PlanningItem? = nil, maximumBudget: Double) {
+    init(planning: ManagementV2PlanningRow, item: PlanningItemDisplay? = nil, maximumBudget: Double) {
         self.planning = planning
-        self.itemTypes = itemTypes
         self.item = item
         self.maximumBudget = maximumBudget
     }
 }
 
 struct PlanningItemDraft {
-    let item: PlanningItem?
-    let itemType: PlanningItemType?
+    let item: PlanningItemDisplay?
     let name: String
     let details: String
     let plannedAmount: Double
@@ -2038,7 +1602,6 @@ struct PlanningItemEditorView: View {
                     Button(AppStrings.text(.save)) {
                         onSave(PlanningItemDraft(
                             item: request.item,
-                            itemType: nil,
                             name: name.trimmingCharacters(in: .whitespacesAndNewlines),
                             details: details.trimmingCharacters(in: .whitespacesAndNewlines),
                             plannedAmount: plannedAmount,
@@ -2166,37 +1729,32 @@ private struct PlanningTextInput: View {
 
 struct PlanningMovementEditorRequest: Identifiable {
     let id = UUID()
-    let item: PlanningItem
-    let planning: Planning?
-    let movement: PlanningMovement?
-    let accounts: [SpendAccount]
-    let accountMovements: [AccountMovement]
-    let savings: [SavingAccount]
-    let savingMovements: [SavingMovement]
+    let item: PlanningItemDisplay
+    let planning: ManagementV2PlanningRow?
+    let movement: PlanningMovementDisplay?
+    let accounts: [PlanningSourceDisplay]
+    let savings: [PlanningSourceDisplay]
 
     init(
-        item: PlanningItem,
-        planning: Planning?,
-        movement: PlanningMovement? = nil,
-        accounts: [SpendAccount],
-        accountMovements: [AccountMovement],
-        savings: [SavingAccount],
-        savingMovements: [SavingMovement]
+        item: PlanningItemDisplay,
+        planning: ManagementV2PlanningRow?,
+        movement: PlanningMovementDisplay? = nil,
+        accounts: [PlanningSourceDisplay],
+        savings: [PlanningSourceDisplay]
     ) {
         self.item = item
         self.planning = planning
         self.movement = movement
         self.accounts = accounts
-        self.accountMovements = accountMovements
         self.savings = savings
-        self.savingMovements = savingMovements
     }
 }
 
 struct PlanningMovementDraft {
-    let item: PlanningItem
-    let planning: Planning?
-    let movement: PlanningMovement?
+    let id = UUID()
+    let item: PlanningItemDisplay
+    let planning: ManagementV2PlanningRow?
+    let movement: PlanningMovementDisplay?
     let title: String
     let amount: Double
     let date: Date
@@ -2222,6 +1780,23 @@ struct PlanningMovementEditorView: View {
 
     private var locksSpendWiseAffectMode: Bool {
         request.movement?.affectMode != .planningOnly && request.movement != nil
+    }
+
+    private func save() {
+        guard canContinue else { return }
+        onContinue(PlanningMovementDraft(
+            item: request.item,
+            planning: request.planning,
+            movement: request.movement,
+            title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+            amount: amount,
+            date: date,
+            note: note.trimmingCharacters(in: .whitespacesAndNewlines),
+            affectMode: affectMode,
+            accountID: affectMode == .account ? selectedAccountID : nil,
+            savingID: affectMode == .saving ? selectedSavingID : nil
+        ))
+        dismiss()
     }
 
     private var canContinue: Bool {
@@ -2252,7 +1827,7 @@ struct PlanningMovementEditorView: View {
                     MoneyAmountPicker(
                         title: planningText("Valor", "Amount"),
                         amount: $amount,
-                        maximumAmount: 999_999
+                        maximumAmount: 999_999, canConfirm: canContinue, onConfirm: save
                     )
 
                     VStack(alignment: .leading, spacing: 12) {
@@ -2297,7 +1872,6 @@ struct PlanningMovementEditorView: View {
                         if affectMode == .account {
                             PlanningAccountSelection(
                                 accounts: locksSpendWiseAffectMode ? request.accounts.filter { $0.id == selectedAccountID } : request.accounts,
-                                movements: request.accountMovements,
                                 selectedAccountID: $selectedAccountID,
                                 isLocked: locksSpendWiseAffectMode
                             )
@@ -2306,7 +1880,6 @@ struct PlanningMovementEditorView: View {
                         if affectMode == .saving {
                             PlanningSavingSelection(
                                 savings: locksSpendWiseAffectMode ? request.savings.filter { $0.id == selectedSavingID } : request.savings,
-                                movements: request.savingMovements,
                                 selectedSavingID: $selectedSavingID,
                                 isLocked: locksSpendWiseAffectMode
                             )
@@ -2325,21 +1898,7 @@ struct PlanningMovementEditorView: View {
                     Button(AppStrings.text(.cancel)) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(affectMode == .planningOnly || locksSpendWiseAffectMode ? AppStrings.text(.save) : planningText("Continuar", "Continue")) {
-                        onContinue(PlanningMovementDraft(
-                            item: request.item,
-                            planning: request.planning,
-                            movement: request.movement,
-                            title: title.trimmingCharacters(in: .whitespacesAndNewlines),
-                            amount: amount,
-                            date: date,
-                            note: note.trimmingCharacters(in: .whitespacesAndNewlines),
-                            affectMode: affectMode,
-                            accountID: affectMode == .account ? selectedAccountID : nil,
-                            savingID: affectMode == .saving ? selectedSavingID : nil
-                        ))
-                        dismiss()
-                    }
+                    Button(AppStrings.text(.save), action: save)
                     .disabled(!canContinue)
                 }
             }
@@ -2348,8 +1907,8 @@ struct PlanningMovementEditorView: View {
 }
 
 private struct PlanningMovementContextCard: View {
-    let item: PlanningItem
-    let planning: Planning?
+    let item: PlanningItemDisplay
+    let planning: ManagementV2PlanningRow?
 
     var body: some View {
         HStack(spacing: 14) {
@@ -2412,8 +1971,7 @@ private struct PlanningAffectModeRow: View {
 }
 
 private struct PlanningAccountSelection: View {
-    let accounts: [SpendAccount]
-    let movements: [AccountMovement]
+    let accounts: [PlanningSourceDisplay]
     @Binding var selectedAccountID: UUID?
     var isLocked = false
 
@@ -2428,8 +1986,9 @@ private struct PlanningAccountSelection: View {
                     ForEach(accounts) { account in
                         PlanningSelectableCard(
                             title: account.displayName,
-                            subtitle: account.balance(with: movements).currencyText,
+                            subtitle: account.balance.currencyText,
                             icon: account.iconName,
+                            brand: account.brand,
                             tint: account.tint,
                             isSelected: selectedAccountID == account.id,
                             isLocked: isLocked
@@ -2446,8 +2005,7 @@ private struct PlanningAccountSelection: View {
 }
 
 private struct PlanningSavingSelection: View {
-    let savings: [SavingAccount]
-    let movements: [SavingMovement]
+    let savings: [PlanningSourceDisplay]
     @Binding var selectedSavingID: UUID?
     var isLocked = false
 
@@ -2462,8 +2020,8 @@ private struct PlanningSavingSelection: View {
                     ForEach(savings) { saving in
                         PlanningSelectableCard(
                             title: saving.displayName,
-                            subtitle: saving.balance(with: movements).currencyText,
-                            icon: saving.purposeIconName,
+                            subtitle: saving.balance.currencyText,
+                            icon: saving.iconName,
                             tint: AppPalette.savings,
                             isSelected: selectedSavingID == saving.id,
                             isLocked: isLocked
@@ -2483,6 +2041,7 @@ private struct PlanningSelectableCard: View {
     let title: String
     let subtitle: String
     let icon: String
+    var brand: AccountBrand? = nil
     let tint: Color
     let isSelected: Bool
     var isLocked = false
@@ -2491,11 +2050,16 @@ private struct PlanningSelectableCard: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                Image(systemName: icon)
-                    .font(.headline.bold())
-                    .foregroundStyle(tint)
-                    .frame(width: 42, height: 42)
-                    .background(tint.opacity(0.12), in: Circle())
+                if let brand, brand.domain != nil || brand.url != nil {
+                    TransactionBrandIconView(brandIconURL: brand.url, brandDomain: brand.domain,
+                        fallbackSystemName: icon, color: tint, background: tint.opacity(0.12), size: 42)
+                } else {
+                    Image(systemName: icon)
+                        .font(.headline.bold())
+                        .foregroundStyle(tint)
+                        .frame(width: 42, height: 42)
+                        .background(tint.opacity(0.12), in: Circle())
+                }
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title)
@@ -2525,18 +2089,16 @@ private struct PlanningSelectableCard: View {
 struct PlanningMovementConfirmation: Identifiable {
     let id = UUID()
     let draft: PlanningMovementDraft
-    let item: PlanningItem
-    let planning: Planning?
+    let item: PlanningItemDisplay
+    let planning: ManagementV2PlanningRow?
 }
 
 struct PlanningMovementConfirmationView: View {
     @Environment(\.dismiss) private var dismiss
 
     let confirmation: PlanningMovementConfirmation
-    let account: SpendAccount?
-    let saving: SavingAccount?
-    let accountMovements: [AccountMovement]
-    let savingMovements: [SavingMovement]
+    let account: PlanningSourceDisplay?
+    let saving: PlanningSourceDisplay?
     let onConfirm: () -> Void
 
     private var targetName: String {
@@ -2581,7 +2143,7 @@ struct PlanningMovementConfirmationView: View {
                             )
 
                             if let account {
-                                let before = account.balance(with: accountMovements)
+                                let before = account.balance
                                 PlanningBalancePreview(
                                     title: planningText("Saldo da conta", "Account balance"),
                                     before: before,
@@ -2601,7 +2163,7 @@ struct PlanningMovementConfirmationView: View {
                             )
 
                             if let saving {
-                                let before = saving.balance(with: savingMovements)
+                                let before = saving.balance
                                 PlanningBalancePreview(
                                     title: planningText("Saldo da poupança", "Saving balance"),
                                     before: before,
@@ -2739,98 +2301,16 @@ private struct PlanningBalancePreview: View {
     }
 }
 
-enum PlanningMovementWriter {
-    static func save(
-        _ draft: PlanningMovementDraft,
-        modelContext: ModelContext,
-        spendAccounts: [SpendAccount],
-        accountMovements: [AccountMovement],
-        savingAccounts: [SavingAccount],
-        savingMovements: [SavingMovement]
-    ) {
-        let movement = PlanningMovement(
-            planningId: draft.item.planningId,
-            itemId: draft.item.id,
-            date: draft.date,
-            title: draft.title,
-            amount: draft.amount,
-            note: draft.note,
-            affectModeRawValue: draft.affectMode.rawValue,
-            linkedAccountID: draft.accountID,
-            linkedSavingID: draft.savingID
-        )
-        let realMovementNote = planningMovementNote(for: draft)
-
-        switch draft.affectMode {
-        case .planningOnly:
-            break
-        case .account:
-            if let accountID = draft.accountID {
-                let realMovement = AccountMovement(
-                    accountID: accountID,
-                    date: draft.date,
-                    type: AccountMovementKind.expensePayment.rawValue,
-                    amount: -abs(draft.amount),
-                    note: realMovementNote
-                )
-                modelContext.insert(realMovement)
-                movement.linkedAccountMovementID = realMovement.id
-                createCurrentAccountEntry(
-                    for: draft,
-                    accountID: accountID,
-                    accountMovement: realMovement,
-                    modelContext: modelContext
-                )
-
-                let balanceBefore = spendAccounts.first { $0.id == accountID }?.balance(with: accountMovements) ?? 0
-                modelContext.insert(AuditLogEntry(
-                    action: AuditLogAction.accountBalanceAdjusted.rawValue,
-                    title: draft.title,
-                    details: planningText("Movimento de planeamento", "Planning movement"),
-                    amount: -abs(draft.amount),
-                    balanceAfter: balanceBefore - abs(draft.amount),
-                    accountID: accountID
-                ))
-            }
-        case .saving:
-            if let savingID = draft.savingID {
-                let realMovement = SavingMovement(
-                    savingID: savingID,
-                    date: draft.date,
-                    type: SavingMovementKind.withdrawal.rawValue,
-                    amount: abs(draft.amount),
-                    note: realMovementNote
-                )
-                modelContext.insert(realMovement)
-                movement.linkedSavingMovementID = realMovement.id
-
-                let balanceBefore = savingAccounts.first { $0.id == savingID }?.balance(with: savingMovements) ?? 0
-                modelContext.insert(AuditLogEntry(
-                    action: AuditLogAction.savingMovementCreated.rawValue,
-                    title: draft.title,
-                    details: planningText("Movimento de planeamento", "Planning movement"),
-                    amount: -abs(draft.amount),
-                    balanceAfter: max(balanceBefore - abs(draft.amount), 0),
-                    savingID: savingID
-                ))
-            }
-        }
-
-        modelContext.insert(movement)
-    }
-}
-
 struct PlanningEditorRequest: Identifiable {
     let id = UUID()
-    let planning: Planning?
+    let row: ManagementV2PlanningRow?
 
-    init(planning: Planning? = nil) {
-        self.planning = planning
+    init(row: ManagementV2PlanningRow? = nil) {
+        self.row = row
     }
 }
 
 struct PlanningDraft {
-    let planning: Planning?
     let name: String
     let type: PlanningType
     let totalBudget: Double
@@ -2855,7 +2335,7 @@ struct PlanningEditorView: View {
     @State private var status: PlanningStatus
 
     private var isEditing: Bool {
-        request.planning != nil
+        request.row != nil
     }
 
     private var canSave: Bool {
@@ -2865,18 +2345,19 @@ struct PlanningEditorView: View {
     init(request: PlanningEditorRequest, onSave: @escaping (PlanningDraft) -> Void) {
         self.request = request
         self.onSave = onSave
-        let planning = request.planning
-        let initialType = planning?.planningType ?? .travel
-        let initialStartDate = planning?.startDate ?? Date()
-        let initialEndDate = planning?.endDate ?? initialStartDate
-        _name = State(initialValue: planning?.name ?? "")
+        let initialType = request.row?.type ?? .travel
+        let start = request.row?.startDate
+        let end = request.row?.endDate
+        let initialStartDate = start ?? Date()
+        let initialEndDate = end ?? initialStartDate
+        _name = State(initialValue: request.row?.name ?? "")
         _type = State(initialValue: initialType)
-        _totalBudget = State(initialValue: planning?.totalBudget ?? 0)
-        _hasStartDate = State(initialValue: planning?.startDate != nil)
+        _totalBudget = State(initialValue: request.row?.totalBudget ?? 0)
+        _hasStartDate = State(initialValue: start != nil)
         _startDate = State(initialValue: initialStartDate)
-        _hasEndDate = State(initialValue: planning?.endDate != nil)
+        _hasEndDate = State(initialValue: end != nil)
         _endDate = State(initialValue: initialEndDate)
-        _status = State(initialValue: planning?.planningStatus ?? .active)
+        _status = State(initialValue: request.row?.planningStatus ?? .active)
     }
 
     var body: some View {
@@ -2933,7 +2414,7 @@ struct PlanningEditorView: View {
                     MoneyAmountPicker(
                         title: planningText("Orçamento total", "Total budget"),
                         amount: $totalBudget,
-                        maximumAmount: 999_999
+                        maximumAmount: 999_999, canConfirm: canSave, onConfirm: save
                     )
 
                     VStack(alignment: .leading, spacing: 12) {
@@ -3003,7 +2484,6 @@ struct PlanningEditorView: View {
 
     private func save() {
         onSave(PlanningDraft(
-            planning: request.planning,
             name: name.trimmingCharacters(in: .whitespacesAndNewlines),
             type: type,
             totalBudget: totalBudget,
@@ -3017,15 +2497,15 @@ struct PlanningEditorView: View {
 
 struct PlanningItemTypeEditorRequest: Identifiable {
     let id = UUID()
-    let itemType: PlanningItemType?
+    let itemType: PlanningItemTypeV2?
 
-    init(itemType: PlanningItemType? = nil) {
+    init(itemType: PlanningItemTypeV2? = nil) {
         self.itemType = itemType
     }
 }
 
 struct PlanningItemTypeDraft {
-    let itemType: PlanningItemType?
+    let itemType: PlanningItemTypeV2?
     let name: String
     let icon: String
     let colorIdentifier: String
@@ -3166,7 +2646,7 @@ private extension PlanningStatus {
     }
 }
 
-private extension Planning {
+private extension PlanningHeaderData {
     var dateDescription: String? {
         switch (startDate, endDate) {
         case (.some(let start), .some(let end)):

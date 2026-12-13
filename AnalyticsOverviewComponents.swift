@@ -11,7 +11,6 @@ struct AnalyticsOverviewSection<SummaryContent: View>: View {
     let onCurrentAccount: () -> Void
     let onSavings: () -> Void
     let onCredits: () -> Void
-    let onSavingsCredits: () -> Void
     let onHistory: () -> Void
     let summaryContent: SummaryContent
 
@@ -26,7 +25,6 @@ struct AnalyticsOverviewSection<SummaryContent: View>: View {
         onCurrentAccount: @escaping () -> Void,
         onSavings: @escaping () -> Void,
         onCredits: @escaping () -> Void,
-        onSavingsCredits: @escaping () -> Void,
         onHistory: @escaping () -> Void,
         @ViewBuilder summaryContent: () -> SummaryContent
     ) {
@@ -40,7 +38,6 @@ struct AnalyticsOverviewSection<SummaryContent: View>: View {
         self.onCurrentAccount = onCurrentAccount
         self.onSavings = onSavings
         self.onCredits = onCredits
-        self.onSavingsCredits = onSavingsCredits
         self.onHistory = onHistory
         self.summaryContent = summaryContent()
     }
@@ -64,10 +61,7 @@ struct AnalyticsOverviewSection<SummaryContent: View>: View {
                 onCredits: onCredits
             )
 
-            AnalyticsQuickSummarySection(
-                onSeeAll: onSavingsCredits,
-                content: { summaryContent }
-            )
+            summaryContent
 
             AnalyticsHistoryAccessCard(action: onHistory)
         }
@@ -99,7 +93,7 @@ private struct AnalyticsOverviewMetrics: View {
             AnalyticsOverviewMetricRow(
                 icon: "leaf.fill",
                 title: SavingsStrings.text(.settingsTitle),
-                subtitle: AppStrings.text(.totalSavedSummary),
+                subtitle: AppStrings.text(.annualSimulationSavingsTitle),
                 value: savingsTotal.currencyText,
                 tint: AppPalette.savings,
                 usesWideLayout: usesWideLayout,
@@ -109,7 +103,7 @@ private struct AnalyticsOverviewMetrics: View {
             AnalyticsOverviewMetricRow(
                 icon: "creditcard",
                 title: CreditStrings.text(.settingsTitle),
-                subtitle: AppStrings.text(.totalDebtSummary),
+                subtitle: AppStrings.text(.annualSimulationCreditTitle),
                 value: (-creditDebtTotal).currencyText,
                 tint: AppPalette.primary,
                 usesWideLayout: usesWideLayout,
@@ -255,7 +249,10 @@ struct AnalyticsOverviewMetricRow: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.82)
 
-                Text(subtitle)
+                HStack(spacing: 4) {
+                    Text(subtitle)
+                    if icon != "list.bullet.rectangle" { Image(systemName: "chevron.right.circle.fill") }
+                }
                     .font(.subheadline)
                     .foregroundStyle(AppPalette.mutedText)
                     .lineLimit(1)
@@ -297,7 +294,10 @@ struct AnalyticsOverviewMetricRow: View {
                         .layoutPriority(1)
                 }
 
-                Text(subtitle)
+                HStack(spacing: 4) {
+                    Text(subtitle)
+                    if icon != "list.bullet.rectangle" { Image(systemName: "chevron.right.circle.fill") }
+                }
                     .font(.caption)
                     .foregroundStyle(AppPalette.mutedText)
                     .lineLimit(1)
@@ -319,48 +319,6 @@ struct AnalyticsOverviewMetricRow: View {
 private func overviewPercentageText(_ amount: Double, total: Double) -> String {
     guard total > 0 else { return "0%" }
     return (amount / total).formatted(.percent.precision(.fractionLength(0)))
-}
-
-struct AnalyticsQuickSummarySection<Content: View>: View {
-    let onSeeAll: () -> Void
-    @ViewBuilder let content: Content
-
-    init(
-        onSeeAll: @escaping () -> Void,
-        @ViewBuilder content: () -> Content
-    ) {
-        self.onSeeAll = onSeeAll
-        self.content = content()
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(AppStrings.text(.quickSummary))
-                    .font(.title3.bold())
-                    .foregroundStyle(AppPalette.background)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.72)
-
-                Spacer()
-
-                Button(action: onSeeAll) {
-                    HStack(spacing: 4) {
-                        Text(AppStrings.text(.seeAll))
-                        Image(systemName: "chevron.right")
-                    }
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(AppPalette.background)
-                    .lineLimit(1)
-                }
-                .buttonStyle(.plain)
-                .layoutPriority(1)
-            }
-
-            content
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
 }
 
 struct AnalyticsHistoryAccessCard: View {

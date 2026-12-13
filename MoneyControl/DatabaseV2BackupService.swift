@@ -16,11 +16,6 @@ struct SpendWiseV2BackupRecord: Codable, Sendable {
     let fields: [String: String]
 }
 
-enum SpendWiseBackupKind: Sendable, Equatable {
-    case v1Legacy
-    case v2
-}
-
 @MainActor
 final class SpendWiseV2BackupService {
     private let context: ModelContext
@@ -44,7 +39,7 @@ final class SpendWiseV2BackupService {
             record("summary", ["periodKey": "\($0.periodKey)", "id": $0.id.uuidString, "periodID": $0.periodID.uuidString, "opening": "\($0.openingBalanceMinorUnits)", "projectedIncome": "\($0.projectedIncomeMinorUnits)", "receivedIncome": "\($0.receivedIncomeMinorUnits)", "projectedExpenses": "\($0.projectedExpensesMinorUnits)", "paidExpenses": "\($0.paidExpensesMinorUnits)", "unpaidExpenses": "\($0.unpaidExpensesMinorUnits)", "needs": "\($0.needsMinorUnits)", "wants": "\($0.wantsMinorUnits)", "savingsDebt": "\($0.savingsAndDebtMinorUnits)", "projectedClosing": "\($0.projectedClosingBalanceMinorUnits)", "actualClosing": $0.actualClosingBalanceMinorUnits.map(String.init) ?? "", "version": "\($0.calculationVersion)", "dirty": "\($0.isDirty)", "updatedAt": date($0.lastUpdatedAt)])
         }
         records += try context.fetch(FetchDescriptor<SpendAccountV2>()).map {
-            record("spendAccount", ["icon": $0.iconName, "color": $0.colorName, "primary": String($0.isPrimary), "id": $0.id.uuidString, "name": $0.name, "currency": $0.currencyCode, "scale": "\($0.minorUnitScale)", "initial": "\($0.initialBalanceMinorUnits)", "current": "\($0.currentBalanceMinorUnits)", "version": "\($0.balanceVersion)", "updatedAt": date($0.balanceUpdatedAt)])
+            record("spendAccount", ["brandName": $0.customIconBrandName ?? "", "brandDomain": $0.customIconBrandDomain ?? "", "brandURL": $0.customIconURL ?? "", "icon": $0.iconName, "color": $0.colorName, "primary": String($0.isPrimary), "id": $0.id.uuidString, "name": $0.name, "currency": $0.currencyCode, "scale": "\($0.minorUnitScale)", "initial": "\($0.initialBalanceMinorUnits)", "current": "\($0.currentBalanceMinorUnits)", "version": "\($0.balanceVersion)", "updatedAt": date($0.balanceUpdatedAt)])
         }
         records += try context.fetch(FetchDescriptor<AccountMovementV2>()).map {
             record("accountMovement", ["note": $0.note ?? "", "effectID": $0.effectID, "operationID": $0.operationID, "role": $0.effectRole, "accountID": $0.accountID.uuidString, "relatedAccountID": $0.relatedAccountID?.uuidString ?? "", "transactionID": $0.transactionID?.uuidString ?? "", "amount": "\($0.amountMinorUnits)", "currency": $0.currencyCode, "date": date($0.occurredAt), "kind": $0.kind, "createdAt": date($0.createdAt)])
@@ -56,7 +51,7 @@ final class SpendWiseV2BackupService {
             record("savingAccount", ["details": $0.details ?? "", "target": $0.targetAmountMinorUnits.map(String.init) ?? "", "status": $0.status, "id": $0.id.uuidString, "name": $0.name, "currency": $0.currencyCode, "current": "\($0.currentBalanceMinorUnits)", "version": "\($0.balanceVersion)", "updatedAt": date($0.balanceUpdatedAt)])
         }
         records += try context.fetch(FetchDescriptor<CreditMovementV2>()).map {
-            record("creditMovement", ["note": $0.note ?? "", "effectID": $0.effectID, "operationID": $0.operationID, "accountID": $0.creditAccountID.uuidString, "amount": "\($0.amountMinorUnits)", "currency": $0.currencyCode, "kind": $0.kind, "date": date($0.occurredAt)])
+            record("creditMovement", ["expenseName": $0.expenseName ?? "", "expenseCategory": $0.expenseCategory ?? "", "note": $0.note ?? "", "effectID": $0.effectID, "operationID": $0.operationID, "accountID": $0.creditAccountID.uuidString, "amount": "\($0.amountMinorUnits)", "currency": $0.currencyCode, "kind": $0.kind, "date": date($0.occurredAt)])
         }
         records += try context.fetch(FetchDescriptor<SavingMovementV2>()).map {
             record("savingMovement", ["note": $0.note ?? "", "effectID": $0.effectID, "operationID": $0.operationID, "accountID": $0.savingAccountID.uuidString, "amount": "\($0.amountMinorUnits)", "currency": $0.currencyCode, "kind": $0.kind, "date": date($0.occurredAt)])
@@ -102,46 +97,31 @@ final class SpendWiseV2BackupService {
         return try encoder.encode(encrypted)
     }
 
-    func detectBackupKind(_ data: Data) throws -> SpendWiseBackupKind {
+    private func decodeEnvelope(_ data: Data) throws -> SpendWiseV2BackupEnvelope {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-
-        if let envelope = try? decoder.decode(SpendWiseV2BackupEnvelope.self, from: data) {
-            guard envelope.format == SpendWiseV2BackupEnvelope.formatIdentifier,
-                  envelope.version == SpendWiseV2BackupEnvelope.currentVersion
-            else {
-                throw SpendWiseV2BackupError.invalidFormat
-            }
-            return .v2
+        guard let envelope = try? decoder.decode(SpendWiseV2BackupEnvelope.self, from: data),
+              envelope.format == SpendWiseV2BackupEnvelope.formatIdentifier,
+              envelope.version == SpendWiseV2BackupEnvelope.currentVersion else {
+            throw SpendWiseV2BackupError.invalidFormat
         }
+        return envelope
+    }
 
-        if let backup = try? decoder.decode(SpendWiseBackup.self, from: data) {
-            try backup.validateFormat()
-            return .v1Legacy
-        }
-
-        throw SpendWiseV2BackupError.invalidFormat
+    func validateBackup(_ data: Data) throws {
+        try validateRecords(decodeEnvelope(data).records)
     }
 
     func importData(_ data: Data) throws {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-
+        let envelope = try decodeEnvelope(data)
+        try validateRecords(envelope.records)
         do {
-            switch try detectBackupKind(data) {
-            case .v2:
-                let envelope = try decoder.decode(SpendWiseV2BackupEnvelope.self, from: data)
-                try validateRecords(envelope.records)
-                try deleteAll()
-                for item in envelope.records {
-                    try importRecord(item)
-                }
-                try reconcileNativeLedger()
-                try finishRestore()
-            case .v1Legacy:
-                let legacy = try decoder.decode(SpendWiseBackup.self, from: data)
-                try importLegacyData(legacy)
+            try deleteAll()
+            for item in envelope.records {
+                try importRecord(item)
             }
+            try reconcileNativeLedger()
+            try finishRestore()
         } catch {
             context.rollback()
             throw error
@@ -193,6 +173,13 @@ final class SpendWiseV2BackupService {
         ))
         let byHistory = Dictionary(grouping: history, by: \.transactionID)
         let byTransaction = Dictionary(grouping: movements, by: \.transactionID)
+        var historyIDs = Set(history.map(\.id))
+        var auditHistoryIDs: [String: UUID] = [:]
+        for event in try context.fetch(FetchDescriptor<AuditLogEntryV2>(
+            predicate: #Predicate { $0.paymentHistoryID != nil }
+        )) {
+            auditHistoryIDs[event.eventIdentity] = event.paymentHistoryID
+        }
         for row in try context.fetch(FetchDescriptor<MonthlyTransactionV2>()) where !row.isExcluded && !row.isCancelled {
             let entries = byHistory[row.id] ?? []
             let historyAmount = entries.reduce(Int64.zero) { $0 + $1.amountMinorUnits }
@@ -202,6 +189,26 @@ final class SpendWiseV2BackupService {
             let paidFlag = row.status == "paid" || row.status == "received"
             let amount = min(row.scheduledAmountMinorUnits, evidence == 0 && paidFlag ? row.scheduledAmountMinorUnits : evidence)
             var missing = amount - posted
+            // A movement already affected the balance. Recover only the missing history
+            // so that reversing the latest payment targets its original effect.
+            if posted > historyAmount {
+                let knownEffects = Set(entries.map(\.effectID))
+                var uncovered = posted - historyAmount
+                for movement in byTransaction[row.id] ?? [] where !knownEffects.contains(movement.effectID) {
+                    let units = sign * movement.amountMinorUnits
+                    guard units > 0, units <= uncovered else { continue }
+                    let entry = PaymentHistoryEntryV2(transactionID: row.id, periodKey: row.periodKey,
+                        amountMinorUnits: units, currencyCode: movement.currencyCode, paidAt: movement.occurredAt,
+                        note: movement.note, accountID: movement.accountID, operationID: movement.operationID,
+                        effectID: movement.effectID, now: movement.createdAt)
+                    if let id = auditHistoryIDs["payment::\(movement.effectID)"] {
+                        guard historyIDs.insert(id).inserted else { throw SpendWiseV2BackupError.invalidFormat }
+                        entry.id = id
+                    }
+                    context.insert(entry)
+                    uncovered -= units
+                }
+            }
 
             func recover(_ units: Int64, effect: String, operation: String, accountID: UUID?, date: Date, note: String?) throws -> UUID {
                 let account = accountID.flatMap { accountByID[$0] } ?? accounts.first { $0.isPrimary && $0.currencyCode == row.currencyCode }
@@ -273,6 +280,9 @@ final class SpendWiseV2BackupService {
             context.insert(transaction)
         case "spendAccount":
             let account = SpendAccountV2(name: f["name"] ?? "", currencyCode: f["currency"] ?? "EUR", minorUnitScale: int(f, "scale"), iconName: f["icon"] ?? "wallet.pass", colorName: f["color"] ?? "blue", initialBalanceMinorUnits: int64(f, "initial"), isPrimary: bool(f, "primary"), now: date(f, "updatedAt"))
+            account.customIconBrandName = emptyNil(f["brandName"])
+            account.customIconBrandDomain = emptyNil(f["brandDomain"])
+            account.customIconURL = emptyNil(f["brandURL"])
             account.id = uuid(f, "id")
             account.currentBalanceMinorUnits = int64(f, "current")
             account.balanceVersion = int(f, "version")
@@ -315,7 +325,10 @@ final class SpendWiseV2BackupService {
         case "accountMovement":
             context.insert(AccountMovementV2(effectID: f["effectID"] ?? "", operationID: f["operationID"] ?? "", effectRole: f["role"] ?? "", accountID: uuid(f, "accountID"), relatedAccountID: optionalUUID(f, "relatedAccountID"), transactionID: optionalUUID(f, "transactionID"), amountMinorUnits: int64(f, "amount"), currencyCode: f["currency"] ?? "EUR", occurredAt: date(f, "date"), kind: f["kind"] ?? "movement", note: emptyNil(f["note"]), createdAt: date(f, "createdAt")))
         case "creditMovement":
-            context.insert(CreditMovementV2(effectID: f["effectID"] ?? "", operationID: f["operationID"] ?? "", creditAccountID: uuid(f, "accountID"), amountMinorUnits: int64(f, "amount"), currencyCode: f["currency"] ?? "EUR", kind: f["kind"] ?? "movement", note: emptyNil(f["note"]), occurredAt: date(f, "date")))
+            let movement = CreditMovementV2(effectID: f["effectID"] ?? "", operationID: f["operationID"] ?? "", creditAccountID: uuid(f, "accountID"), amountMinorUnits: int64(f, "amount"), currencyCode: f["currency"] ?? "EUR", kind: f["kind"] ?? "movement", note: emptyNil(f["note"]), occurredAt: date(f, "date"))
+            movement.expenseName = emptyNil(f["expenseName"])
+            movement.expenseCategory = emptyNil(f["expenseCategory"])
+            context.insert(movement)
         case "savingMovement":
             context.insert(SavingMovementV2(effectID: f["effectID"] ?? "", operationID: f["operationID"] ?? "", savingAccountID: uuid(f, "accountID"), amountMinorUnits: int64(f, "amount"), currencyCode: f["currency"] ?? "EUR", kind: f["kind"] ?? "movement", note: emptyNil(f["note"]), occurredAt: date(f, "date")))
         case "planningMovement":
@@ -352,416 +365,6 @@ final class SpendWiseV2BackupService {
         }
     }
 
-    func importLegacyData(_ source: SpendWiseBackup) throws {
-        try source.validateFormat()
-        try source.validateIntegrity()
-        try deleteAll()
-
-        let calendar = Calendar.autoupdatingCurrent
-        let migration = DatabaseV2MigrationService(calendar: calendar, currencyCode: "EUR", minorUnitScale: 2)
-
-        var accounts: [UUID: SpendAccountV2] = [:]
-        for account in source.spendAccounts {
-            let model = SpendAccountV2(
-                name: account.name,
-                currencyCode: "EUR",
-                minorUnitScale: 2,
-                iconName: account.iconName,
-                colorName: account.colorName,
-                initialBalanceMinorUnits: MoneyV2Value(legacyDouble: account.initialBalance, currencyCode: "EUR", minorUnitScale: 2).minorUnits,
-                isPrimary: account.isPrimary,
-                now: account.createdAt
-            )
-            model.id = account.id
-            accounts[account.id] = model
-            context.insert(model)
-        }
-
-        var paused: [(series: RecurringTransactionV2, originalEnd: Date?)] = []
-        for legacy in source.transactions {
-            let snapshot = LegacyTransactionSnapshot(
-                id: legacy.id,
-                title: legacy.title,
-                monthStart: legacy.monthStart,
-                day: legacy.day,
-                amount: legacy.amount,
-                kind: legacy.kind,
-                repeatsEveryMonth: legacy.repeatsEveryMonth,
-                recurrenceType: legacy.recurrenceType,
-                recurrenceMonth: legacy.recurrenceMonth,
-                recurrenceEndMonthStart: legacy.recurrenceEndMonthStart,
-                recurrenceDisabledFromMonthStart: legacy.recurrenceDisabledFromMonthStart,
-                accountID: legacy.accountID,
-                expenseCategory: legacy.expenseCategory,
-                budgetMonthStart: legacy.budgetMonthStart
-            )
-            let original = legacy.model
-            let recurring = migration.recurringDraft(from: snapshot)
-            let occurrenceToken = recurring.map {
-                migration.occurrenceToken(
-                    from: snapshot,
-                    frequency: $0.frequency,
-                    periodKey: V2PeriodKey(date: legacy.monthStart, calendar: calendar).rawValue
-                )
-            } ?? "one-off"
-            let draft = migration.transactionDraft(from: snapshot, occurrenceToken: occurrenceToken)
-            let period = try periodOrCreate(periodKey: draft.periodKey, calendar: calendar)
-            let transaction = MonthlyTransactionV2(
-                occurrenceIdentity: draft.occurrenceIdentity,
-                periodID: period.id,
-                periodKey: draft.periodKey,
-                recurringTransactionID: recurring == nil ? nil : legacy.id,
-                occurrenceKey: draft.occurrenceKey,
-                scheduledDate: draft.scheduledDate,
-                descriptionText: draft.descriptionText,
-                scheduledAmountMinorUnits: draft.scheduledAmountMinorUnits,
-                currencyCode: draft.currencyCode,
-                kind: draft.kind,
-                category: legacy.expenseCategory,
-                expenseName: legacy.expenseName,
-                incomeDescription: legacy.incomeDescription,
-                linkedCreditID: legacy.linkedCreditID,
-                linkedSavingID: legacy.linkedSavingID,
-                autoMarkPaidOnDay: legacy.autoMarkPaidOnDay ?? false,
-                customIconBrandName: legacy.customIconBrandName,
-                customIconBrandDomain: legacy.customIconBrandDomain,
-                customIconURL: legacy.customIconURL,
-                accountID: draft.accountID,
-                budgetPeriodKey: legacy.kind == "income" ? V2PeriodKey(date: original.budgetMonth(forReceivedMonth: legacy.monthStart), calendar: calendar).rawValue : draft.budgetPeriodKey,
-                isAutomatic: legacy.autoMarkPaidOnDay ?? false
-            )
-            transaction.wholeMonthExpense = original.isWholeMonthExpense
-            transaction.id = legacy.id
-            transaction.paidOrReceivedAmountMinorUnits = legacy.isPaid ? transaction.scheduledAmountMinorUnits : 0
-            transaction.status = legacy.isPaid ? "paid" : "projected"
-            if recurring == nil || (recurring?.frequency == "monthly" &&
-                original.occurs(in: legacy.monthStart, exclusions: []) &&
-                !original.occurrenceDays(in: legacy.monthStart).isEmpty) {
-                context.insert(transaction)
-            }
-
-            if let recurring {
-                let startKey = V2PeriodKey(date: legacy.monthStart, calendar: calendar)
-                let interval = original.recurrence?.intervalInMonths ?? 1
-                let anchorMonth = (1...12).contains(legacy.recurrenceMonth) ? legacy.recurrenceMonth : startKey.month
-                let offset = (anchorMonth - startKey.month + 12) % interval
-                let firstKey = startKey.addingMonths(offset)
-                let firstDate = calendar.date(from: DateComponents(year: firstKey.year, month: firstKey.month, day: 1))
-                let endExclusive = [legacy.recurrenceEndMonthStart, legacy.recurrenceDisabledFromMonthStart]
-                    .compactMap { $0?.monthStart }.min()
-                let model = RecurringTransactionV2(
-                    stableIdentity: recurring.stableIdentity,
-                    revisionID: recurring.revisionID,
-                    startsAt: offset == 0 ? recurring.startsAt : firstDate ?? recurring.startsAt,
-                    endsAt: endExclusive?.addingTimeInterval(-1),
-                    frequency: recurring.frequency,
-                    occurrenceDay: recurring.frequency == "weekly" || original.isWholeMonthExpense ? nil : recurring.occurrenceDay,
-                    occurrenceWeekday: recurring.frequency == "weekly" ? min(7, max(1, legacy.day)) : nil,
-                    descriptionText: recurring.descriptionText,
-                    amountMinorUnits: recurring.amountMinorUnits,
-                    currencyCode: recurring.currencyCode,
-                    minorUnitScale: recurring.minorUnitScale,
-                    kind: recurring.kind,
-                    category: recurring.category,
-                    expenseName: legacy.expenseName,
-                    incomeDescription: legacy.incomeDescription,
-                    linkedCreditID: legacy.linkedCreditID,
-                    linkedSavingID: legacy.linkedSavingID,
-                    autoMarkPaidOnDay: legacy.autoMarkPaidOnDay ?? false,
-                    customIconBrandName: legacy.customIconBrandName,
-                    customIconBrandDomain: legacy.customIconBrandDomain,
-                    customIconURL: legacy.customIconURL,
-                    accountID: recurring.accountID,
-                    budgetPeriodRule: legacy.budgetAllocationType,
-                    isAutomatic: legacy.autoMarkPaidOnDay ?? false
-                )
-                model.id = legacy.id
-                if legacy.recurrenceDisabledFromMonthStart != nil {
-                    paused.append((model, legacy.recurrenceEndMonthStart?.monthStart.addingTimeInterval(-1)))
-                }
-                context.insert(model)
-            }
-        }
-
-        try RecurrenceGenerationServiceV2(context: context, calendar: calendar)
-            .ensureCurrentWindow(persist: false, startingAt: source.transactions
-                .filter { $0.repeatsEveryMonth || $0.recurrenceType != nil }.map(\.monthStart).min())
-        for (series, originalEnd) in paused {
-            series.status = "inactive"
-            series.endsAt = originalEnd
-        }
-
-        let rows = try context.fetch(FetchDescriptor<MonthlyTransactionV2>(
-            sortBy: [SortDescriptor(\.scheduledDate)]
-        ))
-        let bySource = Dictionary(grouping: rows) { $0.recurringTransactionID ?? $0.id }
-        func occurrence(_ id: UUID, _ date: Date, _ day: Int?) -> MonthlyTransactionV2? {
-            guard let matches = bySource[id] else { return nil }
-            let key = V2PeriodKey(date: date, calendar: calendar).rawValue
-            let month = matches.filter { $0.periodKey == key }
-            if month.count == 1 { return month.first }
-            if let day { return month.first { calendar.component(.day, from: $0.scheduledDate) == day } }
-            return month.first ?? matches.first { $0.recurringTransactionID == nil }
-        }
-        func cents(_ amount: Double) -> Int64 {
-            MoneyV2Value(legacyDouble: amount, currencyCode: "EUR", minorUnitScale: 2).minorUnits
-        }
-
-        for exclusion in source.exclusions {
-            let period = V2PeriodKey(date: exclusion.monthStart, calendar: calendar).rawValue
-            for row in bySource[exclusion.transactionID] ?? [] where row.periodKey == period {
-                if let day = exclusion.occurrenceDay, calendar.component(.day, from: row.scheduledDate) != day { continue }
-                row.isExcluded = true
-                row.status = "cancelled"
-            }
-        }
-
-        var historyTotals: [UUID: Int64] = [:]
-        var ledgerTotals: [UUID: Int64] = [:]
-        var paymentTotals: [UUID: Int64] = [:]
-        var historyRows: [UUID: MonthlyTransactionV2] = [:]
-        for payment in source.payments {
-            let key = V2PeriodKey(date: payment.monthStart, calendar: calendar).rawValue
-            let matches = (bySource[payment.transactionID] ?? []).filter {
-                $0.periodKey == key && !$0.isExcluded && (payment.occurrenceDay == nil ||
-                    calendar.component(.day, from: $0.scheduledDate) == payment.occurrenceDay)
-            }
-            var unallocated = payment.amountPaid.map(cents) ?? matches.reduce(0) { $0 + $1.scheduledAmountMinorUnits }
-            for row in matches where unallocated > 0 {
-                let allocation = min(unallocated, row.scheduledAmountMinorUnits - paymentTotals[row.id, default: 0])
-                paymentTotals[row.id, default: 0] += allocation
-                unallocated -= allocation
-            }
-        }
-
-        for entry in source.paymentHistory {
-            let periodKey = V2PeriodKey(date: entry.monthStart, calendar: calendar).rawValue
-            let amountMinorUnits = cents(entry.amount)
-            let transaction = occurrence(entry.transactionID, entry.monthStart, entry.occurrenceDay)
-            if let transaction {
-                historyRows[entry.id] = transaction
-                historyTotals[transaction.id, default: 0] += amountMinorUnits
-                if transaction.accountID == nil { transaction.accountID = entry.accountID }
-            }
-
-            let model = PaymentHistoryEntryV2(
-                transactionID: transaction?.id ?? entry.transactionID,
-                periodKey: periodKey,
-                amountMinorUnits: amountMinorUnits,
-                currencyCode: "EUR",
-                paidAt: entry.paidAt,
-                note: entry.note,
-                accountID: entry.accountID,
-                operationID: "legacy-payment::\(entry.id.uuidString)",
-                effectID: "legacy-payment-effect::\(entry.id.uuidString)"
-            )
-            model.id = entry.id
-            context.insert(model)
-        }
-
-        var ledgerEffects = Set<String>()
-        var unmatchedMovements: [UUID: [AccountMovementV2]] = [:]
-        for movement in source.accountMovements {
-            let row = movement.paymentHistoryID.flatMap { historyRows[$0] }
-                ?? movement.transactionID.flatMap { occurrence($0, movement.date, calendar.component(.day, from: movement.date)) }
-            let signed = cents(movement.amount)
-            let effect = movement.paymentHistoryID.map { "legacy-payment-effect::\($0.uuidString)" }
-                ?? "legacy-account-movement::\(movement.id.uuidString)"
-            let imported = AccountMovementV2(
-                effectID: effect,
-                operationID: "legacy-operation::\(movement.id.uuidString)",
-                effectRole: movement.type,
-                accountID: movement.accountID,
-                relatedAccountID: movement.relatedAccountID,
-                transactionID: row?.id,
-                amountMinorUnits: signed,
-                currencyCode: "EUR",
-                occurredAt: movement.date,
-                kind: movement.type,
-                note: movement.note
-            )
-            context.insert(imported)
-            ledgerEffects.insert(effect)
-            if let row, movement.paymentHistoryID == nil {
-                unmatchedMovements[row.id, default: []].append(imported)
-            }
-            accounts[movement.accountID]?.currentBalanceMinorUnits += signed
-            if let row, movement.type == "income" || movement.type == "expensePayment" {
-                ledgerTotals[row.id, default: 0] += abs(signed)
-                if row.accountID == nil { row.accountID = movement.accountID }
-            }
-        }
-
-        for entry in source.paymentHistory {
-            guard let row = historyRows[entry.id] else { continue }
-            let effect = "legacy-payment-effect::\(entry.id.uuidString)"
-            guard !ledgerEffects.contains(effect) else { continue }
-            let amount = cents(entry.amount)
-            let sign: Int64 = row.kind == "income" ? 1 : -1
-            if let index = unmatchedMovements[row.id]?.firstIndex(where: { movement in
-                movement.amountMinorUnits == sign * amount &&
-                    (entry.accountID == nil || entry.accountID == movement.accountID) &&
-                    calendar.isDate(entry.paidAt, inSameDayAs: movement.occurredAt)
-            }), let movement = unmatchedMovements[row.id]?.remove(at: index) {
-                movement.effectID = effect
-                ledgerEffects.insert(effect)
-                continue
-            }
-            // Unlinked ledger entries may already cover this historical total.
-            guard unmatchedMovements[row.id, default: []].isEmpty,
-                  let id = entry.accountID ?? row.accountID ?? source.spendAccounts.first(where: { $0.isPrimary })?.id,
-                  let account = accounts[id], amount > 0 else { continue }
-            context.insert(AccountMovementV2(effectID: effect, operationID: "legacy-payment::\(entry.id.uuidString)",
-                effectRole: row.kind, accountID: id, transactionID: row.id, amountMinorUnits: sign * amount,
-                currencyCode: row.currencyCode, occurredAt: entry.paidAt,
-                kind: row.kind == "income" ? "incomeReceived" : "expensePaid", note: entry.note))
-            account.currentBalanceMinorUnits += sign * amount
-            ledgerTotals[row.id, default: 0] += amount
-            ledgerEffects.insert(effect)
-        }
-
-        for row in rows where !row.isExcluded {
-            let posted = ledgerTotals[row.id, default: 0]
-            let received = min(row.scheduledAmountMinorUnits, max(row.paidOrReceivedAmountMinorUnits,
-                paymentTotals[row.id, default: 0], historyTotals[row.id, default: 0], posted))
-            row.paidOrReceivedAmountMinorUnits = received
-            row.status = received == 0 ? "projected" : received == row.scheduledAmountMinorUnits ? "paid" : "partiallyPaid"
-            if received > posted, let accountID = row.accountID ?? source.spendAccounts.first(where: { $0.isPrimary })?.id,
-               let account = accounts[accountID] {
-                row.accountID = accountID
-                let signed = (received - posted) * (row.kind == "income" ? 1 : -1)
-                account.currentBalanceMinorUnits += signed
-                let effect = "restore::\(row.occurrenceIdentity)"
-                context.insert(AccountMovementV2(effectID: effect, operationID: effect, effectRole: row.kind,
-                    accountID: accountID, transactionID: row.id, amountMinorUnits: signed,
-                    currencyCode: row.currencyCode, occurredAt: row.scheduledDate,
-                    kind: row.kind == "income" ? "incomeReceived" : "expensePaid"))
-            }
-        }
-
-        var creditAccounts: [UUID: CreditAccountV2] = [:]
-        for account in source.creditAccounts {
-            let model = CreditAccountV2(name: account.name, currencyCode: "EUR", details: account.details, creditType: account.type, creditLimitMinorUnits: account.creditLimit.map(cents), status: account.status, now: account.createdAt)
-            model.id = account.id
-            model.currentBalanceMinorUnits = MoneyV2Value(legacyDouble: account.initialDebt, currencyCode: "EUR", minorUnitScale: 2).minorUnits
-            creditAccounts[account.id] = model
-            context.insert(model)
-        }
-        for movement in source.creditMovements {
-            let effect = cents(CreditMovementKind(rawValue: movement.type)?.balanceEffect(for: movement.amount) ?? movement.amount)
-            creditAccounts[movement.creditID]?.currentBalanceMinorUnits += effect
-            context.insert(CreditMovementV2(
-                effectID: "legacy-credit::\(movement.id.uuidString)",
-                operationID: "legacy-credit-operation::\(movement.id.uuidString)",
-                creditAccountID: movement.creditID,
-                amountMinorUnits: effect,
-                currencyCode: "EUR",
-                kind: movement.type,
-                occurredAt: movement.date
-            ))
-        }
-
-        for account in creditAccounts.values { account.currentBalanceMinorUnits = max(0, account.currentBalanceMinorUnits) }
-        var savingAccounts: [UUID: SavingAccountV2] = [:]
-        for account in source.savingAccounts {
-            let model = SavingAccountV2(name: account.name, currencyCode: "EUR", details: account.details, targetAmountMinorUnits: account.targetAmount.map(cents), status: account.status, now: account.createdAt)
-            model.id = account.id
-            model.currentBalanceMinorUnits = MoneyV2Value(legacyDouble: account.initialAmount, currencyCode: "EUR", minorUnitScale: 2).minorUnits
-            savingAccounts[account.id] = model
-            context.insert(model)
-        }
-        for movement in source.savingMovements {
-            let effect = cents(SavingMovementKind(rawValue: movement.type)?.balanceEffect(for: movement.amount) ?? movement.amount)
-            savingAccounts[movement.savingID]?.currentBalanceMinorUnits += effect
-            context.insert(SavingMovementV2(
-                effectID: "legacy-saving::\(movement.id.uuidString)",
-                operationID: "legacy-saving-operation::\(movement.id.uuidString)",
-                savingAccountID: movement.savingID,
-                amountMinorUnits: effect,
-                currencyCode: "EUR",
-                kind: movement.type,
-                occurredAt: movement.date
-            ))
-        }
-
-        for account in savingAccounts.values { account.currentBalanceMinorUnits = max(0, account.currentBalanceMinorUnits) }
-        for planning in source.plannings {
-            let model = PlanningV2(name: planning.name, status: planning.status, now: planning.createdAt)
-            model.type = planning.type
-            model.totalBudgetMinorUnits = cents(planning.totalBudget)
-            model.startDate = planning.startDate
-            model.endDate = planning.endDate
-            model.id = planning.id
-            context.insert(model)
-        }
-        for type in source.planningItemTypes {
-            context.insert(PlanningItemTypeV2(id: type.id, planningID: type.planningId, name: type.name,
-                icon: type.icon, colorIdentifier: type.colorIdentifier, isCustom: type.isCustom, createdAt: type.createdAt))
-        }
-        for item in source.planningItems {
-            let model = PlanningItemV2(
-                planningID: item.planningId,
-                title: item.name,
-                targetAmountMinorUnits: MoneyV2Value(legacyDouble: item.plannedAmount, currencyCode: "EUR", minorUnitScale: 2).minorUnits,
-                currencyCode: "EUR"
-            )
-            model.itemTypeID = item.itemTypeId
-            model.details = item.details
-            model.icon = item.icon
-            model.colorIdentifier = item.colorIdentifier
-            model.sortOrder = item.sortOrder
-            model.createdAt = item.createdAt
-            model.id = item.id
-            context.insert(model)
-        }
-        for movement in source.planningMovements {
-            let model = PlanningMovementV2(
-                effectID: "legacy-planning::\(movement.id.uuidString)",
-                operationID: "legacy-planning-operation::\(movement.id.uuidString)",
-                planningID: movement.planningId,
-                planningItemID: movement.itemId,
-                amountMinorUnits: MoneyV2Value(legacyDouble: movement.amount, currencyCode: "EUR", minorUnitScale: 2).minorUnits,
-                currencyCode: "EUR",
-                occurredAt: movement.date,
-                kind: movement.affectModeRawValue
-            )
-            model.title = movement.title
-            model.note = movement.note
-            model.accountID = movement.linkedAccountID
-            model.savingID = movement.linkedSavingID
-            model.accountEffectID = movement.linkedAccountMovementID.map { "legacy-account-movement::\($0.uuidString)" }
-            model.savingEffectID = movement.linkedSavingMovementID.map { "legacy-saving::\($0.uuidString)" }
-            context.insert(model)
-        }
-
-        for exclusion in source.exclusions {
-            let periodKey = V2PeriodKey(date: exclusion.monthStart, calendar: calendar).rawValue
-            context.insert(RecurrenceExclusionV2(
-                exclusionIdentity: "legacy-exclusion::\(exclusion.transactionID.uuidString)::\(periodKey)::\(exclusion.occurrenceDay ?? 0)",
-                periodKey: periodKey,
-                occurrenceKey: "legacy:\(exclusion.transactionID.uuidString)::\(exclusion.occurrenceDay ?? 0)",
-                transactionID: exclusion.transactionID
-            ))
-        }
-
-        for entry in source.auditLogEntries {
-            context.insert(AuditLogEntryV2(
-                eventIdentity: "legacy-audit::\(entry.id.uuidString)",
-                date: entry.date,
-                action: entry.action,
-                title: entry.title,
-                details: entry.details,
-                amountMinorUnits: MoneyV2Value(legacyDouble: entry.amount, currencyCode: "EUR", minorUnitScale: 2).minorUnits,
-                balanceAfterMinorUnits: MoneyV2Value(legacyDouble: entry.balanceAfter, currencyCode: "EUR", minorUnitScale: 2).minorUnits,
-                accountID: entry.accountID,
-                relatedAccountID: entry.relatedAccountID,
-                transactionID: entry.transactionID
-            ))
-        }
-
-        try finishRestore()
-    }
-
     private func finishRestore() throws {
         let automatic = AutomaticPaymentServiceV2(context: context)
         try automatic.settleDueTransactions(persist: false, incomeOnly: true)
@@ -770,17 +373,6 @@ final class SpendWiseV2BackupService {
         }
         try MonthlyCashFlowServiceV2(context: context).refresh(rebuild: true)
         try context.save()
-    }
-
-    private func periodOrCreate(periodKey: Int, calendar: Calendar) throws -> MonthlyPeriodV2 {
-        if let period = try context.fetch(FetchDescriptor<MonthlyPeriodV2>(predicate: #Predicate { $0.periodKey == periodKey })).first {
-            return period
-        }
-        let date = V2PeriodKey(rawValue: periodKey).startDate ?? .now
-        let components = calendar.dateComponents([.year, .month], from: date)
-        let period = MonthlyPeriodV2(periodKey: periodKey, year: components.year ?? 0, month: components.month ?? 0)
-        context.insert(period)
-        return period
     }
 
     func deleteAllData() throws {

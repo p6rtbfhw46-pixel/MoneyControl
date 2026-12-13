@@ -14,6 +14,12 @@ final class CurrentAccountV2ViewModel {
     private var nextOffset = 0
     private var selectedKind: String?
     private var selectedStatus: String?
+    private var summaryFilter: CurrentAccountV2Filter?
+    private var listIndex: CurrentAccountV2Repository.ListIndex?
+    private var listOrder: CurrentAccountSortOrder?
+    private var listFilter = CurrentAccountV2Filter()
+    var expenseTypes: [ExpenseTypePoint] { listIndex?.expenseTypes ?? [] }
+    private(set) var filteredUnpaidExpenses: Double?
 
     private(set) var periodKey: Int?
     private(set) var snapshot: CurrentAccountV2Snapshot?
@@ -32,20 +38,38 @@ final class CurrentAccountV2ViewModel {
         transactionLimit: Int = 200,
         transactionOffset: Int = 0,
         kind: String? = nil,
-        status: String? = nil
+        status: String? = nil,
+        summaryFilter: CurrentAccountV2Filter? = nil,
+        order: CurrentAccountSortOrder? = nil,
+        filter: CurrentAccountV2Filter? = nil
     ) {
+        let filter = filter ?? CurrentAccountV2Filter()
         isLoading = true
         lastError = nil
 
         do {
+            listOrder = order
+            listFilter = filter
+            listIndex = try order.map {
+                try repository.listIndex(periodKey: periodKey, kind: kind, status: status, order: $0, filter: filter)
+            }
             snapshot = try repository.load(
                 periodKey: periodKey,
                 transactionLimit: transactionLimit,
                 transactionOffset: transactionOffset,
                 kind: kind,
-                status: status
+                status: status, listIndex: listIndex
             )
-            remainingCalculation = try snapshot.map { try repository.remainingCalculation(for: $0) }
+            self.summaryFilter = summaryFilter
+            let unpaid = try summaryFilter.map { try repository.unpaidExpenses(periodKey: periodKey, filter: $0) }
+            let account = snapshot?.accountBalances.first
+            filteredUnpaidExpenses = unpaid.map {
+                NSDecimalNumber(decimal: MoneyV2Value(minorUnits: $0, currencyCode: account?.currencyCode ?? "EUR",
+                    minorUnitScale: account?.minorUnitScale ?? 2).decimalValue).doubleValue
+            }
+            remainingCalculation = try snapshot.map {
+                try repository.remainingCalculation(for: $0, filter: summaryFilter, filteredUnpaid: unpaid)
+            }
             pageSize = max(1, transactionLimit)
             nextOffset = max(0, transactionOffset) + (snapshot?.transactions.count ?? 0)
             selectedKind = kind
@@ -54,6 +78,7 @@ final class CurrentAccountV2ViewModel {
             let scale = snapshot?.accountBalances.first?.minorUnitScale ?? 2
             presentation = snapshot.map { CurrentAccountV2DisplayState(snapshot: $0, minorUnitScale: scale) }
         } catch {
+            filteredUnpaidExpenses = nil
             remainingCalculation = nil
             snapshot = nil
             presentation = nil
@@ -67,7 +92,7 @@ final class CurrentAccountV2ViewModel {
         guard let current = snapshot, nextOffset < current.matchingTransactionCount else { return }
         do {
             let page = try repository.load(periodKey: current.periodKey, transactionLimit: pageSize,
-                transactionOffset: nextOffset, kind: selectedKind, status: selectedStatus)
+                transactionOffset: nextOffset, kind: selectedKind, status: selectedStatus, listIndex: listIndex)
             nextOffset = page.transactions.isEmpty ? page.matchingTransactionCount : nextOffset + page.transactions.count
             let existing = Set(current.transactions.map(\.id))
             let combined = CurrentAccountV2Snapshot(periodKey: page.periodKey,
@@ -112,7 +137,7 @@ final class CurrentAccountV2ViewModel {
                 occurredAt: occurredAt
             )
             if let periodKey {
-                reload(periodKey: periodKey)
+                reload(periodKey: periodKey, transactionLimit: pageSize, kind: selectedKind, status: selectedStatus, summaryFilter: summaryFilter, order: listOrder, filter: listFilter)
             }
             return true
         } catch {
@@ -135,7 +160,7 @@ final class CurrentAccountV2ViewModel {
                 return false
             }
             try MonthlyTransactionServiceV2(context: context).reversePayment(effectID: history.effectID)
-            reload(periodKey: periodKey)
+            reload(periodKey: periodKey, transactionLimit: pageSize, kind: selectedKind, status: selectedStatus, summaryFilter: summaryFilter, order: listOrder, filter: listFilter)
             return true
         } catch {
             lastError = error
@@ -147,7 +172,7 @@ final class CurrentAccountV2ViewModel {
     func deleteTransaction(transactionID: UUID, periodKey: Int) -> Bool {
         do {
             try MonthlyTransactionServiceV2(context: context).delete(transactionID: transactionID)
-            reload(periodKey: periodKey)
+            reload(periodKey: periodKey, transactionLimit: pageSize, kind: selectedKind, status: selectedStatus, summaryFilter: summaryFilter, order: listOrder, filter: listFilter)
             return true
         } catch {
             lastError = error
@@ -179,7 +204,7 @@ final class CurrentAccountV2ViewModel {
                 accountID: accountID
             )
             if let periodKey {
-                reload(periodKey: periodKey)
+                reload(periodKey: periodKey, transactionLimit: pageSize, kind: selectedKind, status: selectedStatus, summaryFilter: summaryFilter, order: listOrder, filter: listFilter)
             }
             return true
         } catch {
@@ -265,7 +290,7 @@ final class CurrentAccountV2ViewModel {
             brandDomain: transaction.customIconBrandDomain,
             savingDestinationName: transaction.linkedSavingName,
             incomeDescription: transaction.incomeDescription,
-            paymentDate: transaction.scheduledDate,
+            scheduledDate: transaction.scheduledDate,
             latestEffectID: latestEffectID
         )
     }
@@ -295,7 +320,7 @@ final class CurrentAccountV2ViewModel {
                 transactionID: transaction.id,
                 reason: reason
             )
-            reload(periodKey: periodKey)
+            reload(periodKey: periodKey, transactionLimit: pageSize, kind: selectedKind, status: selectedStatus, summaryFilter: summaryFilter, order: listOrder, filter: listFilter)
             return true
         } catch {
             lastError = error

@@ -67,13 +67,13 @@ enum CurrentAccountCalendarData {
         }
 
         for day in result.keys {
-            result[day]?.sort(by: transactionSort)
+            result[day]?.sort { transactionSort($0, $1) }
         }
 
         return result
     }
 
-    nonisolated private static func transactionSort(
+    private static func transactionSort(
         _ first: MoneyTransaction,
         _ second: MoneyTransaction
     ) -> Bool {
@@ -87,7 +87,7 @@ enum CurrentAccountCalendarData {
             .localizedCaseInsensitiveCompare(transactionTitle(second)) == .orderedAscending
     }
 
-    nonisolated static func transactionTitle(_ transaction: MoneyTransaction) -> String {
+    static func transactionTitle(_ transaction: MoneyTransaction) -> String {
         let freeText = transaction.title.trimmingCharacters(in: .whitespacesAndNewlines)
         return freeText.isEmpty ? transaction.displayName : freeText
     }

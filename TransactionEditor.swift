@@ -287,22 +287,6 @@ struct TransactionEditor: View {
             && selectedRecurrenceDay > 0
             && !isSingleMonthRecurringEdit
     }
-    private var recurrenceActivationDate: Date {
-        Date.firstRecurringOccurrenceDate(
-            recurrence: selectedRecurrenceType,
-            recurrenceMonth: recurrenceMonth,
-            day: selectedRecurrenceDay,
-            onOrAfter: request.month
-        )
-    }
-    private var periodicExpenseActivationDate: Date {
-        Date.firstRecurringOccurrenceDate(
-            recurrence: .yearlyMonth,
-            recurrenceMonth: recurrenceMonth,
-            day: selectedRecurrenceDay,
-            onOrAfter: request.month
-        )
-    }
     private var selectedRecurrenceDay: Int {
         if selectedRecurrenceType == .weekly {
             return selectedIncomeWeekday
@@ -978,10 +962,16 @@ struct TransactionEditor: View {
                     }
 
                     linkedCreditPicker
+                    linkedSavingPicker
                 }
             }
             .listRowBackground(AppPalette.surface)
         }
+    }
+
+    private func assetLabel(_ name: String, details: String?) -> String {
+        let detail = details?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return detail.isEmpty ? name : "\(name) - \(detail)"
     }
 
     @ViewBuilder
@@ -991,9 +981,10 @@ struct TransactionEditor: View {
                 Picker(CreditStrings.text(.credit), selection: normalizedSelectedCreditID) {
                     Text(CreditStrings.text(.selectCredit)).tag(nil as UUID?)
                     ForEach(activeCreditAccounts) { credit in
-                        Text(credit.name).tag(credit.id as UUID?)
+                        Text(assetLabel(credit.name, details: credit.details)).tag(credit.id as UUID?)
                     }
                 }
+                .accessibilityIdentifier("transaction.linkedCredit")
                 .tint(AppPalette.background)
 
                 HelpIconButton(
@@ -1007,25 +998,20 @@ struct TransactionEditor: View {
     @ViewBuilder
     private var linkedSavingPicker: some View {
         if shouldShowSavingPicker {
-            VStack(alignment: .leading, spacing: 10) {
-                sectionLabel(SavingsStrings.text(.saving), systemImage: "banknote.fill")
-
-                HStack(spacing: 10) {
-                    Picker(SavingsStrings.text(.saving), selection: normalizedSelectedSavingID) {
-                        Text(SavingsStrings.text(.selectSaving)).tag(nil as UUID?)
-                        ForEach(activeSavingAccounts) { saving in
-                            Text(saving.name).tag(saving.id as UUID?)
-                        }
+            HStack(spacing: 10) {
+                Picker(SavingsStrings.text(.saving), selection: normalizedSelectedSavingID) {
+                    Text(SavingsStrings.text(.selectSaving)).tag(nil as UUID?)
+                    ForEach(activeSavingAccounts) { saving in
+                        Text(assetLabel(saving.name, details: saving.details)).tag(saving.id as UUID?)
                     }
-                    .labelsHidden()
-                    .tint(AppPalette.background)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                    HelpIconButton(
-                        title: AppStrings.text(.linkedTrackingOptionalHelpTitle),
-                        message: AppStrings.text(.linkedTrackingOptionalHelpMessage)
-                    )
                 }
+                .accessibilityIdentifier("transaction.linkedSaving")
+                .tint(AppPalette.background)
+
+                HelpIconButton(
+                    title: AppStrings.text(.linkedTrackingOptionalHelpTitle),
+                    message: AppStrings.text(.linkedTrackingOptionalHelpMessage)
+                )
             }
         }
     }
@@ -1057,10 +1043,9 @@ struct TransactionEditor: View {
             selectedAccountID = account.id
         } label: {
             HStack(spacing: 10) {
-                Image(systemName: icon.systemName)
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(isSelected ? AppPalette.surface : (SpendAccountColor(rawValue: account.colorName)?.color ?? AppPalette.mediumBlue))
-                    .frame(width: 36, height: 36)
+                TransactionBrandIconView(brandIconURL: account.brand.url, brandDomain: account.brand.domain,
+                    fallbackSystemName: icon.systemName, color: isSelected ? AppPalette.surface : (SpendAccountColor(rawValue: account.colorName)?.color ?? AppPalette.mediumBlue),
+                    background: .clear, size: 36)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(account.name)
@@ -1186,7 +1171,6 @@ struct TransactionEditor: View {
         }
 
         linkedSpendAccountPicker
-        linkedSavingPicker
 
         if shouldShowBudgetAllocation {
             budgetAllocationCardPicker
@@ -1253,15 +1237,7 @@ struct TransactionEditor: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16)
                     .padding(.top, 0)
-                    .padding(.bottom, validationMessage == nil ? 4 : 2)
-
-                if let validationMessage {
-                    ValidationBanner(message: validationMessage)
-                        .padding(.horizontal, 16)
-                        .padding(.top, 8)
-                        .padding(.bottom, 6)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                }
+                    .padding(.bottom, 4)
 
                 Form {
                     editorFormContent
@@ -1269,7 +1245,7 @@ struct TransactionEditor: View {
                 .scrollContentBackground(.hidden)
                 .background(AppPalette.appBackground)
             }
-            .animation(.snappy, value: validationMessage)
+            .validationToast($validationMessage)
             .foregroundStyle(AppPalette.background)
             .tint(AppPalette.background)
             .background(AppPalette.appBackground)
@@ -1472,9 +1448,8 @@ struct TransactionEditor: View {
         selectedTransactionDate = date
         isClassificationSectionExpanded = !request.isEditing
         if request.isEditingSeries {
-            selectedRecurrenceType = RecurrenceType(rawValue: request.frequency) ?? (request.frequency == "yearly" ? .annual : .monthly)
-            if selectedRecurrenceType == .yearlyMonth { selectedRecurrenceType = .annual }
-            day = request.occurrenceDay ?? (mode == .monthlyExpense && selectedRecurrenceType == .monthly ? 0 : calendar.component(.day, from: date))
+            selectedRecurrenceType = RecurrenceType(rawValue: request.frequency) ?? .monthly
+            day = request.seriesDay
             hasSelectedDay = true
         } else if request.isEditing || date != request.month || request.startsMarkedAsPaid {
             day = request.wholeMonthExpense ? 0 : calendar.component(.day, from: date)
@@ -1612,6 +1587,10 @@ struct TransactionEditor: View {
             frequency = selectedRecurrenceType.rawValue
         }
 
+        let recurrence: RecurrenceType = mode == .periodicExpense ? .annual : selectedRecurrenceType
+        let start = isRecurring && !isSingleMonthRecurringEdit && (!request.isEditingSeries || recurrence.intervalInMonths > 1)
+            ? request.seriesStart(recurrence: recurrence, selectedMonth: recurrenceMonth, day: selectedRecurrenceDay)
+            : scheduledDate
         return V2TransactionEditorDraft(
             title: title,
             value: value,
@@ -1619,13 +1598,13 @@ struct TransactionEditor: View {
             category: category,
             expenseName: expenseName,
             incomeDescription: incomeDescription.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : incomeDescription.trimmingCharacters(in: .whitespacesAndNewlines),
-            linkedCreditID: selectedCreditID,
-            linkedSavingID: selectedSavingID,
+            linkedCreditID: expenseCategory == .savingsAndDebt && isDebtAmortizationExpense ? selectedCreditID : nil,
+            linkedSavingID: expenseCategory == .savingsAndDebt && isSavingExpense && !isDebtAmortizationExpense ? selectedSavingID : nil,
             autoMarkPaidOnDay: shouldShowAutoMarkPaidToggle && autoMarkPaidOnDay,
             customIconBrandName: customIconBrandName,
             customIconBrandDomain: customIconBrandDomain,
             customIconURL: customIconURL,
-            scheduledDate: scheduledDate,
+            scheduledDate: start,
             accountID: resolvedSpendAccountID,
             frequency: isRecurring ? frequency : "monthly",
             occurrenceDay: isRecurring && selectedRecurrenceType != .weekly && selectedRecurrenceDay > 0 ? selectedRecurrenceDay : nil,

@@ -68,6 +68,7 @@ struct AnalyticsEvolutionSection: View {
                     isSelected: selectedKind == kind
                 ) {
                     withAnimation(.snappy) {
+                        expandedMarkerID = nil
                         selectedKind = kind
                     }
                 }
@@ -103,6 +104,22 @@ struct AnalyticsEvolutionSection: View {
         if hasChartData {
             AnalyticsEvolutionLegend(kind: selectedKind)
 
+            if let point = points.first(where: { $0.id == expandedMarkerID }) ?? points.first(where: { Calendar.current.isDateInToday($0.month) }) {
+                HStack {
+                    Text(point.month.formatted(date: .abbreviated, time: .omitted))
+                        .accessibilityIdentifier("evolution.date")
+                    Text(AppStrings.text(point.month > Date() ? .forecast : .history))
+                        .foregroundStyle(AppPalette.mutedText)
+                    Spacer()
+                    Text(point.value.currencyText).monospacedDigit().bold()
+                        .accessibilityIdentifier("evolution.amount")
+                }
+                .font(.subheadline)
+                .foregroundStyle(AppPalette.background)
+                .padding(10)
+                .background(selectedKind.tint.opacity(0.09), in: RoundedRectangle(cornerRadius: 10))
+            }
+
             AnalyticsEvolutionChart(
                 points: points,
                 kind: selectedKind,
@@ -111,6 +128,12 @@ struct AnalyticsEvolutionSection: View {
             )
             .id(selectedKind)
             .frame(height: 220)
+
+            Text(AppStrings.currentLanguage == .portuguese
+                 ? "A previsão inclui o que falta pagar ou receber. Os valores flexíveis e vencidos deste mês entram no fim do mês."
+                 : "The forecast includes outstanding amounts. Flexible and overdue items for this month are included at month-end.")
+                .font(.caption2)
+                .foregroundStyle(AppPalette.mutedText)
 
             if showsMiniSummaries {
                 AnalyticsEvolutionMiniSummaries(

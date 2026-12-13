@@ -11,6 +11,71 @@ struct SavingsPotentialMonthDetail: Identifiable {
     var remaining: Double { income - expenses }
 }
 
+/// Projects active schedules into a full calendar year, independent of recorded movements.
+struct RecurringYearSimulation {
+    let details: [SavingsPotentialMonthDetail]
+    let hasPlans: Bool
+    private var creditPayments: [UUID: [Int: Decimal]] = [:]
+
+    init(plans: [RecurringTransactionV2], now: Date = .now) {
+        let calendar = Calendar.current
+        let months = MoneyCalculationService.monthsInYear(calendar.component(.year, from: now))
+        let active = plans.filter { plan in
+            plan.status == "active" && (plan.endsAt.map { $0 >= now.nextMonthStart } ?? true)
+        }
+        hasPlans = !active.isEmpty
+        var income = Array(repeating: Decimal.zero, count: months.count)
+        var expenses = income
+        for plan in active {
+            let isIncome = plan.kind == "income"
+            guard isIncome || plan.kind == "expense" else { continue }
+            let nextBudget = isIncome && plan.budgetPeriodRule?.lowercased() == "nextmonth"
+            let amount = MoneyV2Value(minorUnits: plan.amountMinorUnits, currencyCode: plan.currencyCode,
+                                      minorUnitScale: plan.minorUnitScale).decimalValue
+            let anchor = plan.startsAt.monthNumber
+            let frequency = plan.frequency.lowercased()
+            for (index, month) in months.enumerated() {
+                let source = nextBudget ? month.previousMonthStart : month
+                let distance = (source.monthNumber - anchor + 12) % 12
+                let count: Int
+                switch frequency {
+                case "weekly":
+                    let weekday = plan.occurrenceWeekday ?? calendar.component(.weekday, from: plan.startsAt)
+                    let offset = (weekday - calendar.component(.weekday, from: source) + 7) % 7
+                    count = 1 + (source.daysInMonth - 1 - offset) / 7
+                case "monthly": count = 1
+                case "quarterly": count = distance.isMultiple(of: 3) ? 1 : 0
+                case "semiannual", "semi-annually", "halfyearly": count = distance.isMultiple(of: 6) ? 1 : 0
+                case "annual", "yearly", "yearlymonth": count = distance == 0 ? 1 : 0
+                default: continue
+                }
+                let value = amount * Decimal(count)
+                if isIncome {
+                    income[index] += value
+                } else {
+                    expenses[index] += value
+                    if let credit = plan.linkedCreditID {
+                        creditPayments[credit, default: [:]][month.monthNumber, default: 0] += value
+                    }
+                }
+            }
+        }
+        details = months.enumerated().map { index, month in
+            SavingsPotentialMonthDetail(month: month,
+                recurringIncome: NSDecimalNumber(decimal: income[index]).doubleValue,
+                recurringExpenses: NSDecimalNumber(decimal: expenses[index]).doubleValue)
+        }
+    }
+
+    func payments(for credit: UUID, excluding months: Set<Int>) -> Double {
+        guard let payments = creditPayments[credit] else { return 0 }
+        let total = payments.reduce(Decimal.zero) { sum, entry in
+            months.contains(entry.key) ? sum : sum + entry.value
+        }
+        return NSDecimalNumber(decimal: total).doubleValue
+    }
+}
+
 struct SavingsPotentialCard: View {
     let hasRecurringData: Bool
     let averageRemaining: Double

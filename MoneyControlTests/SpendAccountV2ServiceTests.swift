@@ -97,6 +97,31 @@ struct SpendAccountV2ServiceTests {
     }
 
     @Test
+    func customAccountIconSurvivesPrimaryChangeAndBackupAndCanBeCleared() throws {
+        let container = try SpendWiseV2PreviewContainer.makeInMemory()
+        let context = ModelContext(container)
+        let service = SpendAccountV2Service(context: context)
+        let icon = AccountBrand(name: "Test", domain: "example.com", url: "https://example.com/icon")
+        let row = try service.createAccount(name: "Teste", currencyCode: "EUR", minorUnitScale: 2,
+            iconName: "wallet.pass", colorName: "blue", initialBalance: MoneyV2Value(minorUnits: 12500,
+                currencyCode: "EUR", minorUnitScale: 2), isPrimary: false, brand: icon)
+        let id = row.id
+        #expect(row.isPrimary && row.brand == icon)
+        try service.updateAccount(id: id, name: "Banco", iconName: "house.fill", colorName: "blue",
+            isPrimary: true, operationID: "rename")
+        let backup = SpendWiseV2BackupService(context: context)
+        try backup.importData(backup.exportData())
+        let reopened = ModelContext(container)
+        let account = try #require(try SpendAccountV2Repository(context: reopened).account(id: id))
+        #expect(account.name == "Banco" && account.brand == icon)
+        #expect(account.currentBalanceMinorUnits == 12500)
+        try SpendAccountV2Service(context: reopened).updateAccount(id: id, name: "Banco", iconName: "house.fill",
+            colorName: "blue", isPrimary: true, operationID: "clear", brand: AccountBrand())
+        #expect(account.brand == AccountBrand())
+        #expect(account.currentBalanceMinorUnits == 12500)
+    }
+
+    @Test
     func accountDetailViewModelScopesV2MovementsAndTotals() throws {
         let container = try SpendWiseV2PreviewContainer.makeInMemory()
         let context = ModelContext(container)
@@ -144,7 +169,10 @@ struct SpendAccountV2ServiceTests {
 
         #expect(account.currentBalanceMinorUnits == 8_750)
         #expect(try context.fetch(FetchDescriptor<AccountMovementV2>()).count == 1)
-        #expect(try context.fetch(FetchDescriptor<AuditLogEntryV2>()).count == 1)
+        let audit = try context.fetch(FetchDescriptor<AuditLogEntryV2>())
+        #expect(audit.count == 2)
+        #expect(audit.filter { $0.action == "accountCreated" && $0.accountID == account.id }.count == 1)
+        #expect(audit.filter { $0.action == "accountBalanceAdjusted" && $0.operationID == "adjustment-1" }.count == 1)
     }
 
     @Test

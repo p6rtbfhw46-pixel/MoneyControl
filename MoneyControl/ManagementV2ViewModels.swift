@@ -11,6 +11,7 @@ struct ManagementV2AccountRow: Identifiable, Equatable {
     let currencyCode: String
     let minorUnitScale: Int
     let isPrimary: Bool
+    var brand = AccountBrand()
 
     var balance: MoneyV2Value {
         MoneyV2Value(minorUnits: balanceMinorUnits, currencyCode: currencyCode, minorUnitScale: minorUnitScale)
@@ -37,6 +38,16 @@ struct ManagementV2PlanningRow: Identifiable, Equatable {
     let id: UUID
     let name: String
     let status: String
+    var totalBudget: Double = 0
+    var startDate: Date?
+    var endDate: Date?
+    var createdAt: Date = .distantPast
+    var itemCount = 0
+    var realAmount: Double = 0
+    var planningType: PlanningType { type }
+    var planningStatus: PlanningStatus {
+        PlanningStatus(rawValue: status) ?? (status == "closed" ? .completed : .active)
+    }
 }
 
 @MainActor
@@ -56,7 +67,7 @@ final class AccountsV2ViewModel {
         defer { isLoading = false }
 
         do {
-            rows = try repository.accounts().map {
+            rows = try repository.allAccounts().map {
                 ManagementV2AccountRow(
                     id: $0.id,
                     name: $0.name,
@@ -65,7 +76,8 @@ final class AccountsV2ViewModel {
                     balanceMinorUnits: $0.currentBalanceMinorUnits,
                     currencyCode: $0.currencyCode,
                     minorUnitScale: $0.minorUnitScale,
-                    isPrimary: $0.isPrimary
+                    isPrimary: $0.isPrimary,
+                    brand: $0.brand
                 )
             }
             lastError = nil
@@ -84,6 +96,7 @@ final class AccountsV2ViewModel {
 @Observable
 final class CreditAccountsV2ViewModel {
     private let repository: CreditAccountV2Repository
+    private(set) var variations: [UUID: Decimal] = [:]
     private(set) var rows: [ManagementV2AssetRow] = []
     private(set) var lastError: Error?
     private(set) var isLoading = false
@@ -92,12 +105,13 @@ final class CreditAccountsV2ViewModel {
         repository = CreditAccountV2Repository(context: context)
     }
 
-    func reload() {
+    func reload(variationMonth: Date? = nil) {
         isLoading = true
         defer { isLoading = false }
 
         do {
-            rows = try repository.accounts().map {
+            variations = try variationMonth.map { try repository.variations(in: $0) } ?? [:]
+            rows = try repository.allAccounts().map {
                 ManagementV2AssetRow(
                     id: $0.id,
                     name: $0.name,
@@ -121,6 +135,7 @@ final class CreditAccountsV2ViewModel {
 @Observable
 final class SavingAccountsV2ViewModel {
     private let repository: SavingAccountV2Repository
+    private(set) var variations: [UUID: Decimal] = [:]
     private(set) var rows: [ManagementV2AssetRow] = []
     private(set) var lastError: Error?
     private(set) var isLoading = false
@@ -129,12 +144,13 @@ final class SavingAccountsV2ViewModel {
         repository = SavingAccountV2Repository(context: context)
     }
 
-    func reload() {
+    func reload(variationMonth: Date? = nil) {
         isLoading = true
         defer { isLoading = false }
 
         do {
-            rows = try repository.accounts().map {
+            variations = try variationMonth.map { try repository.variations(in: $0) } ?? [:]
+            rows = try repository.allAccounts().map {
                 ManagementV2AssetRow(
                     id: $0.id,
                     name: $0.name,
@@ -158,21 +174,42 @@ final class SavingAccountsV2ViewModel {
 @Observable
 final class PlanningV2ViewModel {
     private let repository: PlanningV2Repository
+    private let context: ModelContext
     private(set) var rows: [ManagementV2PlanningRow] = []
     private(set) var lastError: Error?
     private(set) var isLoading = false
 
     init(context: ModelContext) {
+        self.context = context
         repository = PlanningV2Repository(context: context)
     }
 
-    func reload() {
+    func reload(includeTotals: Bool = false) {
         isLoading = true
         defer { isLoading = false }
 
         do {
-            rows = try repository.plannings().map {
-                ManagementV2PlanningRow(type: PlanningType(rawValue: $0.type ?? "") ?? .other, id: $0.id, name: $0.name, status: $0.status)
+            var counts: [UUID: Int] = [:]
+            var amounts: [UUID: Decimal] = [:]
+            let currency = AppPreferences.selectedCurrencyCode
+            if includeTotals {
+                var items = FetchDescriptor<PlanningItemV2>()
+                items.propertiesToFetch = [\.planningID]
+                try context.enumerate(items, batchSize: 200) { counts[$0.planningID, default: 0] += 1 }
+                var movements = FetchDescriptor<PlanningMovementV2>()
+                movements.propertiesToFetch = [\.planningID, \.amountMinorUnits]
+                try context.enumerate(movements, batchSize: 200) { movement in
+                    let value = MoneyV2Value(minorUnits: movement.amountMinorUnits, currencyCode: currency, minorUnitScale: 2)
+                    amounts[movement.planningID, default: 0] += abs(value.decimalValue)
+                }
+            }
+            rows = try repository.plannings(limit: nil).map { plan in
+                let budget = MoneyV2Value(minorUnits: plan.totalBudgetMinorUnits ?? 0, currencyCode: currency, minorUnitScale: 2)
+                return ManagementV2PlanningRow(type: PlanningType(rawValue: plan.type ?? "") ?? .other,
+                    id: plan.id, name: plan.name, status: plan.status,
+                    totalBudget: NSDecimalNumber(decimal: budget.decimalValue).doubleValue,
+                    startDate: plan.startDate, endDate: plan.endDate, createdAt: plan.createdAt,
+                    itemCount: counts[plan.id] ?? 0, realAmount: NSDecimalNumber(decimal: amounts[plan.id] ?? 0).doubleValue)
             }
             lastError = nil
         } catch {

@@ -42,6 +42,8 @@ extension V2TransactionEditorDraft {
                 try RecurringTransactionServiceV2(context: modelContext).update(
                     id: recurringTransactionID,
                     effectiveFrom: seriesEditStart,
+                    startsAt: (RecurrenceType(rawValue: draft.frequency)?.intervalInMonths ?? 1) > 1
+                        ? draft.scheduledDate : nil,
                     description: draft.title,
                     amountMinorUnits: money.minorUnits,
                     frequency: draft.frequency,

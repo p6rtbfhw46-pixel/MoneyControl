@@ -10,6 +10,13 @@ struct SaveResultNotice: Identifiable {
     let title: String
     let message: String
 
+    var isError = false
+
+    static func failure(_ message: String) -> SaveResultNotice {
+        SaveResultNotice(title: AppStrings.text(.errorTitle),
+                         message: message, isError: true)
+    }
+
     static func saved(_ message: String) -> SaveResultNotice {
         SaveResultNotice(
             title: AppStrings.text(.savedTitle),
@@ -19,8 +26,7 @@ struct SaveResultNotice: Identifiable {
 }
 
 struct SpendAccountSelectionStrip: View {
-    let accounts: [SpendAccount]
-    let accountMovements: [AccountMovement]
+    let accounts: [ManagementV2AccountRow]
     @Binding var selectedAccountID: UUID?
     var defaultAccountID: UUID? = nil
 
@@ -35,21 +41,20 @@ struct SpendAccountSelectionStrip: View {
         }
     }
 
-    private func accountButton(_ account: SpendAccount) -> some View {
+    private func accountButton(_ account: ManagementV2AccountRow) -> some View {
         let isSelected = (selectedAccountID ?? defaultAccountID) == account.id
-        let balance = account.balance(with: accountMovements)
+        let balance = NSDecimalNumber(decimal: account.balance.decimalValue).doubleValue
 
         return Button {
             selectedAccountID = account.id
         } label: {
             HStack(spacing: 8) {
-                Image(systemName: account.accountIcon.systemName)
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(isSelected ? AppPalette.surface : account.tint)
-                    .frame(width: 38, height: 38)
+                TransactionBrandIconView(brandIconURL: account.brand.url, brandDomain: account.brand.domain,
+                    fallbackSystemName: account.iconName, color: isSelected ? AppPalette.surface : account.tint,
+                    background: .clear, size: 38)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(account.displayName)
+                    Text(account.name)
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
                     Text(balance.currencyText)
@@ -214,11 +219,13 @@ struct SaveResultToast: View {
     let notice: SaveResultNotice
     var onDismiss: (() -> Void)?
 
+    private var tint: Color { notice.isError ? AppPalette.primary : AppPalette.positive }
+
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: "checkmark.circle.fill")
+            Image(systemName: notice.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                 .font(.system(size: 30, weight: .semibold))
-                .foregroundStyle(AppPalette.positive)
+                .foregroundStyle(tint)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(notice.title)
@@ -238,9 +245,9 @@ struct SaveResultToast: View {
         .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 16))
         .overlay {
             RoundedRectangle(cornerRadius: 16)
-                .stroke(AppPalette.positive.opacity(0.85), lineWidth: 2)
+                .stroke(tint.opacity(0.85), lineWidth: 2)
         }
-        .shadow(color: AppPalette.positive.opacity(0.24), radius: 18, y: 8)
+        .shadow(color: tint.opacity(0.24), radius: 18, y: 8)
         .accessibilityElement(children: .combine)
         .gesture(
             DragGesture(minimumDistance: 12)
@@ -270,6 +277,24 @@ private struct SaveResultToastPresenter: ViewModifier {
 }
 
 extension View {
+    func validationToast(_ message: Binding<String?>) -> some View {
+        overlay(alignment: .top) {
+            if let text = message.wrappedValue {
+                ValidationBanner(message: text)
+                    .accessibilityIdentifier("validation.toast")
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                    .onTapGesture { message.wrappedValue = nil }
+                    .task(id: text) {
+                        do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                        if message.wrappedValue == text { message.wrappedValue = nil }
+                    }
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .animation(.snappy, value: message.wrappedValue)
+    }
+
     func saveResultToastPresenter() -> some View {
         modifier(SaveResultToastPresenter())
     }
@@ -2358,6 +2383,7 @@ struct PaymentAmountPicker: View {
                                 title: AppStrings.text(.amountToPay),
                                 amount: $selectedAmount,
                                 maximumAmount: 1_000_000,
+                                footerAmount: max(remainingAmount - selectedAmount, 0),
                                 onConfirm: confirmPayment
                             )
                         }
@@ -2897,16 +2923,21 @@ struct MoneyAmountPicker: View {
     let title: String
     @Binding var amount: Double
     let maximumAmount: Double
-    let onConfirm: (() -> Void)?
+    let footerAmount: Double?
+    let canConfirm: Bool
+    let onConfirm: () -> Void
 
     @State private var amountText = ""
     @State private var isUpdatingText = false
     @FocusState private var isAmountFocused: Bool
 
-    init(title: String, amount: Binding<Double>, maximumAmount: Double, onConfirm: (() -> Void)? = nil) {
+    init(title: String, amount: Binding<Double>, maximumAmount: Double, footerAmount: Double? = nil,
+         canConfirm: Bool = true, onConfirm: @escaping () -> Void) {
         self.title = title
         self._amount = amount
         self.maximumAmount = maximumAmount
+        self.footerAmount = footerAmount
+        self.canConfirm = canConfirm
         self.onConfirm = onConfirm
     }
 
@@ -2955,11 +2986,7 @@ struct MoneyAmountPicker: View {
             HStack(spacing: 8) {
                 Button {
                     isAmountFocused = false
-                    if let onConfirm {
-                        onConfirm()
-                    } else {
-                        syncTextFromAmount()
-                    }
+                    onConfirm()
                 } label: {
                     Label(AppStrings.text(.confirm), systemImage: "keyboard.chevron.compact.down")
                         .font(.subheadline.bold())
@@ -2968,6 +2995,7 @@ struct MoneyAmountPicker: View {
                         .background(AppPalette.background, in: RoundedRectangle(cornerRadius: 12))
                 }
                 .buttonStyle(.plain)
+                .disabled(!canConfirm)
 
                 Button {
                     amount = 0
@@ -2983,7 +3011,8 @@ struct MoneyAmountPicker: View {
                 .buttonStyle(.plain)
             }
 
-            Text(amount.currencyText)
+            Text((footerAmount ?? amount).currencyText)
+                .accessibilityIdentifier("amount.footer")
                 .font(.headline)
                 .foregroundStyle(AppPalette.background)
                 .frame(maxWidth: .infinity, alignment: .center)

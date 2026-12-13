@@ -93,6 +93,7 @@ private struct SavingAnalyticsV2DetailView: View {
                             Text(movement.occurredAt.formatted(date: .abbreviated, time: .omitted))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
+                                .onAppear { viewModel?.loadMore(after: movement.id) }
                             Text(moneyText(MoneyV2Value(
                                 minorUnits: movement.amountMinorUnits,
                                 currencyCode: movement.currencyCode,
@@ -138,6 +139,7 @@ private struct CreditAnalyticsV2DetailView: View {
                             Text(movement.occurredAt.formatted(date: .abbreviated, time: .omitted))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
+                                .onAppear { viewModel?.loadMore(after: movement.id) }
                             Text(moneyText(MoneyV2Value(
                                 minorUnits: movement.amountMinorUnits,
                                 currencyCode: movement.currencyCode,

@@ -42,6 +42,12 @@ struct AnalyticsV2Snapshot: Equatable {
 @Observable
 final class AnalyticsV2ViewModel {
     private let context: ModelContext
+    private(set) var transactionYears: [Int] = []
+    @ObservationIgnored private var typeCache: (periods: [Int], points: [ExpenseTypePoint])?
+    private var creditSpending: [Int: [ExpenseType: Int64]] = [:]
+    private var coveredRepayments: [UUID: Int64] = [:]
+    private var creditNames: [UUID: String] = [:]
+    private var advanceEffects: Set<String> = []
     private var categoryTotals: [Int: [ExpenseCategory: Int64]] = [:]
     private let repositoryContext: DatabaseV2RepositoryContext
     private(set) var snapshot: AnalyticsV2Snapshot?
@@ -57,7 +63,27 @@ final class AnalyticsV2ViewModel {
         repositoryContext = DatabaseV2RepositoryContext(context: context)
     }
 
+    // Seek directly to the first valid movement after each year, skipping empty periods.
+    private func recordedYears() throws -> [Int] {
+        var years: [Int] = []
+        var lowerBound = 101
+        while true {
+            let minimum = lowerBound
+            var query = FetchDescriptor<MonthlyTransactionV2>(
+                predicate: #Predicate { $0.periodKey >= minimum && !$0.isExcluded && !$0.isCancelled },
+                sortBy: [SortDescriptor(\.periodKey)])
+            query.fetchLimit = 1
+            query.propertiesToFetch = [\.periodKey]
+            guard let key = try context.fetch(query).first?.periodKey else { break }
+            let year = key / 100
+            years.append(year)
+            lowerBound = (year + 1) * 100 + 1
+        }
+        return years
+    }
+
     func reload() {
+        typeCache = nil
         isLoading = true
         defer {
             isLoading = false
@@ -82,6 +108,7 @@ final class AnalyticsV2ViewModel {
                 currencyCode: currencyCode.isEmpty ? "EUR" : currencyCode,
                 minorUnitScale: scale
             )
+            transactionYears = try recordedYears()
             let summaries = try repositoryContext.summaries.allSummaries()
             periodClosingBalances = summaries.reduce(into: [:]) { result, summary in
                 result[summary.periodKey] = summary.actualClosingBalanceMinorUnits
@@ -95,7 +122,11 @@ final class AnalyticsV2ViewModel {
             let savingIDs = Set(savings.map(\.id))
             let creditIDs = Set(credits.map(\.id))
             let savingMovements = try context.fetch(FetchDescriptor<SavingMovementV2>())
-            let creditMovements = try context.fetch(FetchDescriptor<CreditMovementV2>())
+            let creditMovements = try context.fetch(FetchDescriptor<CreditMovementV2>(
+                sortBy: [SortDescriptor(\.occurredAt), SortDescriptor(\.effectID)]))
+            creditNames = Dictionary(uniqueKeysWithValues: credits.map { ($0.id, $0.name) })
+            try indexCreditSpending(creditMovements)
+            transactionYears = Set(transactionYears).union(creditSpending.keys.map { $0 / 100 }).sorted()
             savingHistory = history(current: savings.reduce(0) { $0 + $1.currentBalanceMinorUnits },
                                     movements: savingMovements.filter { savingIDs.contains($0.savingAccountID) }.map { ($0.occurredAt, $0.amountMinorUnits) })
             creditHistory = history(current: credits.reduce(0) { $0 + $1.currentBalanceMinorUnits },
@@ -103,6 +134,11 @@ final class AnalyticsV2ViewModel {
             lastError = nil
         } catch {
             snapshot = nil
+            transactionYears = []
+            creditSpending = [:]
+            coveredRepayments = [:]
+            creditNames = [:]
+            advanceEffects = []
             categoryTotals = [:]
             periodClosingBalances = [:]
             savingHistory = []
@@ -146,47 +182,91 @@ final class AnalyticsV2ViewModel {
             let movements = try context.fetch(FetchDescriptor<AccountMovementV2>(
                 predicate: #Predicate { $0.accountID == id && $0.occurredAt >= start && $0.occurredAt < cutoff },
                 sortBy: [SortDescriptor(\.occurredAt), SortDescriptor(\.effectID)]))
-            for movement in movements {
-                let value = MoneyV2Value(minorUnits: movement.amountMinorUnits, currencyCode: movement.currencyCode,
-                                         minorUnitScale: account.minorUnitScale).decimalValue
-                changes[calendar.startOfDay(for: movement.occurredAt), default: DailyCashChange()]
-                    .record(value, title: movement.transactionID == nil ? nil : movement.note)
+            for offset in stride(from: 0, to: movements.count, by: 200) {
+                let batch = movements.dropFirst(offset).prefix(200)
+                let ids = batch.compactMap(\.transactionID)
+                var names: [UUID: String] = [:]
+                if !ids.isEmpty {
+                    var query = FetchDescriptor<MonthlyTransactionV2>(predicate: #Predicate { ids.contains($0.id) })
+                    query.propertiesToFetch = [\.id, \.expenseName, \.descriptionText]
+                    for row in try context.fetch(query) { names[row.id] = row.expenseName ?? row.descriptionText }
+                }
+                for movement in batch {
+                    let value = MoneyV2Value(minorUnits: movement.amountMinorUnits, currencyCode: movement.currencyCode,
+                                             minorUnitScale: account.minorUnitScale).decimalValue
+                    let title = movement.transactionID.flatMap { names[$0] } ?? movement.note
+                    changes[calendar.startOfDay(for: movement.occurredAt), default: DailyCashChange()].record(value, title: title)
+                }
             }
         }
-        let rows = try context.fetch(FetchDescriptor<MonthlyTransactionV2>(
-            predicate: #Predicate { $0.scheduledDate >= start && $0.scheduledDate < endExclusive && !$0.isCancelled && !$0.isExcluded },
-            sortBy: [SortDescriptor(\.scheduledDate), SortDescriptor(\.id)]))
-        for row in rows {
-            let day = calendar.startOfDay(for: row.scheduledDate)
-            let isFuture = day >= tomorrow
-            let units = isFuture ? row.scheduledAmountMinorUnits - row.paidOrReceivedAmountMinorUnits : row.paidOrReceivedAmountMinorUnits
-            guard units > 0 else { continue }
+        for (day, row) in try forecastRows(today: today, endExclusive: endExclusive, calendar: calendar) where day >= start {
+            let units = row.scheduledAmountMinorUnits - row.paidOrReceivedAmountMinorUnits
             let scale = row.accountID.flatMap { scaleByAccount[$0] } ?? snapshot?.minorUnitScale ?? 2
             let value = MoneyV2Value(minorUnits: units, currencyCode: row.currencyCode, minorUnitScale: scale).decimalValue
-            let signed = row.kind == "income" ? value : -value
-            if isFuture {
-                changes[day, default: DailyCashChange()].record(signed, title: row.expenseName ?? row.descriptionText)
-            } else {
-                // Historical balances follow posting dates. The original calendar markers follow scheduled dates.
-                changes[day, default: DailyCashChange()].considerMarker(signed, title: row.expenseName ?? row.descriptionText)
-            }
+            changes[day, default: DailyCashChange()].record(row.kind == "income" ? value : -value,
+                                                           title: row.expenseName ?? row.descriptionText)
         }
         return changes
     }
 
-    func historicalSavingsBalance(for date: Date) -> Double? {
-        historicalValue(history: savingHistory, for: date)
+    private func forecastRows(today: Date, endExclusive: Date, calendar: Calendar) throws -> [(Date, MonthlyTransactionV2)] {
+        guard let start = calendar.dateInterval(of: .month, for: today)?.start,
+              let tomorrow = calendar.dateInterval(of: .day, for: today)?.end else { return [] }
+        let rows = try context.fetch(FetchDescriptor<MonthlyTransactionV2>(predicate: #Predicate {
+            $0.scheduledDate >= start && $0.scheduledDate < endExclusive && !$0.isCancelled && !$0.isExcluded
+                && $0.scheduledAmountMinorUnits > $0.paidOrReceivedAmountMinorUnits
+        }, sortBy: [SortDescriptor(\.scheduledDate), SortDescriptor(\.id)]))
+        return rows.compactMap { row -> (Date, MonthlyTransactionV2)? in
+            var day = calendar.startOfDay(for: row.scheduledDate)
+            if day < tomorrow || row.wholeMonthExpense == true {
+                guard let next = calendar.dateInterval(of: .month, for: day)?.end,
+                      let close = calendar.date(byAdding: .day, value: -1, to: next) else { return nil }
+                day = max(close, tomorrow)
+            }
+            return day < endExclusive ? (day, row) : nil
+        }.sorted { $0.0 < $1.0 }
     }
 
-    func historicalCreditDebt(for date: Date) -> Double? {
-        historicalValue(history: creditHistory, for: date)
+    func dailyAssetBalances(savings: Bool, from start: Date, through end: Date, today: Date,
+                            calendar: Calendar = .current) throws -> [Date: Double] {
+        guard let snapshot, let endExclusive = calendar.dateInterval(of: .day, for: end)?.end else { return [:] }
+        let history = savings ? savingHistory : creditHistory
+        let today = calendar.startOfDay(for: today)
+        var debts = Dictionary(uniqueKeysWithValues: try repositoryContext.creditAccounts.allAccounts().map { ($0.id, $0.currentBalanceMinorUnits) })
+        let savingIDs = Set(try repositoryContext.savingAccounts.allAccounts().map(\.id))
+        var changes: [Date: Int64] = [:]
+        for (day, row) in try forecastRows(today: today, endExclusive: endExclusive, calendar: calendar) where row.kind == "expense" {
+            let units = row.scheduledAmountMinorUnits - row.paidOrReceivedAmountMinorUnits
+            if savings, let id = row.linkedSavingID, savingIDs.contains(id) {
+                changes[day, default: 0] += units
+            } else if !savings, let id = row.linkedCreditID, let debt = debts[id] {
+                let payment = min(max(debt, 0), units)
+                debts[id] = debt - payment
+                changes[day, default: 0] -= payment
+            }
+        }
+        var result: [Date: Double] = [:]
+        var balance = savings ? snapshot.savingsMinorUnits : snapshot.creditDebtMinorUnits
+        var day = min(calendar.startOfDay(for: start), today)
+        var index = 0
+        while day < endExclusive, let next = calendar.date(byAdding: .day, value: 1, to: day) {
+            if day < today {
+                while index + 1 < history.count && history[index + 1].date < next { index += 1 }
+                if !history.isEmpty { result[day] = amount(history[index].balanceMinorUnits) }
+            } else {
+                balance += changes[day] ?? 0
+                result[day] = amount(balance)
+            }
+            day = next
+        }
+        return result
     }
 
     func netWorth(for date: Date, calendar: Calendar = .current) -> Double? {
         guard let accountBalance = closingBalance(for: date, calendar: calendar),
               let endOfMonth = calendar.dateInterval(of: .month, for: date)?.end,
-              let savings = historicalSavingsBalance(for: endOfMonth),
-              let creditDebt = historicalCreditDebt(for: endOfMonth)
+              let savings = historicalValue(history: savingHistory, before: endOfMonth),
+              let creditDebt = historicalValue(history: creditHistory, before: endOfMonth)
         else {
             return nil
         }
@@ -212,9 +292,9 @@ final class AnalyticsV2ViewModel {
         return result
     }
 
-    private func historicalValue(history: [(date: Date, balanceMinorUnits: Int64)], for date: Date) -> Double? {
+    private func historicalValue(history: [(date: Date, balanceMinorUnits: Int64)], before date: Date) -> Double? {
         guard let snapshot else { return nil }
-        guard let point = history.last(where: { $0.date <= date }) else { return nil }
+        guard let point = history.last(where: { $0.date < date }) else { return nil }
         return NSDecimalNumber(decimal: MoneyV2Value(minorUnits: point.balanceMinorUnits, currencyCode: snapshot.currencyCode, minorUnitScale: snapshot.minorUnitScale).decimalValue).doubleValue
     }
 
@@ -257,25 +337,111 @@ final class AnalyticsV2ViewModel {
         }
     }
 
-    func expenseTypePoints(in months: [Date], calendar: Calendar = .current) -> [ExpenseTypePoint] {
-        var totals: [String: (category: ExpenseCategory, minorUnits: Int64)] = [:]
-        for month in months {
-            let components = calendar.dateComponents([.year, .month], from: month)
-            guard let year = components.year, let monthNumber = components.month else { continue }
-            guard let transactions = try? repositoryContext.transactions.allTransactions(periodKey: year * 100 + monthNumber) else { continue }
-            for transaction in transactions where transaction.kind.lowercased() != "income" && !transaction.isExcluded && !transaction.isCancelled {
-                let category: ExpenseCategory = expenseCategory(transaction.category)
-                let title = transaction.descriptionText.isEmpty ? AppStrings.text(.expense) : transaction.descriptionText
-                let key = "\(category.rawValue)-\(title)"
-                let current = totals[key] ?? (category, 0)
-                totals[key] = (current.category, current.minorUnits + transaction.scheduledAmountMinorUnits)
+    private struct ExpenseType: Hashable {
+        let category: ExpenseCategory
+        let title: String
+    }
+
+    private func purchaseType(_ movement: CreditMovementV2) -> ExpenseType? {
+        guard creditNames[movement.creditAccountID] != nil,
+              movement.amountMinorUnits > 0,
+              ["debtIncrease", "purchase", "expense"].contains(movement.kind),
+              let category = ExpenseCategory(rawValue: movement.expenseCategory ?? ""),
+              let name = movement.expenseName, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !CreditExpenseUsage.isAdvance(name), !advanceEffects.contains("cash-advance::" + movement.effectID)
+        else { return nil }
+        return ExpenseType(category: category, title: CreditExpenseUsage.title(name, category: category))
+    }
+
+    // A purchase is paid to the merchant on its purchase date. Settling that same
+    // debt later is a cash movement, not another purchase in "Where you spent".
+    private func indexCreditSpending(_ movements: [CreditMovementV2]) throws {
+        creditSpending = [:]
+        coveredRepayments = [:]
+        advanceEffects = []
+        guard !movements.isEmpty else { return }
+        var advances = FetchDescriptor<AccountMovementV2>(predicate: #Predicate { $0.effectRole == "creditAdvance" })
+        advances.propertiesToFetch = [\.effectID]
+        advanceEffects = Set(try context.fetch(advances).map(\.effectID))
+
+        var outstanding: [UUID: Int64] = [:]
+        var coveredByEffect: [String: Int64] = [:]
+        for movement in movements {
+            let id = movement.creditAccountID
+            if let type = purchaseType(movement) {
+                let key = V2PeriodKey(date: movement.occurredAt, calendar: .current).rawValue
+                creditSpending[key, default: [:]][type, default: 0] += movement.amountMinorUnits
+                outstanding[id, default: 0] += movement.amountMinorUnits
+            } else if movement.kind == "payment", movement.amountMinorUnits < 0,
+                      let balance = outstanding[id], balance > 0 {
+                let covered = min(balance, -movement.amountMinorUnits)
+                outstanding[id] = balance - covered
+                if movement.effectID.hasPrefix("linked::") {
+                    coveredByEffect[String(movement.effectID.dropFirst("linked::".count))] = covered
+                }
             }
         }
-        return totals.map { key, value in
-            let money = MoneyV2Value(minorUnits: value.minorUnits, currencyCode: snapshot?.currencyCode ?? "EUR", minorUnitScale: snapshot?.minorUnitScale ?? 2)
-            let title = key.split(separator: "-", maxSplits: 1).last.map(String.init) ?? AppStrings.text(.expense)
-            return ExpenseTypePoint(title: title, category: value.category, amount: NSDecimalNumber(decimal: money.decimalValue).doubleValue)
-        }.sorted { $0.amount > $1.amount }
+        let effects = Array(coveredByEffect.keys)
+        for offset in stride(from: 0, to: effects.count, by: 200) {
+            let ids = Array(effects.dropFirst(offset).prefix(200))
+            var query = FetchDescriptor<PaymentHistoryEntryV2>(predicate: #Predicate { ids.contains($0.effectID) })
+            query.propertiesToFetch = [\.effectID, \.transactionID]
+            for entry in try context.fetch(query) {
+                coveredRepayments[entry.transactionID, default: 0] += coveredByEffect[entry.effectID] ?? 0
+            }
+        }
+    }
+
+    private func spendingAmounts(_ row: MonthlyTransactionV2) -> (scheduled: Int64, paid: Int64) {
+        let scheduled = row.scheduledAmountMinorUnits
+        let paid = min(max(row.paidOrReceivedAmountMinorUnits, 0), scheduled)
+        let covered = min(paid, coveredRepayments[row.id] ?? 0)
+        return (scheduled - covered, paid - covered)
+    }
+
+    private func expenseType(for row: MonthlyTransactionV2) -> ExpenseType {
+        let category = expenseCategory(row.category)
+        return ExpenseType(category: category, title: AppStrings.expenseTypeTitle(row.expenseName, category: category))
+    }
+
+    private func amount(_ units: Int64) -> Double {
+        let money = MoneyV2Value(minorUnits: units, currencyCode: snapshot?.currencyCode ?? "EUR",
+                                 minorUnitScale: snapshot?.minorUnitScale ?? 2)
+        return NSDecimalNumber(decimal: money.decimalValue).doubleValue
+    }
+
+    func expenseTypePoints(in months: [Date], calendar: Calendar = .current) -> [ExpenseTypePoint] {
+        let periods = months.map { V2PeriodKey(date: $0, calendar: calendar).rawValue }
+        if let typeCache, typeCache.periods == periods { return typeCache.points }
+        var totals: [ExpenseType: (scheduled: Int64, paid: Int64)] = [:]
+        for key in periods {
+            var query = FetchDescriptor<MonthlyTransactionV2>(predicate: #Predicate {
+                $0.periodKey == key && $0.kind == "expense" && !$0.isExcluded && !$0.isCancelled
+            })
+            query.propertiesToFetch = [\.id, \.expenseName, \.category, \.scheduledAmountMinorUnits, \.paidOrReceivedAmountMinorUnits]
+            for (type, purchase) in creditSpending[key] ?? [:] {
+                totals[type, default: (0, 0)].scheduled += purchase
+                totals[type, default: (0, 0)].paid += purchase
+            }
+            do {
+                try context.enumerate(query, batchSize: 200) { row in
+                    let type = self.expenseType(for: row)
+                    let (scheduled, paid) = self.spendingAmounts(row)
+                    guard scheduled > 0 else { return }
+                    totals[type, default: (0, 0)].scheduled += scheduled
+                    totals[type, default: (0, 0)].paid += paid
+                }
+            } catch { return [] }
+        }
+        let points = totals.map { type, value in
+            ExpenseTypePoint(title: type.title, category: type.category, amount: amount(value.scheduled),
+                             paidAmount: amount(value.paid), unpaidAmount: amount(value.scheduled - value.paid))
+        }.sorted {
+            if $0.amount != $1.amount { return $0.amount > $1.amount }
+            return $0.id.localizedCaseInsensitiveCompare($1.id) == .orderedAscending
+        }
+        typeCache = (periods, points)
+        return points
     }
 
     func expenseDetailLines(
@@ -288,17 +454,36 @@ final class AnalyticsV2ViewModel {
         for month in months {
             let components = calendar.dateComponents([.year, .month], from: month)
             guard let year = components.year, let monthNumber = components.month else { continue }
-            guard let transactions = try? repositoryContext.transactions.allTransactions(periodKey: year * 100 + monthNumber) else { continue }
+            let type = ExpenseType(category: category, title: title)
+            let key = year * 100 + monthNumber
+            if creditSpending[key]?[type] != nil, let interval = calendar.dateInterval(of: .month, for: month) {
+                let start = interval.start
+                let end = interval.end
+                let query = FetchDescriptor<CreditMovementV2>(predicate: #Predicate {
+                    $0.occurredAt >= start && $0.occurredAt < end && $0.amountMinorUnits > 0
+                })
+                for movement in (try? context.fetch(query)) ?? [] where purchaseType(movement) == type {
+                    let credit = creditNames[movement.creditAccountID] ?? CreditStrings.text(.credit)
+                    let note = movement.note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    let value = amount(movement.amountMinorUnits)
+                    lines.append(AnalyticsExpenseDetailLine(id: "credit-" + movement.effectID,
+                        name: note.isEmpty ? credit : "\(note) · \(credit)", date: movement.occurredAt,
+                        amount: value, paidAmount: value, unpaidAmount: 0,
+                        icon: ExpenseTypeIcon.name(for: title), tint: category.color))
+                }
+            }
+            guard let transactions = try? repositoryContext.transactions.allTransactions(periodKey: key) else { continue }
             for transaction in transactions where transaction.kind.lowercased() != "income" && !transaction.isExcluded && !transaction.isCancelled {
-                let transactionCategory: ExpenseCategory = expenseCategory(transaction.category)
-                guard transaction.descriptionText == title, transactionCategory == category else { continue }
-                let money = MoneyV2Value(minorUnits: transaction.scheduledAmountMinorUnits, currencyCode: transaction.currencyCode, minorUnitScale: snapshot?.minorUnitScale ?? 2)
+                guard expenseType(for: transaction) == type else { continue }
+                let (scheduled, paid) = spendingAmounts(transaction)
                 lines.append(AnalyticsExpenseDetailLine(
                     id: transaction.occurrenceIdentity,
-                    name: transaction.descriptionText,
+                    name: transaction.descriptionText.isEmpty ? title : transaction.descriptionText,
                     date: transaction.scheduledDate,
-                    amount: NSDecimalNumber(decimal: money.decimalValue).doubleValue,
-                    icon: ExpenseTypeIcon.name(for: transaction.descriptionText),
+                    amount: amount(scheduled),
+                    paidAmount: amount(paid),
+                    unpaidAmount: amount(scheduled - paid),
+                    icon: ExpenseTypeIcon.name(for: title),
                     tint: category.color
                 ))
             }

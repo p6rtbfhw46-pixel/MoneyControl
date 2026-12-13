@@ -99,10 +99,10 @@ struct AnalyticsEvolutionChart: View {
         GeometryReader { geometry in
             let axisWidth: CGFloat = 52
             let plotWidth = max(geometry.size.width - axisWidth - 6, 1)
-            let plotHeight = max(geometry.size.height - 34, 1)
+            let plotHeight = max(geometry.size.height - 52, 1)
             let chartFrame = CGRect(
                 x: axisWidth,
-                y: 12,
+                y: 24,
                 width: plotWidth,
                 height: plotHeight
             )
@@ -125,24 +125,14 @@ struct AnalyticsEvolutionChart: View {
                         .position(x: 23, y: y)
                 }
 
-                ScrollViewReader { proxy in
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        scrollablePlot(
-                            axisValues: values,
-                            viewportWidth: plotWidth,
-                            plotHeight: plotHeight
-                        )
-                    }
-                    .onAppear {
-                        scrollToToday(proxy: proxy)
-                    }
-                    .onChange(of: kind) {
-                        scrollToToday(proxy: proxy)
-                    }
-                    .onChange(of: points.count) {
-                        scrollToToday(proxy: proxy)
-                    }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    scrollablePlot(
+                        axisValues: values,
+                        viewportWidth: plotWidth,
+                        plotHeight: plotHeight
+                    )
                 }
+                .defaultScrollAnchor(initialAnchor, for: .initialOffset)
                 .frame(width: plotWidth, height: geometry.size.height)
                 .position(
                     x: axisWidth + plotWidth / 2,
@@ -152,18 +142,31 @@ struct AnalyticsEvolutionChart: View {
         }
     }
 
+    private let visibleDayCount = 26.0
+
+    // Place today a third of the way across the viewport, with forecasts visible.
+    private var initialAnchor: UnitPoint {
+        guard let index = points.firstIndex(where: { Calendar.current.isDate($0.month, inSameDayAs: today) }),
+              Double(points.count) > visibleDayCount else { return .leading }
+        let width = Double(points.count) / visibleDayCount
+        let todayX = width * Double(index) / Double(points.count - 1)
+        return UnitPoint(x: min(1, max(0, (todayX - 0.33) / (width - 1))), y: 0)
+    }
+
     private func scrollablePlot(
         axisValues: [Double],
         viewportWidth: CGFloat,
         plotHeight: CGFloat
     ) -> some View {
-        let visibleDayCount = 26.0
         let contentWidth = max(
             viewportWidth,
             viewportWidth * CGFloat(max(Double(points.count) / visibleDayCount, 1))
         )
-        let plotRect = CGRect(x: 0, y: 12, width: contentWidth, height: plotHeight)
-        let chartPoints = normalizedPoints(in: plotRect)
+        let plotRect = CGRect(x: 0, y: 24, width: contentWidth, height: plotHeight)
+        let chartPoints = points.enumerated().map { index, point in
+            CGPoint(x: contentWidth * CGFloat(index) / CGFloat(max(points.count - 1, 1)),
+                    y: axisY(point.value, values: axisValues, in: plotRect))
+        }
         let currentIndex = points.firstIndex {
             Calendar.current.isDate($0.month, inSameDayAs: today)
         } ?? min(60, max(points.count - 1, 0))
@@ -173,18 +176,6 @@ struct AnalyticsEvolutionChart: View {
             : []
 
         return ZStack(alignment: .topLeading) {
-            HStack(spacing: 0) {
-                ForEach(points) { point in
-                    Color.clear
-                        .frame(
-                            width: contentWidth / CGFloat(max(points.count, 1)),
-                            height: 1
-                        )
-                        .id(point.id)
-                }
-            }
-            .frame(width: contentWidth, height: 1)
-
             ForEach(axisValues.enumerated(), id: \.offset) { _, value in
                 let y = axisY(value, values: axisValues, in: plotRect)
 
@@ -200,7 +191,7 @@ struct AnalyticsEvolutionChart: View {
                       let last = historyPoints.last else { return }
                 path.move(to: CGPoint(x: first.x, y: plotRect.maxY))
                 path.addLine(to: first)
-                addSmoothLine(
+                addDailyLine(
                     to: &path,
                     points: historyPoints,
                     movesToFirstPoint: false
@@ -217,7 +208,7 @@ struct AnalyticsEvolutionChart: View {
             )
 
             Path { path in
-                addSmoothLine(to: &path, points: historyPoints)
+                addDailyLine(to: &path, points: historyPoints)
             }
             .stroke(
                 LinearGradient(
@@ -237,10 +228,10 @@ struct AnalyticsEvolutionChart: View {
             )
 
             Path { path in
-                addSmoothLine(to: &path, points: futurePoints)
+                addDailyLine(to: &path, points: futurePoints)
             }
             .stroke(
-                kind.tint.opacity(0.34),
+                kind.tint.opacity(0.65),
                 style: StrokeStyle(
                     lineWidth: 2.1,
                     lineCap: .round,
@@ -257,7 +248,7 @@ struct AnalyticsEvolutionChart: View {
                 }
                 .stroke(AppPalette.mutedText.opacity(0.24), lineWidth: 1)
 
-                Text("Hoje")
+                Text(AppStrings.text(.today))
                     .font(.caption2.bold())
                     .foregroundStyle(AppPalette.background)
                     .position(
@@ -296,7 +287,13 @@ struct AnalyticsEvolutionChart: View {
                 }
             }
         }
-        .frame(width: contentWidth, height: plotRect.maxY + 34)
+        .frame(width: contentWidth, height: plotRect.maxY + 28)
+        .contentShape(Rectangle())
+        .onTapGesture { location in
+            guard !points.isEmpty else { return }
+            let index = Int((location.x / contentWidth * CGFloat(points.count - 1)).rounded())
+            if points.indices.contains(index) { expandedMarkerID = points[index].id }
+        }
     }
 
     @ViewBuilder
@@ -313,12 +310,12 @@ struct AnalyticsEvolutionChart: View {
             ? AppPalette.background
             : (index > currentIndex ? kind.tint.opacity(0.62) : kind.tint)
 
-        if isCurrent || point.markerTitle != nil {
+        if isCurrent || point.markerTitle != nil || point.id == expandedMarkerID {
             Circle()
                 .fill(pointColor)
                 .frame(
-                    width: isCurrent ? 7 : 4.5,
-                    height: isCurrent ? 7 : 4.5
+                    width: point.id == expandedMarkerID ? 10 : (isCurrent ? 7 : 4.5),
+                    height: point.id == expandedMarkerID ? 10 : (isCurrent ? 7 : 4.5)
                 )
                 .overlay(Circle().stroke(AppPalette.surface, lineWidth: 1.5))
                 .position(position)
@@ -356,41 +353,12 @@ struct AnalyticsEvolutionChart: View {
               step.isFinite,
               step > 0 else { return [0] }
 
-        let roundedMaximum = ceil(maximum / step) * step
-        let roundedMinimum = minimum < -(step * 0.25)
-            ? floor(minimum / step) * step
-            : 0
-        var result: [Double] = []
-        var value = roundedMaximum
-
-        while value >= roundedMinimum, result.count < 6 {
-            result.append(value)
-            value -= step
-        }
-        if result.last != roundedMinimum {
-            result.append(roundedMinimum)
-        }
-        return result
-    }
-
-    private func normalizedPoints(in rect: CGRect) -> [CGPoint] {
-        guard points.count > 1 else { return [] }
-
-        let values = points.map(\.value)
-        let minimum = values.min() ?? 0
-        let maximum = values.max() ?? 1
-        let range = max(maximum - minimum, 1)
-        guard minimum.isFinite, maximum.isFinite, range.isFinite else {
-            return []
-        }
-
-        return points.enumerated().map { index, point in
-            let x = rect.minX
-                + rect.width * CGFloat(index) / CGFloat(points.count - 1)
-            let normalizedY = (point.value - minimum) / range
-            let y = rect.minY + rect.height * CGFloat(1 - normalizedY)
-            return CGPoint(x: x, y: y)
-        }
+        let upper = ceil(maximum / step) * step
+        let lower = floor(minimum / step) * step
+        let roundedMaximum = upper == lower ? upper + step : upper
+        let roundedMinimum = upper == lower ? lower - step : lower
+        let count = Int(((roundedMaximum - roundedMinimum) / step).rounded())
+        return (0...max(1, count)).map { roundedMaximum - Double($0) * step }
     }
 
     private func roundedAxisStep(for rawStep: Double) -> Double {
@@ -415,8 +383,8 @@ struct AnalyticsEvolutionChart: View {
     ) -> CGFloat {
         guard let maximum = values.first,
               let minimum = values.last else { return rect.midY }
-        let range = max(maximum - minimum, 1)
-        guard value.isFinite,
+        let range = maximum - minimum
+        guard range > 0, value.isFinite,
               maximum.isFinite,
               minimum.isFinite,
               range.isFinite else { return rect.midY }
@@ -426,70 +394,25 @@ struct AnalyticsEvolutionChart: View {
     }
 
     private func axisLabel(_ value: Double) -> String {
-        let displayedValue = kind == .credits ? -value : value
         let formatter = NumberFormatter()
-        formatter.numberStyle = .currency
-        formatter.currencySymbol = "€"
-        formatter.maximumFractionDigits = 0
-        formatter.minimumFractionDigits = 0
         formatter.locale = Locale(identifier: AppStrings.currentLocaleIdentifier)
-        return formatter.string(from: NSNumber(value: displayedValue))
-            ?? displayedValue.currencyText
-    }
-
-    private func scrollToToday(proxy: ScrollViewProxy) {
-        guard let todayID = points.first(where: {
-            Calendar.current.isDate($0.month, inSameDayAs: today)
-        })?.id else { return }
-
-        Task { @MainActor in
-            await Task.yield()
-            proxy.scrollTo(todayID, anchor: UnitPoint(x: 0.28, y: 0.5))
-        }
+        formatter.numberStyle = .decimal
+        formatter.maximumFractionDigits = 2
+        return formatter.string(from: NSNumber(value: value)) ?? value.currencyText
     }
 
     private func shouldShowDateLabel(
         at index: Int,
         point: LightweightEvolutionPoint
     ) -> Bool {
-        let calendar = Calendar.current
-        let day = calendar.component(.day, from: point.month)
-        let lastDay = calendar.range(
-            of: .day,
-            in: .month,
-            for: point.month
-        )?.count ?? 30
-        let middleDay = max(1, Int(ceil(Double(lastDay) / 2)))
-
-        return day == 1
-            || day == middleDay
-            || day == lastDay
-            || index == 0
-            || index == points.count - 1
+        index.isMultiple(of: 7) && index > 0 && index < points.count - 2
     }
 
     private func monthTitle(_ month: Date) -> String {
-        let calendar = Calendar.current
-        let day = calendar.component(.day, from: month)
-        let lastDay = calendar.range(
-            of: .day,
-            in: .month,
-            for: month
-        )?.count ?? 30
-        let middleDay = max(1, Int(ceil(Double(lastDay) / 2)))
-
-        if day == middleDay {
-            let formatter = DateFormatter()
-            formatter.locale = Locale(
-                identifier: AppStrings.currentLocaleIdentifier
-            )
-            formatter.setLocalizedDateFormatFromTemplate("MMM")
-            return formatter.string(from: month).capitalized
-        }
-        return "\(day)"
+        month.formatted(.dateTime.locale(Locale(identifier: AppStrings.currentLocaleIdentifier)).day().month(.abbreviated))
     }
 
-    private func addSmoothLine(
+    private func addDailyLine(
         to path: inout Path,
         points: [CGPoint],
         movesToFirstPoint: Bool = true
@@ -500,22 +423,7 @@ struct AnalyticsEvolutionChart: View {
         }
         guard points.count > 1 else { return }
 
-        for index in 1..<points.count {
-            let previousPrevious = points[max(index - 2, 0)]
-            let previous = points[index - 1]
-            let current = points[index]
-            let next = points[min(index + 1, points.count - 1)]
-            let tension: CGFloat = 0.42
-            let control1 = CGPoint(
-                x: previous.x + (current.x - previousPrevious.x) * tension / 3,
-                y: previous.y + (current.y - previousPrevious.y) * tension / 3
-            )
-            let control2 = CGPoint(
-                x: current.x - (next.x - previous.x) * tension / 3,
-                y: current.y - (next.y - previous.y) * tension / 3
-            )
-            path.addCurve(to: current, control1: control1, control2: control2)
-        }
+        for point in points.dropFirst() { path.addLine(to: point) }
     }
 }
 
@@ -644,7 +552,7 @@ private struct AnalyticsEvolutionMiniSummaryCard: View {
                 let chartPoints = normalizedPoints(in: geometry.size)
 
                 Path { path in
-                    addSmoothLine(to: &path, points: chartPoints)
+                    addDailyLine(to: &path, points: chartPoints)
                 }
                 .stroke(
                     kind.tint,
@@ -682,27 +590,12 @@ private struct AnalyticsEvolutionMiniSummaryCard: View {
         }
     }
 
-    private func addSmoothLine(to path: inout Path, points: [CGPoint]) {
+    private func addDailyLine(to path: inout Path, points: [CGPoint]) {
         guard let first = points.first else { return }
         path.move(to: first)
         guard points.count > 1 else { return }
 
-        for index in 1..<points.count {
-            let previousPrevious = points[max(index - 2, 0)]
-            let previous = points[index - 1]
-            let current = points[index]
-            let next = points[min(index + 1, points.count - 1)]
-            let tension: CGFloat = 0.42
-            let control1 = CGPoint(
-                x: previous.x + (current.x - previousPrevious.x) * tension / 3,
-                y: previous.y + (current.y - previousPrevious.y) * tension / 3
-            )
-            let control2 = CGPoint(
-                x: current.x - (next.x - previous.x) * tension / 3,
-                y: current.y - (next.y - previous.y) * tension / 3
-            )
-            path.addCurve(to: current, control1: control1, control2: control2)
-        }
+        for point in points.dropFirst() { path.addLine(to: point) }
     }
 }
 

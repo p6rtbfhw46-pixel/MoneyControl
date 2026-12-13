@@ -7,26 +7,37 @@ import Charts
 import SwiftData
 import SwiftUI
 
+extension Notification.Name {
+    static let creditsDidChange = Notification.Name("SpendWiseCreditsDidChange")
+}
+
+private extension ManagementV2AssetRow {
+    var creditStatus: CreditStatus { CreditStatus(rawValue: status) ?? .active }
+    var type: CreditType { CreditType(rawValue: creditType ?? "") ?? .other }
+    var displayName: String {
+        let detail = details?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return detail.isEmpty ? name : "\(name) - \(detail)"
+    }
+    var creditLimit: Double? {
+        limitOrTargetMinorUnits.map {
+            NSDecimalNumber(decimal: MoneyV2Value(minorUnits: $0, currencyCode: currencyCode, minorUnitScale: 2).decimalValue).doubleValue
+        }
+    }
+}
+
 struct CreditsSettingsView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.modelContext) private var modelContext
-    private let creditAccounts: [CreditAccount] = []
-    private let creditMovements: [CreditMovement] = []
-
+    private var creditAccounts: [ManagementV2AssetRow] { v2ViewModel?.rows ?? [] }
     @State private var editorRequest: CreditEditorRequest?
-    @State private var selectedCredit: CreditAccount?
+    @State private var selectedCredit: ManagementV2AssetRow?
     @State private var showsSettled = false
     @State private var v2ViewModel: CreditAccountsV2ViewModel?
-    @State private var showsV2Editor = false
 
-    private var visibleCredits: [CreditAccount] {
+    private var visibleCredits: [ManagementV2AssetRow] {
         creditAccounts
             .filter { showsSettled || $0.creditStatus == .active }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-    }
-
-    private var usesV2OnlyCredits: Bool {
-        creditAccounts.isEmpty && !(v2ViewModel?.rows.isEmpty ?? true)
     }
 
     var body: some View {
@@ -36,23 +47,14 @@ struct CreditsSettingsView: View {
                     creditsHeroImage
                 }
 
-                if !usesV2OnlyCredits && creditAccounts.contains(where: { $0.creditStatus == .settled }) {
+                if creditAccounts.contains(where: { $0.creditStatus == .settled }) {
                     Toggle(CreditStrings.text(.showSettled), isOn: $showsSettled)
                         .font(.subheadline.weight(.semibold))
                         .tint(AppPalette.primary)
                         .padding(.horizontal, 4)
                 }
 
-                if usesV2OnlyCredits {
-                    ForEach(v2ViewModel?.rows ?? []) { row in
-                        NavigationLink {
-                            CreditAccountV2DetailView(accountID: row.id)
-                        } label: {
-                            CreditV2SummaryCard(row: row)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                } else if visibleCredits.isEmpty {
+                if visibleCredits.isEmpty {
                     ContentUnavailableView(
                         CreditStrings.text(.emptyTitle),
                         systemImage: "creditcard",
@@ -67,7 +69,7 @@ struct CreditsSettingsView: View {
                         } label: {
                             CreditSummaryCard(
                                 credit: credit,
-                                movements: creditMovements.filter { $0.creditID == credit.id }
+                                variation: NSDecimalNumber(decimal: v2ViewModel?.variations[credit.id] ?? 0).doubleValue
                             )
                         }
                         .buttonStyle(.plain)
@@ -75,11 +77,7 @@ struct CreditsSettingsView: View {
                 }
 
                 Button {
-                    if usesV2OnlyCredits {
-                        showsV2Editor = true
-                    } else {
-                        editorRequest = CreditEditorRequest()
-                    }
+                    editorRequest = CreditEditorRequest()
                 } label: {
                     Label(CreditStrings.text(.addCredit), systemImage: "plus.circle.fill")
                         .font(.headline.weight(.semibold))
@@ -94,18 +92,20 @@ struct CreditsSettingsView: View {
         .background(AppPalette.appBackground)
         .task {
             let viewModel = CreditAccountsV2ViewModel(context: modelContext)
-            viewModel.reload()
+            viewModel.reload(variationMonth: .now)
             v2ViewModel = viewModel
         }
-        .sheet(item: $editorRequest) { request in
+        .sheet(item: $editorRequest, onDismiss: reload) { request in
             CreditEditor(request: request)
         }
-        .sheet(isPresented: $showsV2Editor) {
-            CreditEditorV2View()
+        .sheet(item: $selectedCredit, onDismiss: reload) { credit in
+            CreditAccountV2DetailView(accountID: credit.id)
         }
-        .sheet(item: $selectedCredit) { credit in
-            CreditDetailView(credit: credit)
-        }
+    }
+
+    private func reload() {
+        v2ViewModel?.reload(variationMonth: .now)
+        NotificationCenter.default.post(name: .creditsDidChange, object: nil)
     }
 
     private var creditsHeroImage: some View {
@@ -119,11 +119,9 @@ struct CreditsSettingsView: View {
 }
 
 private struct CreditSummaryCard: View {
-    let credit: CreditAccount
-    let movements: [CreditMovement]
-
-    private var balance: Double { credit.balance(with: movements) }
-    private var variation: Double { credit.monthVariation(in: Date().monthStart, movements: movements) }
+    let credit: ManagementV2AssetRow
+    let variation: Double
+    private var balance: Double { NSDecimalNumber(decimal: credit.balance.decimalValue).doubleValue }
     private var usedRatio: Double? {
         guard let limit = credit.creditLimit, limit > 0 else { return nil }
         return min(max(balance / limit, 0), 1)
@@ -132,7 +130,7 @@ private struct CreditSummaryCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 12) {
-                Image(systemName: credit.creditType.iconName)
+                Image(systemName: credit.type.iconName)
                     .font(.title2)
                     .foregroundStyle(AppPalette.background)
                     .frame(width: 46, height: 46)
@@ -142,7 +140,7 @@ private struct CreditSummaryCard: View {
                     Text(credit.displayName)
                         .font(.headline.bold())
                         .foregroundStyle(AppPalette.background)
-                    Text(credit.creditType.title)
+                    Text(credit.type.title)
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(AppPalette.mutedText)
                 }
@@ -196,23 +194,13 @@ private struct CreditSummaryCard: View {
 
 struct CreditEditorRequest: Identifiable {
     let id = UUID()
-    let credit: CreditAccount?
-
-    init(credit: CreditAccount? = nil) {
-        self.credit = credit
-    }
+    var accountID: UUID? = nil
 }
 
-private struct CreditEditor: View {
+struct CreditEditor: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
-    private let allMovements: [CreditMovement] = []
-    private let spendAccounts: [SpendAccount] = []
-    private let accountMovements: [AccountMovement] = []
-    private let savingAccounts: [SavingAccount] = []
-    private let savingMovements: [SavingMovement] = []
-    private let creditAccounts: [CreditAccount] = []
-    private let transactions: [MoneyTransaction] = []
+    @State private var currencyCode: String?
 
     let request: CreditEditorRequest
     var onDelete: (() -> Void)? = nil
@@ -228,37 +216,11 @@ private struct CreditEditor: View {
     @State private var isCreditLimitExpanded = false
     @State private var saveNotice: SaveResultNotice?
 
-    private var isEditing: Bool { request.credit != nil }
-    private var auditBalance: Double {
-        AuditSnapshot.totalBalance(
-            spendAccounts: spendAccounts,
-            accountMovements: accountMovements,
-            savingAccounts: savingAccounts,
-            savingMovements: savingMovements,
-            creditAccounts: creditAccounts,
-            creditMovements: allMovements
-        )
-    }
-
-    private func insertAuditLog(action: AuditLogAction, title: String, amount: Double = 0, balanceAfter: Double? = nil, creditID: UUID? = nil, note: String? = nil) {
-        modelContext.insert(AuditLogEntry(
-            action: action.rawValue,
-            title: title,
-            details: note ?? "",
-            amount: amount,
-            balanceAfter: balanceAfter ?? auditBalance,
-            creditID: creditID
-        ))
-    }
+    private var isEditing: Bool { request.accountID != nil }
 
     var body: some View {
         NavigationStack {
             Form {
-                if let validationMessage {
-                    ValidationBanner(message: validationMessage)
-                        .listRowBackground(AppPalette.appBackground)
-                }
-
                 Section {
                     creditTypePicker
 
@@ -327,6 +289,7 @@ private struct CreditEditor: View {
             } message: {
                 Text(CreditStrings.text(.deleteCreditMessage))
             }
+            .validationToast($validationMessage)
             .saveResultAlert($saveNotice, onDismiss: dismiss.callAsFunction)
         }
     }
@@ -393,13 +356,20 @@ private struct CreditEditor: View {
     }
 
     private func loadInitialValues() {
-        guard let credit = request.credit else { return }
-        name = credit.name
-        details = credit.details
-        type = credit.creditType
-        currentDebt = credit.initialDebt
-        creditLimit = credit.creditLimit ?? 0
-        status = credit.creditStatus
+        guard let id = request.accountID, currencyCode == nil else { return }
+        do {
+            guard let credit = try CreditAccountV2Repository(context: modelContext).account(id: id) else {
+                throw AssetAccountServiceV2Error.accountNotFound
+            }
+            name = credit.name
+            details = credit.details ?? ""
+            type = CreditType(rawValue: credit.creditType) ?? .other
+            creditLimit = credit.creditLimitMinorUnits.map {
+                NSDecimalNumber(decimal: MoneyV2Value(minorUnits: $0, currencyCode: credit.currencyCode, minorUnitScale: 2).decimalValue).doubleValue
+            } ?? 0
+            status = CreditStatus(rawValue: credit.status) ?? .active
+            currencyCode = credit.currencyCode
+        } catch { validationMessage = error.localizedDescription }
     }
 
     private var creditLimitDisclosure: some View {
@@ -453,108 +423,79 @@ private struct CreditEditor: View {
             return
         }
 
-        guard currentDebt > 0 || isEditing else {
+        guard currentDebt > 0 || type == .creditCard || isEditing else {
             validationMessage = CreditStrings.text(.fillCreditValue)
             return
         }
 
-        let isNewCredit = request.credit == nil
-        let balanceBefore = auditBalance
-
-        if isNewCredit {
-            let currency = AppPreferences.selectedCurrencyCode.isEmpty ? "EUR" : AppPreferences.selectedCurrencyCode
-            let openingBalance = MoneyV2Value(
-                legacyDouble: currentDebt,
-                currencyCode: currency,
-                minorUnitScale: 2
-            )
-            do {
-                _ = try AssetAccountServiceV2(context: modelContext).createCreditAccount(
-                    name: trimmedName,
-                    initialDebtMinorUnits: openingBalance.minorUnits,
-                    currencyCode: currency
-                )
-                SaveResultNoticeCenter.shared.show(.saved(String(
-                    format: AppStrings.text(.creditCreatedMessage),
-                    trimmedName
-                )))
-                dismiss()
-                return
-            } catch {
-                SaveResultNoticeCenter.shared.show(.saved(error.localizedDescription))
+        let currency = currencyCode ?? (AppPreferences.selectedCurrencyCode.isEmpty ? "EUR" : AppPreferences.selectedCurrencyCode)
+        let limit = creditLimit > 0
+            ? MoneyV2Value(legacyDouble: creditLimit, currencyCode: currency, minorUnitScale: 2).minorUnits : nil
+        let service = AssetAccountServiceV2(context: modelContext)
+        do {
+            if let id = request.accountID {
+                guard currencyCode != nil else { return }
+                try service.updateCreditAccount(id: id, name: trimmedName, details: trimmedDetails.isEmpty ? nil : trimmedDetails,
+                    creditType: type.rawValue, creditLimitMinorUnits: limit, status: status.rawValue,
+                    operationID: "credit-editor-update::\(UUID().uuidString)")
+            } else {
+                let opening = MoneyV2Value(legacyDouble: currentDebt, currencyCode: currency, minorUnitScale: 2)
+                _ = try service.createCreditAccount(name: trimmedName, initialDebtMinorUnits: opening.minorUnits,
+                    currencyCode: currency, details: trimmedDetails.isEmpty ? nil : trimmedDetails,
+                    creditType: type.rawValue, creditLimitMinorUnits: limit, status: status.rawValue)
             }
-        } else if let existingCredit = request.credit {
-            let currency = AppPreferences.selectedCurrencyCode.isEmpty ? "EUR" : AppPreferences.selectedCurrencyCode
-            let limitMinorUnits = creditLimit > 0
-                ? MoneyV2Value(legacyDouble: creditLimit, currencyCode: currency, minorUnitScale: 2).minorUnits
-                : nil
-            do {
-                try AssetAccountServiceV2(context: modelContext).updateCreditAccount(
-                    id: existingCredit.id,
-                    name: trimmedName,
-                    details: trimmedDetails.isEmpty ? nil : trimmedDetails,
-                    creditType: type.rawValue,
-                    creditLimitMinorUnits: limitMinorUnits,
-                    status: status.rawValue,
-                    operationID: "credit-editor-update::\(existingCredit.id.uuidString)::\(trimmedName)::\(status.rawValue)"
-                )
-                SaveResultNoticeCenter.shared.show(.saved(String(
-                    format: AppStrings.text(.creditUpdatedMessage),
-                    trimmedName
-                )))
-                dismiss()
-                return
-            } catch {
-                SaveResultNoticeCenter.shared.show(.saved(error.localizedDescription))
-            }
+            SaveResultNoticeCenter.shared.show(.saved(String(
+                format: AppStrings.text(isEditing ? .creditUpdatedMessage : .creditCreatedMessage), trimmedName)))
+            dismiss()
+        } catch {
+            modelContext.rollback()
+            validationMessage = error.localizedDescription
         }
-
-
     }
 
     private func deleteCredit() {
-        guard let credit = request.credit else { return }
-        let balanceBefore = auditBalance
-        let deletedDebt = credit.balance(with: allMovements)
-
-        insertAuditLog(
-            action: .creditDeleted,
-            title: credit.displayName,
-            amount: deletedDebt,
-            balanceAfter: balanceBefore + deletedDebt,
-            creditID: credit.id,
-            note: credit.details.isEmpty ? nil : credit.details
-        )
-
-        allMovements
-            .filter { $0.creditID == credit.id }
-            .forEach(modelContext.delete)
-
-        transactions
-            .filter { $0.linkedCreditID == credit.id }
-            .forEach { transaction in
-                transaction.linkedCreditID = nil
-                transaction.linkedCreditMovementID = nil
-            }
-
-        modelContext.delete(credit)
-        onDelete?()
-        dismiss()
+        guard let id = request.accountID else { return }
+        do {
+            try AssetAccountServiceV2(context: modelContext).deleteCreditAccount(id: id,
+                operationID: "credit-editor-delete::\(UUID().uuidString)", confirmed: true)
+            onDelete?()
+            dismiss()
+        } catch { validationMessage = error.localizedDescription }
     }
+}
+
+private extension CreditAccountV2Presentation {
+    var creditStatus: CreditStatus { CreditStatus(rawValue: status) ?? .active }
+    var type: CreditType { CreditType(rawValue: creditType) ?? .other }
+    var creditLimit: Double? { creditLimitMinorUnits.map { amount($0) } }
+    var displayName: String {
+        let detail = details?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return detail.isEmpty ? name : "\(name) - \(detail)"
+    }
+}
+
+private extension CreditMovementV2Presentation {
+    var movementKind: CreditMovementKind {
+        if kind == "expense" || kind == "purchase" { return .debtIncrease }
+        return CreditMovementKind(rawValue: kind) ?? .adjustment
+    }
+    var balanceEffect: Double {
+        NSDecimalNumber(decimal: MoneyV2Value(minorUnits: amountMinorUnits, currencyCode: currencyCode, minorUnitScale: 2).decimalValue).doubleValue
+    }
+    var signedAmountText: String { (amountMinorUnits > 0 ? "+" : "") + balanceEffect.currencyText }
 }
 
 struct CreditDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
-    private let allMovements: [CreditMovement] = []
-    private let spendAccounts: [SpendAccount] = []
-    private let accountMovements: [AccountMovement] = []
-    private let savingAccounts: [SavingAccount] = []
-    private let savingMovements: [SavingMovement] = []
-    private let creditAccounts: [CreditAccount] = []
+    let credit: CreditAccountV2Presentation
+    let viewModel: CreditDetailV2ViewModel
 
-    let credit: CreditAccount
-
+    @State private var filteredMovements: [CreditMovementV2Presentation] = []
+    @State private var positiveMovementTotal: Double = 0
+    @State private var negativeMovementTotal: Double = 0
+    @State private var nextOffset = 0
+    @State private var hasMore = true
     @State private var creditEditorRequest: CreditEditorRequest?
     @State private var movementEditorRequest: CreditMovementEditorRequest?
     @State private var isEvolutionExpanded = false
@@ -562,36 +503,11 @@ struct CreditDetailView: View {
     @State private var selectedMovementYear = Calendar.current.component(.year, from: Date())
     @State private var selectedMovementMonth: Int? = Calendar.current.component(.month, from: Date())
     @State private var selectedCreditUsageID: String?
-    @State private var v2ViewModel: CreditDetailV2ViewModel?
-
-    private var movements: [CreditMovement] { credit.movements(from: allMovements) }
-    private var balance: Double {
-        guard let presentation = v2ViewModel?.presentation else { return credit.balance(with: allMovements) }
-        return NSDecimalNumber(decimal: MoneyV2Value(minorUnits: presentation.balanceMinorUnits, currencyCode: presentation.currencyCode, minorUnitScale: 2).decimalValue).doubleValue
-    }
+    private var balance: Double { credit.amount(credit.balanceMinorUnits) }
     private var monthStart: Date { Date().monthStart }
-    private var monthIncrease: Double {
-        guard let presentation = v2ViewModel?.presentation else { return credit.monthDebtIncrease(in: monthStart, movements: allMovements) }
-        return Double(presentation.monthIncreaseMinorUnits) / 100
-    }
-    private var monthPaid: Double {
-        guard let presentation = v2ViewModel?.presentation else { return credit.monthPaid(in: monthStart, movements: allMovements) }
-        return Double(presentation.monthPaidMinorUnits) / 100
-    }
-    private var monthVariation: Double {
-        guard let presentation = v2ViewModel?.presentation else { return credit.monthVariation(in: monthStart, movements: allMovements) }
-        return Double(presentation.monthVariationMinorUnits) / 100
-    }
-    private var auditBalance: Double {
-        AuditSnapshot.totalBalance(
-            spendAccounts: spendAccounts,
-            accountMovements: accountMovements,
-            savingAccounts: savingAccounts,
-            savingMovements: savingMovements,
-            creditAccounts: creditAccounts,
-            creditMovements: allMovements
-        )
-    }
+    private var monthIncrease: Double { credit.amount(credit.monthIncreaseMinorUnits) }
+    private var monthPaid: Double { credit.amount(credit.monthPaidMinorUnits) }
+    private var monthVariation: Double { credit.amount(credit.monthVariationMinorUnits) }
 
     var body: some View {
         NavigationStack {
@@ -623,24 +539,24 @@ struct CreditDetailView: View {
                             movementEditorRequest = CreditMovementEditorRequest(credit: credit)
                         }
                         Button(CreditStrings.text(.editCredit), systemImage: "pencil") {
-                            creditEditorRequest = CreditEditorRequest(credit: credit)
+                            creditEditorRequest = CreditEditorRequest(accountID: credit.id)
                         }
                     } label: {
                         Image(systemName: "ellipsis.circle")
                     }
+                    .accessibilityIdentifier("credit.detail.actions")
                 }
             }
-            .task {
-                let viewModel = CreditDetailV2ViewModel(context: modelContext, accountID: credit.id)
-                viewModel.reload()
-                v2ViewModel = viewModel
-            }
-            .sheet(item: $creditEditorRequest) { request in
+            .task { reloadRows() }
+            .onChange(of: selectedMovementYear) { _, _ in reloadRows() }
+            .onChange(of: selectedMovementMonth) { _, _ in reloadRows() }
+            .onChange(of: selectedCreditUsageID) { _, _ in reloadRows() }
+            .sheet(item: $creditEditorRequest, onDismiss: reload) { request in
                 CreditEditor(request: request) {
                     dismiss()
                 }
             }
-            .sheet(item: $movementEditorRequest) { request in
+            .sheet(item: $movementEditorRequest, onDismiss: reload) { request in
                 CreditMovementEditor(request: request)
             }
         }
@@ -755,8 +671,7 @@ struct CreditDetailView: View {
                     .font(.subheadline.bold())
                     .foregroundStyle(AppPalette.background)
                 Button(CreditStrings.text(.markAsSettled)) {
-                    credit.status = CreditStatus.settled.rawValue
-                    insertAuditLog(action: .creditUpdated, title: credit.displayName, creditID: credit.id)
+                    settle()
                 }
                 .liquidGlassButtonStyle(prominent: true)
                 .tint(AppPalette.positive)
@@ -795,7 +710,7 @@ struct CreditDetailView: View {
                     .frame(maxWidth: .infinity, minHeight: 150)
             } else {
                 ForEach(movementGroups) { group in
-                    VStack(alignment: .leading, spacing: 8) {
+                    LazyVStack(alignment: .leading, spacing: 8) {
                         Text(group.month.monthTitle)
                             .font(.subheadline.bold())
                             .foregroundStyle(AppPalette.mutedText)
@@ -805,6 +720,7 @@ struct CreditDetailView: View {
                                 onEdit: { movementEditorRequest = CreditMovementEditorRequest(credit: credit, movement: movement) },
                                 onDelete: { deleteMovement(movement) }
                             )
+                            .onAppear { if movement.id == filteredMovements.last?.id { loadPage() } }
                         }
                     }
                 }
@@ -949,90 +865,105 @@ struct CreditDetailView: View {
         .background(AppPalette.appBackground, in: RoundedRectangle(cornerRadius: 12))
     }
 
-    private var availableMovementYears: [Int] {
-        let currentYear = Calendar.current.component(.year, from: Date())
-        let movementYears = movements.map { Calendar.current.component(.year, from: $0.date) }
-        return Array(Set(movementYears + [currentYear])).sorted(by: >)
-    }
+    private var availableMovementYears: [Int] { credit.summary.years }
 
-    private var filteredMovements: [CreditMovement] {
+    private func movementQuery() -> FetchDescriptor<CreditMovementV2> {
         let calendar = Calendar.current
-        return movements.filter { movement in
-            guard calendar.component(.year, from: movement.date) == selectedMovementYear else {
-                return false
-            }
-            if let selectedMovementMonth,
-               calendar.component(.month, from: movement.date) != selectedMovementMonth {
-                return false
-            }
-            if let selectedCreditUsageID,
-               creditUsageOption(for: movement).id != selectedCreditUsageID {
-                return false
-            }
-            return true
-        }
+        let date = calendar.date(from: DateComponents(year: selectedMovementYear, month: selectedMovementMonth ?? 1, day: 1)) ?? monthStart
+        let range = calendar.dateInterval(of: selectedMovementMonth == nil ? .year : .month, for: date)!
+        let start = range.start
+        let end = range.end
+        let id = credit.id
+        return FetchDescriptor<CreditMovementV2>(predicate: #Predicate {
+            $0.creditAccountID == id && $0.occurredAt >= start && $0.occurredAt < end && $0.kind != "openingBalance"
+        }, sortBy: [SortDescriptor(\.occurredAt, order: .reverse), SortDescriptor(\.effectID)])
     }
 
-    private func creditUsageOption(for movement: CreditMovement) -> CreditAccountExpenseTypeOption {
-        guard let expenseName = movement.expenseName,
-              !expenseName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              let option = CreditAccountExpenseTypeOption.creditUsageOptions.first(where: {
-                  $0.name.caseInsensitiveCompare(expenseName) == .orderedSame
-              }) else {
-            return CreditAccountExpenseTypeOption.other
-        }
-        return option
+    private func matches(_ row: CreditMovementV2) -> Bool {
+        guard let selectedCreditUsageID else { return true }
+        let name = row.expenseName ?? ""
+        let usage = CreditAccountExpenseTypeOption.creditUsageOptions.first {
+            $0.name.caseInsensitiveCompare(name) == .orderedSame
+        } ?? .other
+        return usage.id == selectedCreditUsageID
     }
 
-    private var positiveMovementTotal: Double {
-        filteredMovements.reduce(0) { total, movement in
-            total + max(movement.balanceEffect, 0)
-        }
+    private func reloadRows() {
+        filteredMovements = []
+        nextOffset = 0
+        hasMore = true
+        do {
+            var query = movementQuery()
+            query.sortBy = []
+            query.propertiesToFetch = [\.amountMinorUnits, \.expenseName]
+            var positive: Int64 = 0
+            var negative: Int64 = 0
+            try modelContext.enumerate(query, batchSize: 200) { row in
+                guard matches(row) else { return }
+                if row.amountMinorUnits > 0 { positive += row.amountMinorUnits }
+                else { negative -= row.amountMinorUnits }
+            }
+            positiveMovementTotal = credit.amount(positive)
+            negativeMovementTotal = credit.amount(negative)
+            loadPage()
+        } catch { SaveResultNoticeCenter.shared.show(.failure(error.localizedDescription)) }
     }
 
-    private var negativeMovementTotal: Double {
-        filteredMovements.reduce(0) { total, movement in
-            total + abs(min(movement.balanceEffect, 0))
-        }
+    private func loadPage() {
+        guard hasMore else { return }
+        var query = movementQuery()
+        query.fetchLimit = 100
+        do {
+            repeat {
+                query.fetchOffset = nextOffset
+                let page = try modelContext.fetch(query)
+                nextOffset += page.count
+                hasMore = page.count == 100
+                let matched = page.filter { matches($0) }
+                if !matched.isEmpty {
+                    filteredMovements += matched.map {
+                        CreditMovementV2Presentation(id: $0.effectID, amountMinorUnits: $0.amountMinorUnits,
+                            currencyCode: $0.currencyCode, kind: $0.kind, note: $0.note, occurredAt: $0.occurredAt,
+                            isInCurrentMonth: Calendar.current.isDate($0.occurredAt, equalTo: .now, toGranularity: .month),
+                            expenseCategory: $0.expenseCategory, expenseName: $0.expenseName)
+                    }
+                    break
+                }
+            } while hasMore
+        } catch { SaveResultNoticeCenter.shared.show(.failure(error.localizedDescription)) }
     }
 
     private var movementGroups: [CreditMovementGroup] {
-        Dictionary(grouping: filteredMovements, by: { $0.date.monthStart })
-            .map { CreditMovementGroup(month: $0.key, movements: $0.value.sorted { $0.date > $1.date }) }
+        Dictionary(grouping: filteredMovements, by: { $0.occurredAt.monthStart })
+            .map { CreditMovementGroup(month: $0.key, movements: $0.value) }
             .sorted { $0.month > $1.month }
     }
 
-    private func insertAuditLog(action: AuditLogAction, title: String, amount: Double = 0, balanceAfter: Double? = nil, creditID: UUID? = nil, note: String? = nil) {
-        modelContext.insert(AuditLogEntry(
-            action: action.rawValue,
-            title: title,
-            details: note ?? "",
-            amount: amount,
-            balanceAfter: balanceAfter ?? auditBalance,
-            creditID: creditID
-        ))
+    private func reload() {
+        viewModel.reload()
+        reloadRows()
+        NotificationCenter.default.post(name: .creditsDidChange, object: nil)
     }
 
-    private func deleteMovement(_ movement: CreditMovement) {
-        let balanceAfter = auditBalance + movement.balanceEffect
-        insertAuditLog(
-            action: .creditMovementDeleted,
-            title: movement.kind.title,
-            amount: abs(movement.amount),
-            balanceAfter: balanceAfter,
-            creditID: movement.creditID,
-            note: movement.note.isEmpty ? credit.displayName : movement.note
-        )
-        modelContext.delete(movement)
+    private func settle() {
+        do {
+            try AssetAccountServiceV2(context: modelContext).updateCreditAccount(id: credit.id, name: credit.name,
+                details: credit.details, creditType: credit.creditType, creditLimitMinorUnits: credit.creditLimitMinorUnits,
+                status: CreditStatus.settled.rawValue, operationID: UUID().uuidString)
+            reload()
+        } catch { modelContext.rollback(); SaveResultNoticeCenter.shared.show(.failure(error.localizedDescription)) }
+    }
+
+    private func deleteMovement(_ movement: CreditMovementV2Presentation) {
+        do {
+            try AssetMovementServiceV2(context: modelContext).deleteCreditMovement(effectID: movement.id, operationID: UUID().uuidString)
+            reload()
+        } catch { modelContext.rollback(); SaveResultNoticeCenter.shared.show(.failure(error.localizedDescription)) }
     }
 
     private var balancePoints: [CreditBalancePoint] {
-        let firstMonth = min(credit.createdAt.monthStart, movements.map(\.date.monthStart).min() ?? Date().monthStart)
-        let months = months(from: firstMonth, through: Date().monthStart).suffix(12)
-        return months.map { month in
-            let movementsUntilMonth = allMovements.filter { $0.creditID == credit.id && $0.date.monthStart <= month }
-            return CreditBalancePoint(month: month, balance: credit.balance(with: movementsUntilMonth))
-        }
+        credit.summary.closingBalances.map { CreditBalancePoint(month: $0.key, balance: credit.amount($0.value)) }
+            .sorted { $0.month < $1.month }
     }
 
     private var paymentEstimatePoints: [CreditBalancePoint] {
@@ -1046,11 +977,7 @@ struct CreditDetailView: View {
     }
 
     private var averageMonthlyPaymentLastThreeMonths: Double {
-        let months = (0..<3).map { monthAdding(-$0, to: monthStart) }
-        let total = months.reduce(0) { total, month in
-            total + credit.monthPaid(in: month, movements: allMovements)
-        }
-        return total / 3
+        credit.amount(credit.summary.paidLastThreeMonths) / 3
     }
 
     private var projectedBalanceAfterOneYear: Double {
@@ -1147,38 +1074,38 @@ struct CreditDetailView: View {
 
 private struct CreditMovementGroup: Identifiable {
     let month: Date
-    let movements: [CreditMovement]
+    let movements: [CreditMovementV2Presentation]
 
     var id: Date { month }
 }
 
 private struct CreditMovementRow: View {
-    let movement: CreditMovement
+    let movement: CreditMovementV2Presentation
     let onEdit: () -> Void
     let onDelete: () -> Void
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: movement.kind.iconName)
-                .foregroundStyle(movement.kind.tint)
+            Image(systemName: movement.movementKind.iconName)
+                .foregroundStyle(movement.movementKind.tint)
                 .frame(width: 34, height: 34)
-                .background(movement.kind.tint.opacity(0.12), in: Circle())
+                .background(movement.movementKind.tint.opacity(0.12), in: Circle())
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(movement.kind.title)
+                Text(movement.movementKind.title)
                     .font(.subheadline.bold())
                     .foregroundStyle(AppPalette.background)
-                Text(movement.date.formatted(date: .abbreviated, time: .shortened))
+                Text(movement.occurredAt.formatted(date: .abbreviated, time: .shortened))
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(AppPalette.mutedText)
-                if movement.kind == .debtIncrease, let expenseName = movement.expenseName, !expenseName.isEmpty {
+                if movement.movementKind == .debtIncrease, let expenseName = movement.expenseName, !expenseName.isEmpty {
                     Text(expenseName)
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(AppPalette.primary)
                 }
 
-                if !movement.note.isEmpty {
-                    Text(movement.note)
+                if let note = movement.note, !note.isEmpty {
+                    Text(note)
                         .font(.caption)
                         .foregroundStyle(AppPalette.mutedText)
                 }
@@ -1209,10 +1136,10 @@ private struct CreditMovementRow: View {
 
 struct CreditMovementEditorRequest: Identifiable {
     let id = UUID()
-    let credit: CreditAccount
-    let movement: CreditMovement?
+    let credit: CreditAccountV2Presentation
+    let movement: CreditMovementV2Presentation?
 
-    init(credit: CreditAccount, movement: CreditMovement? = nil) {
+    init(credit: CreditAccountV2Presentation, movement: CreditMovementV2Presentation? = nil) {
         self.credit = credit
         self.movement = movement
     }
@@ -1221,12 +1148,7 @@ struct CreditMovementEditorRequest: Identifiable {
 private struct CreditMovementEditor: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
-    private let spendAccounts: [SpendAccount] = []
-    private let accountMovements: [AccountMovement] = []
-    private let savingAccounts: [SavingAccount] = []
-    private let savingMovements: [SavingMovement] = []
-    private let creditAccounts: [CreditAccount] = []
-    private let creditMovements: [CreditMovement] = []
+    @State private var spendAccounts: [ManagementV2AccountRow] = []
 
     let request: CreditMovementEditorRequest
 
@@ -1243,20 +1165,7 @@ private struct CreditMovementEditor: View {
     @State private var saveNotice: SaveResultNotice?
 
     private var isEditing: Bool { request.movement != nil }
-    private var auditBalance: Double {
-        AuditSnapshot.totalBalance(
-            spendAccounts: spendAccounts,
-            accountMovements: accountMovements,
-            savingAccounts: savingAccounts,
-            savingMovements: savingMovements,
-            creditAccounts: creditAccounts,
-            creditMovements: creditMovements
-        )
-    }
-
-    private var currentCreditBalance: Double {
-        request.credit.balance(with: creditMovements)
-    }
+    private var currentCreditBalance: Double { request.credit.amount(request.credit.balanceMinorUnits) }
 
     private var proposedCreditMovementEffect: Double {
         if kind == .payment && request.movement == nil && !markAsPaid {
@@ -1278,7 +1187,7 @@ private struct CreditMovementEditor: View {
     private var primarySpendAccountID: UUID? {
         spendAccounts.first(where: \.isPrimary)?.id ?? spendAccounts.first?.id
     }
-    private var sortedSpendAccounts: [SpendAccount] {
+    private var sortedSpendAccounts: [ManagementV2AccountRow] {
         spendAccounts.sorted { first, second in
             if first.isPrimary != second.isPrimary {
                 return first.isPrimary
@@ -1308,11 +1217,7 @@ private struct CreditMovementEditor: View {
         CreditAccountExpenseTypeOption.creditUsageOptions
     }
     private var selectedDebtIncreaseCreatesAccountEntry: Bool {
-        let selectedName = normalized(selectedCurrentAccountExpenseName)
-        return selectedName.contains("cash advance")
-            || selectedName.contains("levantamento")
-            || selectedName.contains("transferencia de saldo")
-            || selectedName.contains("balance transfer")
+        CreditExpenseUsage.isAdvance(selectedCurrentAccountExpenseName)
     }
     private var shouldCreateDebtIncreaseAccountEntry: Bool {
         !isEditing && kind == .debtIncrease && selectedDebtIncreaseCreatesAccountEntry
@@ -1321,11 +1226,6 @@ private struct CreditMovementEditor: View {
     var body: some View {
         NavigationStack {
             Form {
-                if let validationMessage {
-                    ValidationBanner(message: validationMessage)
-                        .listRowBackground(AppPalette.appBackground)
-                }
-
                 Section {
                     affectedCreditCard
                 }
@@ -1388,6 +1288,9 @@ private struct CreditMovementEditor: View {
                 }
             }
             .onAppear {
+                let accounts = AccountsV2ViewModel(context: modelContext)
+                accounts.reload()
+                spendAccounts = accounts.rows.filter { $0.currencyCode == request.credit.currencyCode }
                 loadInitialValues()
                 selectedDestinationAccountID = resolvedDestinationAccountID
                 prepareCurrentAccountSelection(for: kind)
@@ -1395,6 +1298,7 @@ private struct CreditMovementEditor: View {
             .onChange(of: kind) { _, newKind in
                 prepareCurrentAccountSelection(for: newKind)
             }
+            .validationToast($validationMessage)
             .saveResultAlert($saveNotice, onDismiss: dismiss.callAsFunction)
         }
     }
@@ -1446,7 +1350,7 @@ private struct CreditMovementEditor: View {
 
     private var affectedCreditCard: some View {
         HStack(spacing: 14) {
-            Image(systemName: request.credit.creditType.iconName)
+            Image(systemName: request.credit.type.iconName)
                 .font(.title3.weight(.semibold))
                 .foregroundStyle(AppPalette.primary)
                 .frame(width: 44, height: 44)
@@ -1550,7 +1454,6 @@ private struct CreditMovementEditor: View {
                         } else {
                             SpendAccountSelectionStrip(
                                 accounts: sortedSpendAccounts,
-                                accountMovements: accountMovements,
                                 selectedAccountID: normalizedDestinationAccountID,
                                 defaultAccountID: primarySpendAccountID
                             )
@@ -1579,7 +1482,6 @@ private struct CreditMovementEditor: View {
                     } else {
                         SpendAccountSelectionStrip(
                             accounts: sortedSpendAccounts,
-                            accountMovements: accountMovements,
                             selectedAccountID: normalizedDestinationAccountID,
                             defaultAccountID: primarySpendAccountID
                         )
@@ -1643,12 +1545,12 @@ private struct CreditMovementEditor: View {
 
     private func loadInitialValues() {
         guard let movement = request.movement else { return }
-        kind = movement.kind
-        note = movement.note
-        amount = abs(movement.amount)
-        date = movement.date
-        adjustmentIsPositive = movement.amount >= 0
-        if movement.kind == .debtIncrease,
+        kind = movement.movementKind
+        note = movement.note ?? ""
+        amount = abs(movement.balanceEffect)
+        date = movement.occurredAt
+        adjustmentIsPositive = movement.balanceEffect >= 0
+        if movement.movementKind == .debtIncrease,
            let expenseCategory = ExpenseCategory(rawValue: movement.expenseCategory ?? ""),
            let expenseName = movement.expenseName,
            !expenseName.isEmpty {
@@ -1695,192 +1597,35 @@ private struct CreditMovementEditor: View {
         }
 
         let trimmedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
-        if kind == .payment && request.movement == nil {
-            savePaymentThroughSelectedAccount(note: trimmedNote)
-            SaveResultNoticeCenter.shared.show(.saved(AppStrings.text(.creditPaymentSavedMessage)))
-            dismiss()
-            return
-        }
-
-        let storedAmount = kind == .adjustment && !adjustmentIsPositive ? -amount : amount
-
-        // A standalone new movement is persisted directly in V2. Linked payments
-        // and account-impacting movements continue through their existing flow
-        // until those related editors are V2-backed as well.
-        if request.movement == nil && kind != .payment && !shouldCreateDebtIncreaseAccountEntry {
-            let currency = AppPreferences.selectedCurrencyCode.isEmpty ? "EUR" : AppPreferences.selectedCurrencyCode
-            let minorUnits = MoneyV2Value(
-                legacyDouble: kind.balanceEffect(for: storedAmount),
-                currencyCode: currency,
-                minorUnitScale: 2
-            ).minorUnits
-            do {
-                try AssetMovementServiceV2(context: modelContext).recordCreditMovement(
-                    accountID: request.credit.id,
-                    amountMinorUnits: minorUnits,
-                    kind: kind.rawValue,
-                    operationID: "credit-movement::\(request.id.uuidString)",
-                    effectID: "credit-effect::\(request.id.uuidString)",
-                    note: trimmedNote.isEmpty ? nil : trimmedNote,
-                    occurredAt: date
-                )
-                SaveResultNoticeCenter.shared.show(.saved(String(format: AppStrings.text(.creditMovementSavedMessage), kind.title)))
-                dismiss()
-                return
-            } catch {
-                // The fallback remains temporary while the production container
-                // still contains the legacy schema.
+        let credit = request.credit
+        let signed = kind.balanceEffect(for: kind == .adjustment && !adjustmentIsPositive ? -amount : amount)
+        let units = MoneyV2Value(legacyDouble: signed, currencyCode: credit.currencyCode, minorUnitScale: 2).minorUnits
+        let service = AssetMovementServiceV2(context: modelContext)
+        let operation = request.id.uuidString
+        do {
+            if let movement = request.movement {
+                try service.updateCreditMovement(effectID: movement.id, amountMinorUnits: units, kind: kind.rawValue,
+                    operationID: operation, note: trimmedNote, occurredAt: date,
+                    expenseCategory: selectedCurrentAccountExpenseCategory.rawValue, expenseName: selectedCurrentAccountExpenseName)
+            } else if kind == .payment || kind == .debtIncrease {
+                let title = kind == .payment ? AppStrings.text(.newCreditPaymentExpense) : kind.title
+                try service.createCreditEntry(creditID: credit.id, amount: abs(units), kind: kind, date: date,
+                    note: trimmedNote.isEmpty ? title : trimmedNote, category: selectedCurrentAccountExpenseCategory.rawValue,
+                    expenseName: selectedCurrentAccountExpenseName,
+                    accountID: kind == .payment || shouldCreateDebtIncreaseAccountEntry ? resolvedDestinationAccountID : nil,
+                    paid: markAsPaid, operationID: operation)
+            } else {
+                try service.recordCreditMovement(accountID: credit.id, amountMinorUnits: units, kind: kind.rawValue,
+                    operationID: operation, effectID: "credit-effect::" + operation, note: trimmedNote, occurredAt: date)
             }
+            let message = kind == .payment && !isEditing ? AppStrings.text(.creditPaymentSavedMessage)
+                : String(format: AppStrings.text(.creditMovementSavedMessage), kind.title)
+            SaveResultNoticeCenter.shared.show(.saved(message))
+            dismiss()
+        } catch {
+            modelContext.rollback()
+            validationMessage = error.localizedDescription
         }
-
-        let previousEffect = request.movement?.balanceEffect ?? 0
-        let newEffect = kind.balanceEffect(for: storedAmount)
-        let movement = request.movement ?? CreditMovement(
-            creditID: request.credit.id,
-            date: date,
-            type: kind.rawValue,
-            amount: storedAmount,
-            note: trimmedNote
-        )
-        movement.creditID = request.credit.id
-        movement.date = date
-        movement.type = kind.rawValue
-        movement.amount = storedAmount
-        movement.note = trimmedNote
-        movement.expenseCategory = kind == .debtIncrease ? selectedCurrentAccountExpenseCategory.rawValue : nil
-        movement.expenseName = kind == .debtIncrease ? selectedCurrentAccountExpenseName : nil
-
-        if request.movement == nil {
-            modelContext.insert(movement)
-        }
-
-        let accountEntryAmount = shouldCreateDebtIncreaseAccountEntry ? amount : 0
-        if shouldCreateDebtIncreaseAccountEntry, let accountID = resolvedDestinationAccountID {
-            let movementNote = trimmedNote.isEmpty ? selectedCurrentAccountExpenseName : trimmedNote
-            modelContext.insert(AccountMovement(
-                accountID: accountID,
-                date: date,
-                type: AccountMovementKind.transferIn.rawValue,
-                amount: amount,
-                note: movementNote
-            ))
-            insertAuditLog(
-                action: .accountTransfer,
-                title: selectedCurrentAccountExpenseName,
-                amount: amount,
-                balanceAfter: auditBalance - newEffect + previousEffect + accountEntryAmount,
-                accountID: accountID,
-                creditID: request.credit.id,
-                note: movementNote
-            )
-        }
-
-        insertAuditLog(
-            action: request.movement == nil ? .creditMovementCreated : .creditMovementUpdated,
-            title: kind.title,
-            amount: abs(storedAmount),
-            balanceAfter: auditBalance - newEffect + previousEffect + accountEntryAmount,
-            creditID: request.credit.id,
-            note: trimmedNote.isEmpty ? request.credit.displayName : trimmedNote
-        )
-
-        SaveResultNoticeCenter.shared.show(.saved(String(format: AppStrings.text(.creditMovementSavedMessage), kind.title)))
-        dismiss()
-    }
-
-    private func savePaymentThroughSelectedAccount(note: String) {
-        let transaction = MoneyTransaction(
-            title: note.isEmpty ? AppStrings.text(.newCreditPaymentExpense) : note,
-            day: Calendar.current.component(.day, from: date),
-            monthStart: date.monthStart,
-            amount: amount,
-            kind: TransactionKind.expense.rawValue,
-            expenseCategory: ExpenseCategory.savingsAndDebt.rawValue,
-            expenseName: debtAmortizationExpenseName,
-            linkedCreditID: request.credit.id,
-            accountID: resolvedDestinationAccountID
-        )
-        modelContext.insert(transaction)
-        insertAuditLog(
-            action: .expenseCreated,
-            title: transaction.displayName,
-            amount: amount,
-            balanceAfter: auditBalance,
-            accountID: transaction.accountID,
-            transactionID: transaction.id,
-            creditID: request.credit.id,
-            note: transaction.title
-        )
-
-        guard markAsPaid else { return }
-
-        modelContext.insert(ExpensePayment(transactionID: transaction.id, monthStart: date.monthStart, amountPaid: amount))
-        let historyEntry = PaymentHistoryEntry(transactionID: transaction.id, monthStart: date.monthStart, amount: amount, accountID: transaction.accountID)
-        modelContext.insert(historyEntry)
-        if let accountID = transaction.accountID {
-            modelContext.insert(AccountMovement(
-                accountID: accountID,
-                transactionID: transaction.id,
-                paymentHistoryID: historyEntry.id,
-                date: historyEntry.paidAt,
-                type: AccountMovementKind.expensePayment.rawValue,
-                amount: -amount,
-                note: transaction.title
-            ))
-        }
-
-        let movement = CreditMovement(
-            creditID: request.credit.id,
-            date: date,
-            type: CreditMovementKind.payment.rawValue,
-            amount: amount,
-            note: transaction.title
-        )
-        modelContext.insert(movement)
-        transaction.linkedCreditMovementID = movement.id
-        insertAuditLog(
-            action: .expensePaymentCreated,
-            title: transaction.displayName,
-            amount: amount,
-            balanceAfter: auditBalance - amount,
-            accountID: transaction.accountID,
-            transactionID: transaction.id,
-            paymentHistoryID: historyEntry.id,
-            note: transaction.title
-        )
-        insertAuditLog(
-            action: .creditMovementCreated,
-            title: CreditMovementKind.payment.title,
-            amount: amount,
-            balanceAfter: auditBalance,
-            transactionID: transaction.id,
-            creditID: request.credit.id,
-            note: transaction.title
-        )
-    }
-
-    private func insertAuditLog(
-        action: AuditLogAction,
-        title: String,
-        amount: Double,
-        balanceAfter: Double,
-        accountID: UUID? = nil,
-        transactionID: UUID? = nil,
-        paymentHistoryID: UUID? = nil,
-        creditID: UUID? = nil,
-        note: String? = nil
-    ) {
-        modelContext.insert(AuditLogEntry(
-            action: action.rawValue,
-            title: title,
-            details: note ?? "",
-            amount: amount,
-            balanceAfter: balanceAfter,
-            accountID: accountID,
-            transactionID: transactionID,
-            paymentHistoryID: paymentHistoryID,
-            creditID: creditID
-        ))
     }
 }
 
@@ -1916,12 +1661,9 @@ struct CurrentAccountCreditMovementRequest: Identifiable {
 struct CurrentAccountCreditMovementEditor: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
-    private let creditAccounts: [CreditAccount] = []
-    private let spendAccounts: [SpendAccount] = []
-    private let accountMovements: [AccountMovement] = []
-    private let savingAccounts: [SavingAccount] = []
-    private let savingMovements: [SavingMovement] = []
-    private let creditMovements: [CreditMovement] = []
+    @State private var creditAccounts: [ManagementV2AssetRow] = []
+    @State private var spendAccounts: [ManagementV2AccountRow] = []
+    @State private var operationID = UUID().uuidString
 
     let request: CurrentAccountCreditMovementRequest
 
@@ -1937,20 +1679,20 @@ struct CurrentAccountCreditMovementEditor: View {
     @State private var validationMessage: String?
     @State private var saveNotice: SaveResultNotice?
 
-    private var activeCreditAccounts: [CreditAccount] {
+    private var activeCreditAccounts: [ManagementV2AssetRow] {
         creditAccounts
             .filter { $0.creditStatus == .active }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
-    private var selectedCredit: CreditAccount? {
+    private var selectedCredit: ManagementV2AssetRow? {
         guard let selectedCreditID else { return activeCreditAccounts.first }
         return activeCreditAccounts.first { $0.id == selectedCreditID }
     }
     private var primarySpendAccountID: UUID? {
         spendAccounts.first(where: \.isPrimary)?.id ?? spendAccounts.first?.id
     }
-    private var sortedSpendAccounts: [SpendAccount] {
+    private var sortedSpendAccounts: [ManagementV2AccountRow] {
         spendAccounts.sorted { first, second in
             if first.isPrimary != second.isPrimary {
                 return first.isPrimary
@@ -1973,17 +1715,6 @@ struct CurrentAccountCreditMovementEditor: View {
     }
 
     private var movementKinds: [CreditMovementKind] { [.debtIncrease, .payment] }
-    private var auditBalance: Double {
-        AuditSnapshot.totalBalance(
-            spendAccounts: spendAccounts,
-            accountMovements: accountMovements,
-            savingAccounts: savingAccounts,
-            savingMovements: savingMovements,
-            creditAccounts: creditAccounts,
-            creditMovements: creditMovements
-        )
-    }
-
     private var debtAmortizationExpenseName: String {
         ExpenseCategory.savingsAndDebt.names.first { name in
             let normalizedName = normalized(name)
@@ -1995,21 +1726,12 @@ struct CurrentAccountCreditMovementEditor: View {
         CreditAccountExpenseTypeOption.creditUsageOptions
     }
     private var selectedDebtIncreaseCreatesAccountEntry: Bool {
-        let selectedName = normalized(selectedExpenseName)
-        return selectedName.contains("cash advance")
-            || selectedName.contains("levantamento")
-            || selectedName.contains("transferencia de saldo")
-            || selectedName.contains("balance transfer")
+        CreditExpenseUsage.isAdvance(selectedExpenseName)
     }
 
     var body: some View {
         NavigationStack {
             Form {
-                if let validationMessage {
-                    ValidationBanner(message: validationMessage)
-                        .listRowBackground(AppPalette.appBackground)
-                }
-
                 Section {
                     creditSelectionArea
                 }
@@ -2061,6 +1783,13 @@ struct CurrentAccountCreditMovementEditor: View {
                 }
             }
             .onAppear {
+                let credits = CreditAccountsV2ViewModel(context: modelContext)
+                credits.reload()
+                creditAccounts = credits.rows
+                let accounts = AccountsV2ViewModel(context: modelContext)
+                accounts.reload()
+                spendAccounts = accounts.rows
+                validationMessage = (credits.lastError ?? accounts.lastError)?.localizedDescription
                 date = defaultMovementDate()
                 selectedCreditID = selectedCredit?.id
                 selectedDestinationAccountID = resolvedDestinationAccountID
@@ -2071,6 +1800,7 @@ struct CurrentAccountCreditMovementEditor: View {
                     prepareExpenseTypeSelection()
                 }
             }
+            .validationToast($validationMessage)
             .saveResultAlert($saveNotice, onDismiss: dismiss.callAsFunction)
         }
     }
@@ -2197,21 +1927,20 @@ struct CurrentAccountCreditMovementEditor: View {
         }
     }
 
-    private func destinationAccountCard(_ account: SpendAccount) -> some View {
+    private func destinationAccountCard(_ account: ManagementV2AccountRow) -> some View {
         let isSelected = resolvedDestinationAccountID == account.id
-        let balance = account.balance(with: accountMovements)
+        let balance = NSDecimalNumber(decimal: account.balance.decimalValue).doubleValue
 
         return Button {
             selectedDestinationAccountID = account.id
         } label: {
             HStack(spacing: 10) {
-                Image(systemName: account.iconName)
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(isSelected ? AppPalette.surface : account.tint)
-                    .frame(width: 36, height: 36)
+                TransactionBrandIconView(brandIconURL: account.brand.url, brandDomain: account.brand.domain,
+                    fallbackSystemName: account.iconName, color: isSelected ? AppPalette.surface : account.tint,
+                    background: .clear, size: 36)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(account.displayName)
+                    Text(account.name)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(isSelected ? AppPalette.surface : AppPalette.background)
                         .lineLimit(1)
@@ -2233,14 +1962,14 @@ struct CurrentAccountCreditMovementEditor: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    private func creditCard(_ credit: CreditAccount) -> some View {
+    private func creditCard(_ credit: ManagementV2AssetRow) -> some View {
         let isSelected = selectedCredit?.id == credit.id
 
         return Button {
             selectedCreditID = credit.id
         } label: {
             VStack(spacing: 10) {
-                Image(systemName: credit.creditType.iconName)
+                Image(systemName: credit.type.iconName)
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(isSelected ? AppPalette.primary : AppPalette.background)
                     .frame(width: 44, height: 44)
@@ -2368,131 +2097,22 @@ struct CurrentAccountCreditMovementEditor: View {
             return
         }
 
+        if kind == .debtIncrease { prepareExpenseTypeSelection() }
         let trimmedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
-        switch kind {
-        case .payment:
-            savePayment(for: credit, note: trimmedNote)
-        case .debtIncrease:
-            saveDebtIncrease(for: credit, note: trimmedNote)
-        case .fee, .adjustment:
-            break
-        }
-
-        SaveResultNoticeCenter.shared.show(.saved(String(format: AppStrings.text(.creditMovementSavedMessage), kind.title)))
-        dismiss()
-    }
-
-    private func savePayment(for credit: CreditAccount, note: String) {
-        let transaction = MoneyTransaction(
-            title: note.isEmpty ? AppStrings.text(.newCreditPaymentExpense) : note,
-            day: Calendar.current.component(.day, from: date),
-            monthStart: date.monthStart,
-            amount: amount,
-            kind: TransactionKind.expense.rawValue,
-            expenseCategory: ExpenseCategory.savingsAndDebt.rawValue,
-            expenseName: debtAmortizationExpenseName,
-            linkedCreditID: credit.id,
-            accountID: resolvedDestinationAccountID
-        )
-        modelContext.insert(transaction)
-        insertAuditLog(
-            action: .expenseCreated,
-            title: transaction.displayName,
-            amount: amount,
-            balanceAfter: auditBalance,
-            accountID: transaction.accountID,
-            transactionID: transaction.id,
-            creditID: credit.id,
-            note: transaction.title
-        )
-
-        guard markAsPaid else { return }
-
-        modelContext.insert(ExpensePayment(transactionID: transaction.id, monthStart: date.monthStart, amountPaid: amount))
-        let historyEntry = PaymentHistoryEntry(transactionID: transaction.id, monthStart: date.monthStart, amount: amount, accountID: transaction.accountID)
-        modelContext.insert(historyEntry)
-        if let accountID = transaction.accountID {
-            modelContext.insert(AccountMovement(
-                accountID: accountID,
-                transactionID: transaction.id,
-                paymentHistoryID: historyEntry.id,
-                date: historyEntry.paidAt,
-                type: AccountMovementKind.expensePayment.rawValue,
-                amount: -amount,
-                note: transaction.title
-            ))
-        }
-
-        let movement = CreditMovement(
-            creditID: credit.id,
-            date: date,
-            type: CreditMovementKind.payment.rawValue,
-            amount: amount,
-            note: transaction.title
-        )
-        modelContext.insert(movement)
-        transaction.linkedCreditMovementID = movement.id
-        insertAuditLog(
-            action: .expensePaymentCreated,
-            title: transaction.displayName,
-            amount: amount,
-            balanceAfter: auditBalance - amount,
-            accountID: transaction.accountID,
-            transactionID: transaction.id,
-            paymentHistoryID: historyEntry.id,
-            creditID: credit.id,
-            note: transaction.title
-        )
-        insertAuditLog(
-            action: .creditMovementCreated,
-            title: CreditMovementKind.payment.title,
-            amount: amount,
-            balanceAfter: auditBalance,
-            transactionID: transaction.id,
-            creditID: credit.id,
-            note: transaction.title
-        )
-    }
-
-    private func saveDebtIncrease(for credit: CreditAccount, note: String) {
-        prepareExpenseTypeSelection()
-        let movementNote = note.isEmpty ? CreditMovementKind.debtIncrease.title : note
-        let movement = CreditMovement(
-            creditID: credit.id,
-            date: date,
-            type: CreditMovementKind.debtIncrease.rawValue,
-            amount: amount,
-            note: movementNote,
-            expenseCategory: selectedExpenseCategory.rawValue,
-            expenseName: selectedExpenseName
-        )
-        modelContext.insert(movement)
-        if selectedDebtIncreaseCreatesAccountEntry, let accountID = resolvedDestinationAccountID {
-            modelContext.insert(AccountMovement(
-                accountID: accountID,
-                date: date,
-                type: AccountMovementKind.transferIn.rawValue,
-                amount: amount,
-                note: movementNote
-            ))
-            insertAuditLog(
-                action: .accountTransfer,
-                title: selectedExpenseName,
-                amount: amount,
-                balanceAfter: auditBalance - movement.balanceEffect + amount,
-                accountID: accountID,
-                creditID: credit.id,
-                note: movementNote
-            )
-        }
-        insertAuditLog(
-            action: .creditMovementCreated,
-            title: CreditMovementKind.debtIncrease.title,
-            amount: amount,
-            balanceAfter: auditBalance - movement.balanceEffect + (selectedDebtIncreaseCreatesAccountEntry ? amount : 0),
-            creditID: credit.id,
-            note: movementNote
-        )
+        let payment = kind == .payment
+        let title = payment ? AppStrings.text(.newCreditPaymentExpense) : CreditMovementKind.debtIncrease.title
+        let value = MoneyV2Value(legacyDouble: amount, currencyCode: credit.currencyCode, minorUnitScale: 2)
+        do {
+            try AssetMovementServiceV2(context: modelContext).createCreditEntry(creditID: credit.id,
+                amount: value.minorUnits, kind: kind, date: date, note: trimmedNote.isEmpty ? title : trimmedNote,
+                category: payment ? ExpenseCategory.savingsAndDebt.rawValue : selectedExpenseCategory.rawValue,
+                expenseName: payment ? debtAmortizationExpenseName : selectedExpenseName,
+                accountID: payment || selectedDebtIncreaseCreatesAccountEntry ? resolvedDestinationAccountID : nil,
+                paid: payment && markAsPaid, operationID: operationID)
+            NotificationCenter.default.post(name: .creditsDidChange, object: nil)
+            SaveResultNoticeCenter.shared.show(.saved(String(format: AppStrings.text(.creditMovementSavedMessage), kind.title)))
+            dismiss()
+        } catch { validationMessage = error.localizedDescription }
     }
 
     private func prepareExpenseTypeSelection() {
@@ -2507,29 +2127,5 @@ struct CurrentAccountCreditMovementEditor: View {
         text
             .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
             .lowercased()
-    }
-
-    private func insertAuditLog(
-        action: AuditLogAction,
-        title: String,
-        amount: Double,
-        balanceAfter: Double,
-        accountID: UUID? = nil,
-        transactionID: UUID? = nil,
-        paymentHistoryID: UUID? = nil,
-        creditID: UUID? = nil,
-        note: String? = nil
-    ) {
-        modelContext.insert(AuditLogEntry(
-            action: action.rawValue,
-            title: title,
-            details: note ?? "",
-            amount: amount,
-            balanceAfter: balanceAfter,
-            accountID: accountID,
-            transactionID: transactionID,
-            paymentHistoryID: paymentHistoryID,
-            creditID: creditID
-        ))
     }
 }

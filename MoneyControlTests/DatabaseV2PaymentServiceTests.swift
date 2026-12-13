@@ -11,6 +11,10 @@ struct DatabaseV2PaymentServiceTests {
         let context = ModelContext(container)
 
         let period = MonthlyPeriodV2(periodKey: 202612, year: 2026, month: 12)
+        let calendar = Calendar(identifier: .gregorian)
+        let scheduled = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 1)))
+        let first = try #require(calendar.date(byAdding: .day, value: 12, to: scheduled))
+        let last = try #require(calendar.date(byAdding: .day, value: 19, to: scheduled))
         let account = SpendAccountV2(
             name: "Main",
             currencyCode: "EUR",
@@ -21,7 +25,7 @@ struct DatabaseV2PaymentServiceTests {
             periodID: period.id,
             periodKey: period.periodKey,
             occurrenceKey: "one-off::202612",
-            scheduledDate: Date(),
+            scheduledDate: scheduled,
             descriptionText: "Expense",
             scheduledAmountMinorUnits: 1000,
             currencyCode: "EUR",
@@ -39,14 +43,16 @@ struct DatabaseV2PaymentServiceTests {
             accountID: account.id,
             amountMinorUnits: 400,
             operationID: "operation-1",
-            effectID: "effect-1"
+            effectID: "effect-1",
+            occurredAt: first
         )
         try service.recordPayment(
             transactionID: transaction.id,
             accountID: account.id,
             amountMinorUnits: 600,
             operationID: "operation-2",
-            effectID: "effect-2"
+            effectID: "effect-2",
+            occurredAt: last
         )
         try service.recordPayment(
             transactionID: transaction.id,
@@ -60,6 +66,10 @@ struct DatabaseV2PaymentServiceTests {
         let paymentHistory = try context.fetch(FetchDescriptor<PaymentHistoryEntryV2>())
         let auditEntries = try context.fetch(FetchDescriptor<AuditLogEntryV2>())
         let summaries = try context.fetch(FetchDescriptor<MonthlySummaryV2>())
+        #expect(transaction.scheduledDate == scheduled)
+        #expect(paymentHistory.map(\.paidAt).sorted() == [first, last])
+        #expect(movements.map(\.occurredAt).sorted() == [first, last])
+        #expect(auditEntries.map(\.date).sorted() == [first, last])
         #expect(transaction.paidOrReceivedAmountMinorUnits == 1000)
         #expect(transaction.status == "paid")
         #expect(account.currentBalanceMinorUnits == -1000)

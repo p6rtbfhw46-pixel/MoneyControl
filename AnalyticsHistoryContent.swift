@@ -9,6 +9,8 @@ struct AnalyticsHistoryContent: View {
     let monthOffsets: [Int]
     let selectedMonth: Date
     let lines: [AnalyticsHistoryLine]
+    let hasMore: Bool
+    let loadMore: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -63,6 +65,11 @@ struct AnalyticsHistoryContent: View {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     ForEach(lines) { line in
                         AnalyticsHistoryRow(line: line)
+                    }
+                    if hasMore {
+                        Color.clear.frame(height: 1)
+                            .accessibilityHidden(true)
+                            .task(id: lines.count) { loadMore() }
                     }
                 }
             }

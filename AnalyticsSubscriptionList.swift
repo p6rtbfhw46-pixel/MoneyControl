@@ -1,5 +1,13 @@
 import SwiftUI
 
+extension RecurringTransactionV2 {
+    var isSubscriptionPlan: Bool {
+        let type = expenseName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let label = type.isEmpty ? descriptionText : type
+        return label.localizedCaseInsensitiveContains("subscr")
+    }
+}
+
 struct AnalyticsSubscriptionList: View {
     let transactions: [RecurringTransactionV2]
 
@@ -15,8 +23,8 @@ struct AnalyticsSubscriptionList: View {
             } else {
                 ForEach(transactions) { transaction in
                     AnalyticsRow(
-                        icon: ExpenseTypeIcon.name(for: transaction.descriptionText),
-                        title: transaction.descriptionText,
+                        icon: ExpenseTypeIcon.name(for: AppStrings.text(.subscriptionsThisMonth)),
+                        title: transaction.descriptionText.isEmpty ? AppStrings.text(.subscriptionsThisMonth) : transaction.descriptionText,
                         subtitle: subtitle(for: transaction),
                         value: NSDecimalNumber(decimal: MoneyV2Value(minorUnits: transaction.amountMinorUnits, currencyCode: transaction.currencyCode, minorUnitScale: transaction.minorUnitScale).decimalValue).doubleValue.currencyText,
                         tint: AppPalette.primary

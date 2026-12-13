@@ -3,6 +3,8 @@ import SwiftUI
 struct AnalyticsPeriodControls: View {
     @Binding var period: AnalyticsPeriod
     @Binding var selectedMonthOffset: Int
+    @Binding var selectedYear: Int
+    let years: [Int]
 
     let monthOffsets: [Int]
     let selectedMonth: Date
@@ -11,35 +13,31 @@ struct AnalyticsPeriodControls: View {
         VStack(spacing: 10) {
             AnalyticsPeriodPicker(selection: $period)
 
-            if period == .month {
+            if period == .month || !years.isEmpty {
                 HStack(spacing: 12) {
-                    monthArrowButton(systemImage: "chevron.left") {
-                        moveMonth(by: -1)
-                    }
-                    .disabled(selectedMonthOffset <= firstOffset)
-                    .opacity(selectedMonthOffset <= firstOffset ? 0.35 : 1)
-
-                    Text(selectedMonth.monthTitle)
+                    periodArrow(systemImage: "chevron.left", step: -1)
+                    Text(period == .month ? selectedMonth.monthTitle : String(selectedYear))
                         .font(.subheadline.bold())
                         .foregroundStyle(AppPalette.background)
                         .frame(maxWidth: .infinity)
-
-                    monthArrowButton(systemImage: "chevron.right") {
-                        moveMonth(by: 1)
-                    }
-                    .disabled(selectedMonthOffset >= lastOffset)
-                    .opacity(selectedMonthOffset >= lastOffset ? 0.35 : 1)
+                    periodArrow(systemImage: "chevron.right", step: 1)
                 }
             }
         }
     }
 
-    private var firstOffset: Int {
-        monthOffsets.first ?? 0
-    }
-
-    private var lastOffset: Int {
-        monthOffsets.last ?? 0
+    private func periodArrow(systemImage: String, step: Int) -> some View {
+        let options = period == .month ? monthOffsets : years
+        let selected = period == .month ? $selectedMonthOffset : $selectedYear
+        let target = (options.firstIndex(of: selected.wrappedValue) ?? 0) + step
+        let enabled = options.indices.contains(target)
+        return monthArrowButton(systemImage: systemImage) {
+            guard enabled else { return }
+            withAnimation(.snappy) { selected.wrappedValue = options[target] }
+        }
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.35)
+        .accessibilityIdentifier(step < 0 ? "analytics.previousPeriod" : "analytics.nextPeriod")
     }
 
     private func monthArrowButton(
@@ -56,14 +54,7 @@ struct AnalyticsPeriodControls: View {
         .buttonStyle(.plain)
     }
 
-    private func moveMonth(by value: Int) {
-        let nextOffset = selectedMonthOffset + value
-        let clampedOffset = min(max(nextOffset, firstOffset), lastOffset)
 
-        withAnimation(.snappy) {
-            selectedMonthOffset = clampedOffset
-        }
-    }
 }
 
 struct AnalyticsExpenseTabPicker: View {
@@ -136,6 +127,8 @@ struct AnalyticsPhoneTabPicker: View {
 struct AnalyticsMonthYearExpenseCard<Content: View>: View {
     @Binding var period: AnalyticsPeriod
     @Binding var selectedMonthOffset: Int
+    @Binding var selectedYear: Int
+    let years: [Int]
     @Binding var selectedExpenseTab: AnalyticsExpenseTab
 
     let title: String
@@ -149,6 +142,8 @@ struct AnalyticsMonthYearExpenseCard<Content: View>: View {
         total: Double,
         period: Binding<AnalyticsPeriod>,
         selectedMonthOffset: Binding<Int>,
+        selectedYear: Binding<Int>,
+        years: [Int],
         selectedExpenseTab: Binding<AnalyticsExpenseTab>,
         monthOffsets: [Int],
         selectedMonth: Date,
@@ -158,6 +153,8 @@ struct AnalyticsMonthYearExpenseCard<Content: View>: View {
         self.total = total
         self._period = period
         self._selectedMonthOffset = selectedMonthOffset
+        self._selectedYear = selectedYear
+        self.years = years
         self._selectedExpenseTab = selectedExpenseTab
         self.monthOffsets = monthOffsets
         self.selectedMonth = selectedMonth
@@ -170,6 +167,8 @@ struct AnalyticsMonthYearExpenseCard<Content: View>: View {
                 AnalyticsPeriodControls(
                     period: $period,
                     selectedMonthOffset: $selectedMonthOffset,
+                    selectedYear: $selectedYear,
+                    years: years,
                     monthOffsets: monthOffsets,
                     selectedMonth: selectedMonth
                 )

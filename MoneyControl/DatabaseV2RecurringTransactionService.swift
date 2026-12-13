@@ -84,6 +84,7 @@ final class RecurringTransactionServiceV2 {
     func update(
         id: UUID,
         effectiveFrom: Date? = nil,
+        startsAt: Date? = nil,
         description: String,
         amountMinorUnits: Int64,
         frequency: String,
@@ -108,7 +109,7 @@ final class RecurringTransactionServiceV2 {
         }
         guard amountMinorUnits > 0 else { throw RecurringTransactionServiceV2Error.invalidAmount }
         try validateSchedule(
-            startsAt: recurring.startsAt,
+            startsAt: startsAt ?? recurring.startsAt,
             endsAt: endsAt,
             frequency: frequency,
             occurrenceDay: occurrenceDay,
@@ -116,6 +117,7 @@ final class RecurringTransactionServiceV2 {
         )
 
         do {
+            if let startsAt { recurring.startsAt = startsAt }
             recurring.accountID = accountID
             recurring.budgetPeriodRule = budgetPeriodRule
             recurring.descriptionText = description

@@ -268,6 +268,9 @@ final class SpendAccountV2 {
     var name: String
     var iconName: String
     var colorName: String
+    var customIconBrandName: String?
+    var customIconBrandDomain: String?
+    var customIconURL: String?
     var currencyCode: String
     var minorUnitScale: Int
     var initialBalanceMinorUnits: Int64
@@ -458,6 +461,7 @@ final class PlanningItemTypeV2 {
 
 @Model
 final class PlanningItemV2 {
+    #Index<PlanningItemV2>([\.planningID, \.sortOrder, \.createdAt, \.id], [\.itemTypeID])
     @Attribute(.unique) var id: UUID
     var planningID: UUID
     var itemTypeID: UUID?
@@ -489,6 +493,7 @@ final class PlanningItemV2 {
 
 @Model
 final class PlanningMovementV2 {
+    #Index<PlanningMovementV2>([\.planningID, \.occurredAt, \.effectID], [\.planningItemID, \.occurredAt], [\.accountEffectID], [\.savingEffectID])
     @Attribute(.unique) var effectID: String
     var operationID: String
     var planningID: UUID
@@ -527,6 +532,7 @@ final class PlanningMovementV2 {
 
 @Model
 final class CreditMovementV2 {
+    #Index<CreditMovementV2>([\.occurredAt], [\.creditAccountID, \.occurredAt, \.effectID])
     @Attribute(.unique) var effectID: String
     var operationID: String
     var creditAccountID: UUID
@@ -534,6 +540,8 @@ final class CreditMovementV2 {
     var currencyCode: String
     var kind: String
     var note: String?
+    var expenseName: String?
+    var expenseCategory: String?
     var occurredAt: Date
 
     init(
@@ -559,6 +567,7 @@ final class CreditMovementV2 {
 
 @Model
 final class SavingMovementV2 {
+    #Index<SavingMovementV2>([\.occurredAt], [\.savingAccountID, \.occurredAt, \.effectID])
     @Attribute(.unique) var effectID: String
     var operationID: String
     var savingAccountID: UUID

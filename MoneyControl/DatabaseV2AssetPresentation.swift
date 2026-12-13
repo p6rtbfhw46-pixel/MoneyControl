@@ -1,6 +1,15 @@
 import Foundation
 import SwiftData
 
+struct CreditPeriodSummary: Equatable, Sendable {
+    var increase: Int64 = 0
+    var paid: Int64 = 0
+    var variation: Int64 = 0
+    var paidLastThreeMonths: Int64 = 0
+    var closingBalances: [Date: Int64] = [:]
+    var years: [Int] = []
+}
+
 struct CreditAccountV2Presentation: Identifiable, Equatable, Sendable {
     let id: UUID
     let name: String
@@ -10,18 +19,14 @@ struct CreditAccountV2Presentation: Identifiable, Equatable, Sendable {
     let creditType: String
     let creditLimitMinorUnits: Int64?
     let status: String
-    let movements: [CreditMovementV2Presentation]
+    var movements: [CreditMovementV2Presentation]
+    let summary: CreditPeriodSummary
+    var monthIncreaseMinorUnits: Int64 { summary.increase }
+    var monthPaidMinorUnits: Int64 { summary.paid }
+    var monthVariationMinorUnits: Int64 { summary.variation }
 
-    var monthIncreaseMinorUnits: Int64 {
-        movements.filter { $0.amountMinorUnits > 0 && $0.isInCurrentMonth }.reduce(0) { $0 + $1.amountMinorUnits }
-    }
-
-    var monthPaidMinorUnits: Int64 {
-        movements.filter { $0.amountMinorUnits < 0 && $0.isInCurrentMonth }.reduce(0) { $0 + abs($1.amountMinorUnits) }
-    }
-
-    var monthVariationMinorUnits: Int64 {
-        monthIncreaseMinorUnits - monthPaidMinorUnits
+    func amount(_ units: Int64) -> Double {
+        NSDecimalNumber(decimal: MoneyV2Value(minorUnits: units, currencyCode: currencyCode, minorUnitScale: 2).decimalValue).doubleValue
     }
 }
 
@@ -33,6 +38,15 @@ struct CreditMovementV2Presentation: Identifiable, Equatable, Sendable {
     let note: String?
     let occurredAt: Date
     let isInCurrentMonth: Bool
+    var expenseCategory: String?
+    var expenseName: String?
+}
+
+struct SavingPeriodSummary: Equatable, Sendable {
+    var deposits: Int64 = 0
+    var withdrawals: Int64 = 0
+    var variation: Int64 = 0
+    var closingBalances: [Date: Int64] = [:]
 }
 
 struct SavingAccountV2Presentation: Identifiable, Equatable, Sendable {
@@ -43,10 +57,12 @@ struct SavingAccountV2Presentation: Identifiable, Equatable, Sendable {
     let details: String?
     let targetAmountMinorUnits: Int64?
     let status: String
-    let movements: [SavingMovementV2Presentation]
+    let summary: SavingPeriodSummary
+    var movements: [SavingMovementV2Presentation]
+    var monthVariationMinorUnits: Int64 { summary.variation }
 
-    var monthVariationMinorUnits: Int64 {
-        movements.filter { $0.isInCurrentMonth }.reduce(0) { $0 + $1.amountMinorUnits }
+    func amount(_ units: Int64) -> Double {
+        NSDecimalNumber(decimal: MoneyV2Value(minorUnits: units, currencyCode: currencyCode, minorUnitScale: 2).decimalValue).doubleValue
     }
 }
 
@@ -76,8 +92,18 @@ final class AssetPresentationRepositoryV2 {
         guard let account = try creditRepository.account(id: accountID) else {
             return nil
         }
-        let month = calendar.dateInterval(of: .month, for: .now)
-        let movements = try creditRepository.allMovements(accountID: accountID).map {
+        let now = Date()
+        let summary = try creditRepository.summary(for: account, calendar: calendar, now: now)
+        return CreditAccountV2Presentation(
+            id: account.id, name: account.name, currencyCode: account.currencyCode,
+            balanceMinorUnits: account.currentBalanceMinorUnits, details: account.details,
+            creditType: account.creditType, creditLimitMinorUnits: account.creditLimitMinorUnits,
+            status: account.status, movements: try creditHistory(accountID: accountID, offset: 0, now: now),
+            summary: summary)
+    }
+
+    func creditHistory(accountID: UUID, offset: Int, now: Date = .now) throws -> [CreditMovementV2Presentation] {
+        try creditRepository.history(accountID: accountID, offset: offset, limit: 100).map {
             CreditMovementV2Presentation(
                 id: $0.effectID,
                 amountMinorUnits: $0.amountMinorUnits,
@@ -85,28 +111,27 @@ final class AssetPresentationRepositoryV2 {
                 kind: $0.kind,
                 note: $0.note,
                 occurredAt: $0.occurredAt,
-                isInCurrentMonth: month?.contains($0.occurredAt) == true
+                isInCurrentMonth: calendar.isDate($0.occurredAt, equalTo: now, toGranularity: .month),
+                expenseCategory: $0.expenseCategory, expenseName: $0.expenseName
             )
         }
-        return CreditAccountV2Presentation(
-            id: account.id,
-            name: account.name,
-            currencyCode: account.currencyCode,
-            balanceMinorUnits: account.currentBalanceMinorUnits,
-            details: account.details,
-            creditType: account.creditType,
-            creditLimitMinorUnits: account.creditLimitMinorUnits,
-            status: account.status,
-            movements: movements
-        )
     }
 
     func saving(accountID: UUID) throws -> SavingAccountV2Presentation? {
         guard let account = try savingRepository.account(id: accountID) else {
             return nil
         }
-        let month = calendar.dateInterval(of: .month, for: .now)
-        let movements = try savingRepository.allMovements(accountID: accountID).map {
+        let now = Date()
+        return SavingAccountV2Presentation(
+            id: account.id, name: account.name, currencyCode: account.currencyCode,
+            balanceMinorUnits: account.currentBalanceMinorUnits, details: account.details,
+            targetAmountMinorUnits: account.targetAmountMinorUnits, status: account.status,
+            summary: try savingRepository.summary(for: account, calendar: calendar, now: now),
+            movements: try savingHistory(accountID: accountID, offset: 0, now: now))
+    }
+
+    func savingHistory(accountID: UUID, offset: Int, now: Date = .now) throws -> [SavingMovementV2Presentation] {
+        try savingRepository.history(accountID: accountID, offset: offset, limit: 100).map {
             SavingMovementV2Presentation(
                 id: $0.effectID,
                 amountMinorUnits: $0.amountMinorUnits,
@@ -114,18 +139,8 @@ final class AssetPresentationRepositoryV2 {
                 kind: $0.kind,
                 note: $0.note,
                 occurredAt: $0.occurredAt,
-                isInCurrentMonth: month?.contains($0.occurredAt) == true
+                isInCurrentMonth: calendar.isDate($0.occurredAt, equalTo: now, toGranularity: .month)
             )
         }
-        return SavingAccountV2Presentation(
-            id: account.id,
-            name: account.name,
-            currencyCode: account.currencyCode,
-            balanceMinorUnits: account.currentBalanceMinorUnits,
-            details: account.details,
-            targetAmountMinorUnits: account.targetAmountMinorUnits,
-            status: account.status,
-            movements: movements
-        )
     }
 }

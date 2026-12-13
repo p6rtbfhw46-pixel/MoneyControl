@@ -1,8 +1,16 @@
 # SpendWise — Arquitetura de persistência V2
 
-Estado nesta branch: arquitetura aprovada e componentes V2 transferidos, mas a integração no target e no fluxo normal ainda não está validada. A aplicação efetiva continua a ser a original baseada em `ContentView`/schema V1 até a integração V2 ser concluída e validada. Esta distinção é obrigatória: a arquitetura descreve o destino, não um estado já entregue.
+## Estado em 12 de dezembro de 2026
 
-## 1. Diagnóstico da arquitetura atual
+Nesta branch, MoneyControlApp apresenta ContentView sobre SpendWiseSchemaV2. As instalações novas criam diretamente os 18 modelos V2. O restauro aceita apenas o envelope spendwise-v2-backup, incluindo a variante cifrada. A versão 1 do envelope identifica o formato do ficheiro V2. A chave de derivação da cifra mantém o identificador original para permitir a leitura de backups V2 já exportados. Não há conversão da base anterior no arranque ou na importação.
+
+Os onze tipos de apresentação de Item.swift são objetos observáveis transitórios, sem importação de SwiftData ou anotação @Model. Preservam a interface original e não pertencem ao contentor. O relatório DATABASE_VALIDATION_REPORT.md identifica a cobertura das regressões no iPhone.
+
+O símbolo de uma conta é a alternativa local quando não existe uma imagem disponível. SpendAccountV2 persiste o nome da marca, domínio e URL opcionais. A criação e a edição partilham o seletor de marcas das transações. A pesquisa só usa texto introduzido no campo da marca. A troca da conta principal preserva a imagem existente. O restauro V2 também lê ficheiros sem estes campos.
+
+A conta de crédito pode começar com dívida zero. Nesse caso a criação fica na auditoria sem movimento inicial. Os movimentos de crédito têm índices por data e por conta, data e identificador. Os pagamentos de despesas ligadas abatem a dívida ou depositam na poupança através do identificador do efeito de pagamento. Os adiantamentos de crédito com destino a uma conta geram um lançamento identificado na conta e atualizam o fluxo mensal.
+
+## 1. Diagnóstico histórico da arquitetura inicial na main
 
 ### Persistência e container
 
@@ -235,3 +243,11 @@ alcançáveis deixarem de depender do schema V1.
 O esquema normal não abre a base antiga. O restauro aceita ficheiros antigos e nativos. Usa a identidade da ocorrência, o mês e, nas séries semanais, o dia. Reconcilia extrato, histórico e montante pago agregado antes de processar as receitas vencidas. Os tipos personalizados de itens de planeamento são entidades PlanningItemTypeV2 ligadas ao planeamento por UUID.
 
 A data de vencimento da receita é comparada ao nível do dia civil. O processamento ocorre na utilização da aplicação, incluindo o arranque, o regresso ao primeiro plano e a mudança de dia. Uma alteração ao valor, à conta ou à data de uma receita recebida reconcilia os movimentos e o estado na mesma gravação.
+
+## Histórico e filtros — 12 de dezembro de 2026
+
+O campo opcional wholeMonthExpense da ocorrência distingue despesas sem dia fixo de despesas do primeiro dia. Se faltar num registo anterior, a apresentação e os lembretes usam a definição recorrente quando disponível. As definições de contas e planeamentos alimentam os totais da Gestão. Os movimentos do histórico são consultados por intervalo semiaberto, com ordenação por data, título e UUID para estabilizar a paginação.
+
+## Restauro de pagamentos e planeamentos — 12 de dezembro de 2026
+
+O restauro recupera entradas de pagamento ausentes a partir do extrato, sem aplicar novamente o débito. As referências de movimentos de planeamento apontam para o identificador efetivo após a reconciliação. A eliminação de um planeamento acumula as reversões dos movimentos da conta, despesas e poupanças no mesmo contexto antes de gravar.

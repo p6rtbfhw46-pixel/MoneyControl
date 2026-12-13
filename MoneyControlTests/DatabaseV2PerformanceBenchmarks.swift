@@ -60,6 +60,37 @@ struct DatabaseV2PerformanceBenchmarks {
                 try time("reverse") { try service.reversePayment(effectID: id) }
                 try time("delete") { try service.delete(transactionID: row.id) }
                 try time("window") { try RecurrenceGenerationServiceV2(context: context).ensureCurrentWindow() }
+                let plans = PlanningV2ViewModel(context: context)
+                time("planningList") { plans.reload(includeTotals: true) }
+                let plan = try #require(plans.rows.first)
+                let detail = PlanningV2DetailViewModel(context: context, planningID: plan.id)
+                time("planningDetail") { detail.reload() }
+                #expect(detail.header?.realAmount == 90)
+                #expect(detail.displayItems.first?.realAmount == 90)
+                let credits = CreditAccountsV2ViewModel(context: context)
+                let savings = SavingAccountsV2ViewModel(context: context)
+                time("creditList") { credits.reload(variationMonth: date) }
+                time("savingList") { savings.reload(variationMonth: date) }
+                let card = try #require(credits.rows.first)
+                let saving = try #require(savings.rows.first)
+                #expect(credits.variations[card.id] == 3)
+                #expect(savings.variations[saving.id] == 5)
+                let creditDetail = CreditDetailV2ViewModel(context: context, accountID: card.id)
+                let savingDetail = SavingDetailV2ViewModel(context: context, accountID: saving.id)
+                time("creditDetail") { creditDetail.reload() }
+                time("savingDetail") { savingDetail.reload() }
+                #expect(creditDetail.presentation?.balanceMinorUnits == 21_600)
+                #expect(savingDetail.presentation?.balanceMinorUnits == 36_000)
+                #expect(creditDetail.presentation?.movements.count == 72)
+                #expect(savingDetail.presentation?.movements.count == 72)
+                let ordered = try time("orderedIndex") {
+                    try repository.listIndex(periodKey: 202608, kind: nil, status: nil,
+                        order: .currentPaymentStatusOrder, filter: CurrentAccountV2Filter())
+                }
+                let orderedPage = try time("orderedPage") {
+                    try repository.load(periodKey: 202608, transactionLimit: 50, listIndex: ordered)
+                }
+                #expect(orderedPage.transactions.map(\.id) == Array(ordered.ids.prefix(50)))
             }
         }
         var after = rusage()

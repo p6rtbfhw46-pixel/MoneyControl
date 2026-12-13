@@ -50,7 +50,8 @@ final class SpendAccountDetailV2ViewModel {
                 balanceMinorUnits: account.currentBalanceMinorUnits,
                 currencyCode: account.currencyCode,
                 minorUnitScale: account.minorUnitScale,
-                isPrimary: account.isPrimary
+                isPrimary: account.isPrimary,
+                brand: account.brand
             )
             movements = []
             try loadPage()
@@ -138,6 +139,15 @@ final class CreditDetailV2ViewModel {
         return Array(Set(years + [selectedYear])).sorted(by: >)
     }
 
+    func loadMore(after id: String) {
+        guard let rows = presentation?.movements, rows.last?.id == id,
+              rows.count.isMultiple(of: 100), !isLoading else { return }
+        do {
+            let page = try repository.creditHistory(accountID: accountID, offset: rows.count)
+            presentation?.movements.append(contentsOf: page)
+        } catch { lastError = error }
+    }
+
     var visibleMovements: [CreditMovementV2Presentation] {
         guard let movements = presentation?.movements else { return [] }
         return movements.filter { movement in
@@ -192,6 +202,15 @@ final class SavingDetailV2ViewModel {
             presentation = nil
             lastError = error
         }
+    }
+
+    func loadMore(after id: String) {
+        guard let rows = presentation?.movements, rows.last?.id == id,
+              rows.count.isMultiple(of: 100), !isLoading else { return }
+        do {
+            let page = try repository.savingHistory(accountID: accountID, offset: rows.count)
+            presentation?.movements.append(contentsOf: page)
+        } catch { lastError = error }
     }
 
     var availableYears: [Int] {

@@ -1,8 +1,8 @@
 # SpendWise — Otimização incremental
 
-## Estado em 11 de dezembro de 2026
+## Estado em 12 de dezembro de 2026
 
-A decisão mais recente do utilizador estabelece `refactor/incremental-performance` como branch da V2 com a interface original e reserva o formato anterior para o restauro. As regras e medições das secções de 9 e 10 de dezembro documentam a etapa histórica anterior. O relatório corrente é [DATABASE_VALIDATION_REPORT.md](DATABASE_VALIDATION_REPORT.md).
+A branch `refactor/incremental-performance` usa a V2. O teste manual no iPhone começa com uma instalação nova. A importação aceita apenas backups V2. Os testes de restauro de receitas, pagamentos semanais e ocorrências pagas passaram a usar dados V2. A retirada do conversor não altera os ficheiros existentes. As secções anteriores descrevem a evolução histórica. O relatório corrente é [DATABASE_VALIDATION_REPORT.md](DATABASE_VALIDATION_REPORT.md).
 
 A regressão V2 verifica o crédito automático no dia civil agendado, a edição de recebimentos, a reversão ao adiar ou apagar e a reconciliação do histórico após restauro. As medições mais recentes abrangem cinco bases SQLite sintéticas entre 1.000 e 500.000 transações. A validação global da interface e a remoção dos adaptadores antigos continuam abertas.
 
@@ -81,3 +81,71 @@ O teste de interface passou pelo restauro V2 e editou um vencimento de 100 para 
 A consulta V2 lê as despesas com saldo em aberto por páginas de 128 e inclui o próprio dia. O aviso recupera as secções da main para o mês anterior, meses mais antigos, atrasos do mês e vencimentos de hoje. O campo opcional `wholeMonthExpense` conserva a escolha de uma despesa sem dia através da edição, materialização e exportação. Para ocorrências antigas sem esse campo, usa-se a definição recorrente quando disponível.
 
 A regressão de domínio verificou 144 resultados válidos em 150 linhas, o limite de 60 lembretes, a hora local das 9 horas na véspera e o reagendamento um minuto depois quando essa hora já passou. O teste de restauro confirmou a preservação da despesa flexível. A entrega de notificações pelo sistema operativo continua por verificar.
+
+## Histórico e filtros — 12 de dezembro de 2026
+
+A regressão de Gestão incluiu 101 contas de cada tipo e 101 planeamentos. No iPhone, o aviso de abertura incluiu o mês anterior e hoje, excluindo a despesa flexível. A mediana do mês com 500 mil transações foi de 1,71 ms. O teste do histórico leu 501 identificadores distintos com a mesma data e confirmou o total do período. Os cartões filtrados incluem despesas de páginas posteriores.
+
+## Restauro de pagamentos e planeamentos — 12 de dezembro de 2026
+
+A regressão de pagamentos parciais reproduziu a reversão da parcela errada e passou após recuperar o histórico a partir dos movimentos V2. A Gestão abre a lista original de planeamentos e consulta os totais ao abrir essa lista. O detalhe lê o plano por UUID, com páginas de 100 itens e 200 movimentos.
+
+## Planeamentos V2 — 12 de dezembro
+
+A lista e o detalhe usam os componentes originais com dados V2. Foram validados o saldo e os resumos após a mudança de mês, a reversão direta de efeitos e a ordenação de itens. Release e regressão completa no iPhone passaram com 84 testes de domínio e 12 de interface contabilizados, dos quais dois em cada grupo eram opcionais e foram ignorados. O relatório distingue os testes de domínio da cobertura efetiva da interface.
+
+## Lista de poupanças — 12 de dezembro
+
+O filtro de poupanças fechadas e o cartão original usam dados V2. A consulta de variação mensal só ocorre ao abrir ou atualizar a lista. A regressão dirigida passou nos cinco testes do serviço de ativos e no teste de interface com uma poupança fechada restaurada. A validação continua restrita ao iPhone.
+
+## Poupanças e primeiro arranque
+
+Validado o primeiro arranque V2 com saldo de 125. O teste do detalhe das poupanças percorreu 204 movimentos em três páginas sem duplicação. A edição e a remoção de receitas ligadas a levantamentos foram verificadas após reimportação V2. A pesquisa histórica dos tutoriais ficou registada na matriz de interface.
+
+## Histórico de crédito
+
+Verificada a paginação estável de 203 movimentos de crédito e a variação independente da página visível. O plano de regressão após a integração da lista registou 82 testes de domínio e 15 de interface sem falhas, com os ensaios opcionais desativados.
+
+## Alterações pedidas nas contas e recorrências
+
+Os formulários de conta partilham o seletor de marca. O editor original de créditos aceita cartões com dívida inicial zero. Os seletores de destino nas despesas recorrentes mostram o descritivo e partilham a posição. Verificaram-se os dois ciclos de pagamento automático, o restauro e a reversão do segundo ciclo. Item.swift já não declara modelos de persistência.
+
+## Regressão e carga finais no iPhone
+
+Passaram 84 testes de domínio e 15 testes de interface. O ensaio opcional de carga passou em separado para os cinco volumes. Com 500.000 transações, as medianas foram 1,68 ms para o mês a quente, 1,71 ms para a página seguinte, 0,99 ms para o detalhe de crédito e 0,84 ms para o detalhe de poupança. Os históricos dos ativos têm 72 movimentos cada. Release no simulador e Debug assinado para iPhone passaram. A assinatura foi verificada localmente.
+
+## Ordenação da Conta Corrente
+
+Validadas as sete opções antes da paginação, os grupos prioritários, 205 identificadores sem repetição e a reposição da predefinição pelo menu no iPhone. Passaram 86 testes de domínio e 16 de interface, sem falhas. Release, Debug assinado e o perfil de carga em cinco volumes passaram. Com 500.000 movimentos na base e 100 no mês, a mediana da ordenação foi de 1,99 ms e a da leitura da primeira página de 50 movimentos foi de 1,64 ms.
+
+## Recorrências anuais, semestrais e trimestrais
+
+Corrigida a gravação do mês e a reabertura das despesas flexíveis. A regeneração respeita o mês escolhido e conserva os pagamentos anteriores. Passaram 88 testes de domínio V2 e dois testes de interface específicos no simulador de iPhone. Os dois testes opcionais de carga ficaram fora desta execução. Os detalhes estão no relatório de validação.
+
+## Correções da Conta Corrente e formulários — 13 de dezembro de 2026
+
+A primeira versão desta correção ordenava toda a lista. A revisão posterior fixa Hoje e Em atraso no topo e ordena dentro dos grupos. Flexíveis começa recolhida. O editor de pagamentos apresenta o restante em tempo real. Confirmar e Guardar usam a mesma ação nos formulários de valores. Avisos de validação temporários e transferência com contas distintas. Passaram 88 testes de domínio e 21 de interface no simulador de iPhone, em duas execuções, sem falhas. Quatro testes opcionais não executados. Debug assinado e Release compilados. Avisos de diagnóstico registados no relatório.
+
+## Ordenação por proximidade e secções fixas
+
+Hoje e Em atraso ficam no topo em todas as ordenações. O dia 13 precede o 30 nos pendentes quando hoje é dia 11. Passaram 89 testes de domínio e três de interface específicos no simulador de iPhone. Dois testes opcionais de carga não executados. Compilações Debug e Release concluídas.
+
+## Primeira ocorrência e ano hipotético
+
+Corrigidos o início das novas recorrências, os detalhes anuais em Insights e Poupanças e Créditos, o vínculo das amortizações ao crédito e a apresentação de «Ainda pode gastar». Passaram 91 testes de domínio e três de interface no simulador de iPhone, com dois testes opcionais de carga ignorados. Debug assinado e Release compilados. Evidência e limitações em DATABASE_VALIDATION_REPORT.md.
+
+## Seletor dos meses nas simulações
+
+A seta circular de «Meses considerados» muda de orientação ao abrir e fechar. O teste de interface no simulador de iPhone confirmou a abertura pelo ícone, a exclusão de janeiro com alteração do reforço anual de 2 400 para 2 200, a reposição do total e o fecho pelo título. O seletor é comum ao reforço e à amortização.
+
+## Análises por tipo e ano
+
+Agrupamento mensal e anual por tipo de despesa, repartição entre pago e por pagar, detalhes individuais e navegação pelos anos com movimentos. Atualizados o título e a posição da seta circular de configuração dos meses. Passaram 92 testes de domínio e três de interface no simulador de iPhone. Dois testes de carga opcionais não executados.
+
+## 13 de dezembro de 2026 — histórico de pagamentos e Análises
+
+Os pagamentos manuais usam o instante da confirmação. As compras classificadas em «Como utilizou este crédito» integram «Onde gastou» e as subscrições recorrentes por pagar aparecem em Insights. Validados 93 testes de domínio e três de interface em iPhone simulado. Detalhes e limites em DATABASE_VALIDATION_REPORT.md e DATABASE_MIGRATION_PROGRESS.md.
+
+## 13 de dezembro de 2026 — menu, fecho, histórico e evolução
+
+Retirados «Ler fatura» do menu «+» e «Resumo rápido / Ver todos» da Visão Geral. A opção de fecho ao pagar explica a inclusão da nova parcela. Os cartões identificam os atalhos das simulações. O histórico financeiro lê lançamentos V2 com paginação por origem. O gráfico permite consultar o valor diário, usa uma escala única e distingue o histórico da previsão. Passaram 95 testes de domínio e sete testes de interface direcionados no simulador de iPhone. Evidência em DATABASE_VALIDATION_REPORT.md.

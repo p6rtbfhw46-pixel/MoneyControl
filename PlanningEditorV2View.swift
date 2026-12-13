@@ -15,7 +15,7 @@ struct PlanningEditorV2View: View {
                     type: draft.type.rawValue, startDate: draft.startDate, endDate: draft.endDate, status: draft.status.rawValue)
                 SaveResultNoticeCenter.shared.show(.saved(String(format: AppStrings.text(.planningCreatedMessage), draft.name)))
             } catch {
-                SaveResultNoticeCenter.shared.show(.saved(error.localizedDescription))
+                SaveResultNoticeCenter.shared.show(.failure(error.localizedDescription))
             }
         }
     }

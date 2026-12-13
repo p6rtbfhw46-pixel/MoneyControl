@@ -39,10 +39,10 @@ struct SidebarMainContent<Content: View, Trailing: View>: View {
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(item: $selectedSaving) { saving in
-                SavingDetailView(saving: saving)
+                SavingAccountV2DetailView(accountID: saving.id)
             }
             .navigationDestination(item: $selectedCredit) { credit in
-                CreditDetailView(credit: credit)
+                CreditAccountV2DetailView(accountID: credit.id)
             }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {

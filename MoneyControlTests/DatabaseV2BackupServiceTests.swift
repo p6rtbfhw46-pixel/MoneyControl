@@ -72,109 +72,83 @@ struct DatabaseV2BackupServiceTests {
 
     @Test
     func restoreKeepsPausedSalaryAndRejectsAnUnknownFormatBeforeReplacingIt() throws {
-        let calendar = Calendar.current
-        let now = Date()
-        let current = try #require(calendar.dateInterval(of: .month, for: now)?.start)
-        let first = try #require(calendar.date(byAdding: .month, value: -2, to: current))
-        let account = SpendAccount(name: "Conta", initialBalance: 0, isPrimary: true)
-        let salary = MoneyTransaction(title: "Vencimento", day: 1, monthStart: first, amount: 100,
-            kind: "income", repeatsEveryMonth: true, recurrenceType: "monthly",
-            recurrenceDisabledFromMonthStart: current, accountID: account.id)
-        let source = SpendWiseBackup(transactions: [BackupTransaction(transaction: salary)], payments: [],
-            paymentHistory: [], exclusions: [], spendAccounts: [BackupSpendAccount(account: account)])
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        let file = try encoder.encode(source)
         let container = try SpendWiseV2PreviewContainer.makeInMemory()
         let context = ModelContext(container)
-        let backup = SpendWiseV2BackupService(context: context)
-        try backup.importData(file)
-        let series = try #require(context.fetch(FetchDescriptor<RecurringTransactionV2>()).first)
-        #expect(series.status == "inactive")
-        #expect(series.endsAt == nil)
-        #expect(try context.fetchCount(FetchDescriptor<MonthlyTransactionV2>()) == 2)
-        var unknown = try #require(JSONSerialization.jsonObject(with: file) as? [String: Any])
-        unknown["version"] = SpendWiseBackup.currentVersion + 1
-        #expect(throws: BackupError.self) { try backup.importData(JSONSerialization.data(withJSONObject: unknown)) }
-        try RecurringTransactionServiceV2(context: context).activate(id: salary.id)
-        #expect(try context.fetchCount(FetchDescriptor<MonthlyTransactionV2>()) == 14)
-        #expect(try context.fetch(FetchDescriptor<SpendAccountV2>()).first?.currentBalanceMinorUnits == 20_000)
+        let service = SpendWiseV2BackupService(context: context)
+        context.insert(RecurringTransactionV2(stableIdentity: "salary", revisionID: "one", startsAt: Date().monthStart,
+            frequency: "monthly", occurrenceDay: 1, descriptionText: "Vencimento", amountMinorUnits: 10_000,
+            currencyCode: "EUR", minorUnitScale: 2, kind: "income", status: "paused"))
+        try context.save()
+        let data = try service.exportData()
+        try service.importData(data)
+        try RecurrenceGenerationServiceV2(context: context).ensureCurrentWindow()
+        #expect(try context.fetchCount(FetchDescriptor<MonthlyTransactionV2>()) == 0)
+        var unknown = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        unknown["version"] = SpendWiseV2BackupEnvelope.currentVersion + 1
+        for rejected in [try JSONSerialization.data(withJSONObject: unknown), Data(#"{"transactions":[],"payments":[]}"#.utf8)] {
+            #expect(throws: SpendWiseV2BackupError.invalidFormat) { try service.importData(rejected) }
+            #expect(try ModelContext(container).fetch(FetchDescriptor<RecurringTransactionV2>()).first?.status == "paused")
+        }
     }
 
     @Test
-    func legacyImportKeepsPaidRecurringOccurrenceAndDoesNotDuplicateIt() throws {
+    func nativeImportKeepsPaidRecurringOccurrenceAndDoesNotDuplicateIt() throws {
         let container = try SpendWiseV2PreviewContainer.makeInMemory()
         let context = ModelContext(container)
-        let calendar = Calendar.autoupdatingCurrent
-        let monthStart = calendar.date(from: calendar.dateComponents([.year, .month], from: .now))!
-
-        let account = SpendAccount(name: "Principal", initialBalance: 1_000, isPrimary: true)
-        let legacyTransaction = MoneyTransaction(
-            title: "Renda",
-            day: 5,
-            monthStart: monthStart,
-            amount: 100,
-            kind: "income",
-            repeatsEveryMonth: true,
-            isPaid: false,
-            recurrenceType: "monthly",
-            recurrenceMonth: 5,
-            accountID: account.id
-        )
-        let legacyPayment = PaymentHistoryEntry(
-            transactionID: legacyTransaction.id,
-            monthStart: monthStart,
-            occurrenceDay: 5,
-            amount: 100,
-            paidAt: monthStart,
-            accountID: account.id
-        )
-        let source = SpendWiseBackup(
-            transactions: [BackupTransaction(transaction: legacyTransaction)],
-            payments: [],
-            paymentHistory: [BackupPaymentHistoryEntry(entry: legacyPayment)],
-            exclusions: [],
-            spendAccounts: [BackupSpendAccount(account: account)]
-        )
-
-        try SpendWiseV2BackupService(context: context).importLegacyData(source)
-
-        let recurring = try context.fetch(FetchDescriptor<RecurringTransactionV2>())
-        let transactions = try context.fetch(FetchDescriptor<MonthlyTransactionV2>())
-        let currentPeriod = V2PeriodKey(date: monthStart, calendar: calendar).rawValue
-        let current = try #require(transactions.first { $0.periodKey == currentPeriod })
-        let histories = try context.fetch(FetchDescriptor<PaymentHistoryEntryV2>())
-
-        #expect(recurring.count == 1)
-        #expect(transactions.count == 13)
-        #expect(Set(transactions.map(\.occurrenceIdentity)).count == transactions.count)
-        #expect(current.paidOrReceivedAmountMinorUnits == 10_000)
-        #expect(current.status == "paid")
-        #expect(histories.count == 1)
-        #expect(histories.first?.transactionID == current.id)
+        let account = SpendAccountV2(name: "Conta", currencyCode: "EUR", minorUnitScale: 2, initialBalanceMinorUnits: 20_000)
+        context.insert(account)
+        context.insert(RecurringTransactionV2(stableIdentity: "rent", revisionID: "one", startsAt: Date().monthStart,
+            frequency: "monthly", occurrenceDay: 1, descriptionText: "Renda", amountMinorUnits: 10_000,
+            currencyCode: "EUR", minorUnitScale: 2, kind: "expense", accountID: account.id))
+        try context.save()
+        let recurrence = RecurrenceGenerationServiceV2(context: context)
+        try recurrence.ensureCurrentWindow()
+        let row = try #require(context.fetch(FetchDescriptor<MonthlyTransactionV2>(
+            sortBy: [SortDescriptor(\.scheduledDate)])).first)
+        let id = row.id
+        try PaymentServiceV2(context: context).recordPayment(transactionID: id, accountID: account.id,
+            amountMinorUnits: 10_000, operationID: "rent", effectID: "rent")
+        let service = SpendWiseV2BackupService(context: context)
+        let data = try service.exportData()
+        for _ in 0..<2 {
+            try service.importData(data)
+            try recurrence.ensureCurrentWindow()
+            let transactions = try context.fetch(FetchDescriptor<MonthlyTransactionV2>())
+            #expect(transactions.count == 13)
+            #expect(Set(transactions.map(\.occurrenceIdentity)).count == 13)
+            #expect(transactions.first { $0.id == id }?.status == "paid")
+            #expect(try context.fetch(FetchDescriptor<PaymentHistoryEntryV2>()).map(\.transactionID) == [id])
+            #expect(try context.fetch(FetchDescriptor<SpendAccountV2>()).first?.currentBalanceMinorUnits == 10_000)
+        }
     }
 
     @Test
     func restoreReconcilesAggregatePaymentAndPreviouslyCreditedSalary() throws {
         let calendar = Calendar.current
         let month = try #require(calendar.date(from: DateComponents(year: 2020, month: 1, day: 1)))
-        let account = SpendAccount(name: "Conta", initialBalance: 200, isPrimary: true)
-        let salary = MoneyTransaction(title: "Vencimento", day: 1, monthStart: month, amount: 100,
-            kind: "income", accountID: account.id)
-        let bill = MoneyTransaction(title: "Fatura", day: 1, monthStart: month, amount: 50,
-            kind: "expense", accountID: account.id)
-        let payment = ExpensePayment(transactionID: bill.id, monthStart: month, amountPaid: 20, occurrenceDay: nil)
-        let credit = AccountMovement(accountID: account.id, transactionID: salary.id, date: month,
-            type: "income", amount: 100, note: "")
-        let source = SpendWiseBackup(transactions: [salary, bill].map(BackupTransaction.init),
-            payments: [BackupPayment(payment: payment)], paymentHistory: [], exclusions: [],
-            spendAccounts: [BackupSpendAccount(account: account)], accountMovements: [BackupAccountMovement(movement: credit)])
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
         let container = try SpendWiseV2PreviewContainer.makeInMemory()
         let context = ModelContext(container)
+        let account = SpendAccountV2(name: "Conta", currencyCode: "EUR", minorUnitScale: 2,
+            initialBalanceMinorUnits: 20_000, currentBalanceMinorUnits: 28_000)
+        let period = MonthlyPeriodV2(periodKey: 202001, year: 2020, month: 1)
+        let salary = MonthlyTransactionV2(occurrenceIdentity: "salary", periodID: period.id, periodKey: 202001,
+            occurrenceKey: "salary", scheduledDate: month, descriptionText: "Vencimento",
+            scheduledAmountMinorUnits: 10_000, currencyCode: "EUR", kind: "income", accountID: account.id)
+        let bill = MonthlyTransactionV2(occurrenceIdentity: "bill", periodID: period.id, periodKey: 202001,
+            occurrenceKey: "bill", scheduledDate: month, descriptionText: "Fatura", scheduledAmountMinorUnits: 5_000,
+            paidOrReceivedAmountMinorUnits: 2_000, currencyCode: "EUR", kind: "expense", accountID: account.id)
+        let salaryID = salary.id
+        let billID = bill.id
+        context.insert(account)
+        context.insert(period)
+        context.insert(salary)
+        context.insert(bill)
+        context.insert(AccountMovementV2(effectID: "salary", operationID: "salary", effectRole: "income",
+            accountID: account.id, transactionID: salaryID, amountMinorUnits: 10_000, currencyCode: "EUR",
+            occurredAt: month, kind: "incomeReceived"))
+        try context.save()
         let restore = SpendWiseV2BackupService(context: context)
-        try restore.importData(encoder.encode(source))
+        try restore.importData(restore.exportData())
         func assertRestored() throws {
             let reopened = ModelContext(container)
             let rows = try reopened.fetch(FetchDescriptor<MonthlyTransactionV2>())
@@ -184,6 +158,8 @@ struct DatabaseV2BackupServiceTests {
             #expect(income.status == "paid")
             #expect(expense.paidOrReceivedAmountMinorUnits == 2_000)
             #expect(expense.status == "partiallyPaid")
+            let history = try reopened.fetch(FetchDescriptor<PaymentHistoryEntryV2>()).filter { $0.transactionID == expense.id }
+            #expect(history.map(\.amountMinorUnits) == [2_000])
             #expect(try reopened.fetch(FetchDescriptor<SpendAccountV2>()).first?.currentBalanceMinorUnits == 28_000)
             #expect(try reopened.fetchCount(FetchDescriptor<AccountMovementV2>()) == 2)
             let summary = try #require(reopened.fetch(FetchDescriptor<MonthlySummaryV2>()).first { $0.periodKey == 202001 })
@@ -193,33 +169,41 @@ struct DatabaseV2BackupServiceTests {
         let protectedBackup = try restore.exportEncryptedData(password: "fixture-password")
         let envelope = try JSONDecoder().decode(EncryptedSpendWiseBackup.self, from: protectedBackup)
         let contents = try envelope.decrypt(password: "fixture-password")
-        #expect(try restore.detectBackupKind(contents) == .v2)
+        try restore.validateBackup(contents)
         try restore.importData(contents)
         try assertRestored()
-        try MonthlyTransactionServiceV2(context: context).delete(transactionID: salary.id)
+        try MonthlyTransactionServiceV2(context: context).delete(transactionID: salaryID)
         #expect(try context.fetch(FetchDescriptor<SpendAccountV2>()).first?.currentBalanceMinorUnits == 18_000)
+        let model = CurrentAccountV2ViewModel(context: context)
+        #expect(model.reverseLatestPayment(transactionID: billID, periodKey: 202001))
+        #expect(model.snapshot?.accountBalances.first?.currentBalanceMinorUnits == 20_000)
+        #expect(model.snapshot?.summary?.unpaidExpensesMinorUnits == 5_000)
     }
 
     @Test
-    func restoreAllocatesWeeklyPaymentToTheCorrectMondays() throws {
-        let calendar = Calendar.current
-        let august = try #require(calendar.date(from: DateComponents(year: 2026, month: 8, day: 1)))
-        let september = try #require(calendar.date(byAdding: .month, value: 1, to: august))
-        let account = SpendAccount(name: "Conta", initialBalance: 200, isPrimary: true)
-        let bill = MoneyTransaction(title: "Semanal", day: 2, monthStart: august, amount: 25,
-            kind: "expense", repeatsEveryMonth: true, recurrenceType: "weekly",
-            recurrenceEndMonthStart: september, accountID: account.id)
-        let payment = ExpensePayment(transactionID: bill.id, monthStart: august, amountPaid: 95)
-        let source = SpendWiseBackup(transactions: [BackupTransaction(transaction: bill)],
-            payments: [BackupPayment(payment: payment)], paymentHistory: [], exclusions: [],
-            spendAccounts: [BackupSpendAccount(account: account)])
+    func restorePreservesWeeklyPaymentsOnTheirOwnMondays() throws {
         let container = try SpendWiseV2PreviewContainer.makeInMemory()
         let context = ModelContext(container)
-        try SpendWiseV2BackupService(context: context).importLegacyData(source)
-        let rows = try context.fetch(FetchDescriptor<MonthlyTransactionV2>(sortBy: [SortDescriptor(\.scheduledDate)]))
-        #expect(rows.map(\.paidOrReceivedAmountMinorUnits) == [2500, 2500, 2500, 2000, 0])
-        #expect(rows.map { calendar.component(.day, from: $0.scheduledDate) } == [3, 10, 17, 24, 31])
-        #expect(try context.fetch(FetchDescriptor<SpendAccountV2>()).first?.currentBalanceMinorUnits == 10_500)
+        let start = try #require(V2PeriodKey(rawValue: 202608).startDate)
+        let account = SpendAccountV2(name: "Conta", currencyCode: "EUR", minorUnitScale: 2, initialBalanceMinorUnits: 10_000)
+        context.insert(account)
+        context.insert(RecurringTransactionV2(stableIdentity: "weekly", revisionID: "one", startsAt: start,
+            frequency: "weekly", occurrenceWeekday: 2, descriptionText: "Semanal", amountMinorUnits: 2_500,
+            currencyCode: "EUR", minorUnitScale: 2, kind: "expense", accountID: account.id))
+        try context.save()
+        try RecurrenceGenerationServiceV2(context: context).ensureCurrentWindow(now: start)
+        let query = FetchDescriptor<MonthlyTransactionV2>(predicate: #Predicate { $0.periodKey == 202608 },
+            sortBy: [SortDescriptor(\.scheduledDate)])
+        let amounts: [Int64] = [2_500, 2_500, 2_500, 2_000, 0]
+        for (row, amount) in zip(try context.fetch(query), amounts) where amount > 0 {
+            try PaymentServiceV2(context: context).recordPayment(transactionID: row.id, accountID: account.id,
+                amountMinorUnits: amount, operationID: row.occurrenceIdentity, effectID: row.occurrenceIdentity, occurredAt: row.scheduledDate)
+        }
+        let service = SpendWiseV2BackupService(context: context)
+        try service.importData(service.exportData())
+        let restored = try context.fetch(query)
+        #expect(restored.map { Calendar.current.component(.day, from: $0.scheduledDate) } == [3, 10, 17, 24, 31])
+        #expect(restored.map(\.paidOrReceivedAmountMinorUnits) == amounts)
     }
 
     @Test(arguments: [false, true])
@@ -254,6 +238,58 @@ struct DatabaseV2BackupServiceTests {
         }
         try MonthlyTransactionServiceV2(context: context).delete(transactionID: receiptID)
         #expect(try ModelContext(container).fetch(FetchDescriptor<SpendAccountV2>()).first?.currentBalanceMinorUnits == 500)
+    }
+
+    @Test(arguments: [false, true])
+    func restoreReconstructsMissingPartialPaymentHistoryAndAllowsReversal(missingBoth: Bool) throws {
+        let container = try SpendWiseV2PreviewContainer.makeInMemory()
+        let context = ModelContext(container)
+        let period = MonthlyPeriodV2(periodKey: 202601, year: 2026, month: 1)
+        let date = try #require(V2PeriodKey(rawValue: period.periodKey).startDate)
+        let account = SpendAccountV2(name: "Conta", currencyCode: "EUR", minorUnitScale: 2,
+                                     initialBalanceMinorUnits: 10_000, isPrimary: true)
+        context.insert(period)
+        context.insert(account)
+        try context.save()
+        let bill = try MonthlyTransactionServiceV2(context: context).create(occurrenceIdentity: "bill",
+            periodKey: period.periodKey, periodID: period.id, occurrenceKey: "bill", scheduledDate: date,
+            description: "Água", amountMinorUnits: 5_000, currencyCode: "EUR", kind: "expense", accountID: account.id)
+        let billID = bill.id
+        let accountID = account.id
+        let payments = PaymentServiceV2(context: context)
+        for index in 1...2 {
+            try payments.recordPayment(transactionID: billID, accountID: accountID,
+                amountMinorUnits: Int64(index * 1000), operationID: "op-\(index)", effectID: "payment-\(index)",
+                note: "Parcela \(index)", occurredAt: date.addingTimeInterval(Double(index * 60)))
+        }
+        let latest = try #require(context.fetch(FetchDescriptor<PaymentHistoryEntryV2>()).first { $0.effectID == "payment-2" })
+        let historyID = latest.id
+        context.delete(latest)
+        if missingBoth {
+            let first = try #require(context.fetch(FetchDescriptor<PaymentHistoryEntryV2>()).first { $0.effectID == "payment-1" })
+            context.delete(first)
+        }
+        try context.save()
+        let backup = SpendWiseV2BackupService(context: context)
+        try backup.importData(backup.exportData())
+        try backup.importData(backup.exportData())
+        let reopened = ModelContext(container)
+        let entries = try reopened.fetch(FetchDescriptor<PaymentHistoryEntryV2>())
+        #expect(entries.count == 2)
+        #expect(entries.first { $0.id == historyID }?.note == "Parcela 2")
+        let model = CurrentAccountV2ViewModel(context: reopened)
+        model.reload(periodKey: 202601)
+        let request = try model.paymentRequest(transactionID: billID, accountID: accountID)
+        #expect(request.latestEffectID == "payment-2")
+        #expect(request.remainingAmountMinorUnits == 2_000)
+        #expect(model.reverseLatestPayment(transactionID: billID, periodKey: 202601))
+        #expect(model.snapshot?.accountBalances.first?.currentBalanceMinorUnits == 9_000)
+        #expect(model.snapshot?.summary?.unpaidExpensesMinorUnits == 4_000)
+        #expect(model.reverseLatestPayment(transactionID: billID, periodKey: 202601))
+        #expect(model.snapshot?.accountBalances.first?.currentBalanceMinorUnits == 10_000)
+        #expect(try reopened.fetchCount(FetchDescriptor<AccountMovementV2>()) == 0)
+        #expect(try reopened.fetchCount(FetchDescriptor<PaymentHistoryEntryV2>()) == 0)
+        #expect(try reopened.fetchCount(FetchDescriptor<AuditLogEntryV2>()) == 0)
     }
 
     @Test

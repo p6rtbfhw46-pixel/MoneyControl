@@ -6,6 +6,144 @@ import Testing
 @MainActor
 struct CurrentAccountV2ViewModelTests {
     @Test
+    func allSevenOrdersApplyBeforePagingAndKeepStableTies() throws {
+        let container = try SpendWiseV2PreviewContainer.makeInMemory()
+        let context = ModelContext(container)
+        let period = MonthlyPeriodV2(periodKey: 204203, year: 2042, month: 3)
+        context.insert(period)
+        func add(_ id: String, _ day: Int, _ amount: Int64, _ text: String, _ name: String, _ status: String,
+                 income: Bool = false, hour: Int = 0) throws {
+            let date = try #require(Calendar.current.date(from: DateComponents(year: 2042, month: 3, day: day, hour: hour)))
+            context.insert(MonthlyTransactionV2(occurrenceIdentity: id, periodID: period.id, periodKey: period.periodKey,
+                occurrenceKey: id, scheduledDate: date, descriptionText: text, scheduledAmountMinorUnits: amount,
+                paidOrReceivedAmountMinorUnits: status == "paid" ? amount : (status == "partiallyPaid" ? 20 : 0),
+                currencyCode: "EUR", kind: income ? "income" : "expense", status: status,
+                expenseName: income ? nil : name, incomeDescription: income ? name : nil))
+        }
+        try add("a", 5, 400, "Zebra", "Casa", "projected")
+        try add("b", 20, 100, " Alfa ", "Agua", "partiallyPaid", hour: 18)
+        try add("c", 18, 500, "Hotel", "Gas", "paid")
+        try add("d", 2, 100, "Lima", "Renda", "paid")
+        try add("e", 23, 600, "X", "Beta", "paid", income: true)
+        try add("f", 20, 100, "B", "Vitor", "projected", income: true)
+        try context.save()
+        let expected: [CurrentAccountSortOrder: String] = [
+            .paymentStatusNewestFirst: "abfdce", .currentPaymentStatusOrder: "abfdce",
+            .dateNewestFirst: "dacbfe", .dateOldestFirst: "ebfcad",
+            .amountHighestFirst: "ecabfd", .amountLowestFirst: "bfdace", .nameAscending: "becdfa"
+        ]
+        let model = CurrentAccountV2ViewModel(context: context)
+        for order in CurrentAccountSortOrder.allCases {
+            let sequence = try #require(expected[order])
+            model.reload(periodKey: period.periodKey, transactionLimit: 2, order: order)
+            for count in [2, 4, 6] {
+                let rows = try #require(model.snapshot?.transactions)
+                #expect(rows.map(\.occurrenceIdentity).joined() == String(sequence.prefix(count)), "Order \(order)")
+                model.loadNextPage()
+            }
+        }
+        model.reload(periodKey: period.periodKey, transactionLimit: 1, order: .nameAscending,
+                     filter: CurrentAccountV2Filter(search: "Zebra"))
+        #expect(model.presentation?.matchingRowCount == 1)
+        #expect(model.snapshot?.transactions.first?.occurrenceIdentity == "a")
+        #expect(model.expenseTypes.count == 4)
+    }
+    @Test
+    func dayElevenOrdersFutureBillsByProximityWithoutMovingPinnedGroups() throws {
+        let container = try SpendWiseV2PreviewContainer.makeInMemory()
+        let context = ModelContext(container)
+        let period = MonthlyPeriodV2(periodKey: 204203, year: 2042, month: 3)
+        context.insert(period)
+        let month = Date.monthStart(month: 3, year: 2042)
+        for day in [30, 13, 11, 9, 4, 7, 2] {
+            let paid = day == 2 || day == 7
+            let row = MonthlyTransactionV2(occurrenceIdentity: String(day), periodID: period.id,
+                periodKey: period.periodKey, occurrenceKey: String(day), scheduledDate: month.date(day: day),
+                descriptionText: String(day), scheduledAmountMinorUnits: Int64(day * 100),
+                paidOrReceivedAmountMinorUnits: paid ? Int64(day * 100) : 0, currencyCode: "EUR",
+                kind: "expense", status: paid ? "paid" : "projected")
+            context.insert(row)
+        }
+        try context.save()
+        let repository = CurrentAccountV2Repository(context: context)
+        for order in CurrentAccountSortOrder.allCases {
+            let index = try repository.listIndex(periodKey: period.periodKey, kind: nil, status: nil,
+                order: order, filter: .init(), now: month.date(day: 11))
+            let result = try repository.load(periodKey: period.periodKey, listIndex: index)
+            let days = result.transactions.compactMap { Int($0.occurrenceIdentity) }
+            #expect(days.first == 11)
+            #expect(Set(days.dropFirst().prefix(2)) == [4, 9])
+            switch order {
+            case .currentPaymentStatusOrder: #expect(days == [11, 9, 4, 13, 30, 2, 7])
+            case .paymentStatusNewestFirst: #expect(days == [11, 9, 4, 13, 30, 7, 2])
+            case .dateNewestFirst: #expect(days == [11, 9, 4, 13, 7, 2, 30])
+            case .dateOldestFirst: #expect(days == [11, 4, 9, 30, 2, 7, 13])
+            default: break
+            }
+        }
+    }
+
+    @Test
+    func orderedPagesKeepTodayOverdueAndFlexibleFirst() throws {
+        let container = try SpendWiseV2PreviewContainer.makeInMemory()
+        let context = ModelContext(container)
+        let period = MonthlyPeriodV2(periodKey: 204203, year: 2042, month: 3)
+        context.insert(period)
+        let calendar = Calendar.current
+        for index in 0..<205 {
+            let day = index == 0 ? 2 : (index == 1 ? 10 : 24)
+            let date = try #require(calendar.date(from: DateComponents(year: 2042, month: 3, day: day)))
+            let row = MonthlyTransactionV2(occurrenceIdentity: "entry-\(index)", periodID: period.id,
+                periodKey: period.periodKey, occurrenceKey: "entry-\(index)", scheduledDate: date,
+                descriptionText: "Same", scheduledAmountMinorUnits: Int64(index + 1), currencyCode: "EUR", kind: "expense")
+            row.wholeMonthExpense = index == 2
+            context.insert(row)
+        }
+        try context.save()
+        let repository = CurrentAccountV2Repository(context: context)
+        let index = try repository.listIndex(periodKey: period.periodKey, kind: nil, status: nil,
+            order: .amountHighestFirst, filter: CurrentAccountV2Filter(), now: Date.monthStart(month: 3, year: 2042).date(day: 10))
+        let first = try repository.load(periodKey: period.periodKey, transactionLimit: 200, listIndex: index)
+        let last = try repository.load(periodKey: period.periodKey, transactionLimit: 200, transactionOffset: 200, listIndex: index)
+        #expect(first.transactions.count == 200)
+        #expect(last.transactions.count == 5)
+        let combined = first.transactions + last.transactions
+        #expect(combined.map(\.scheduledAmountMinorUnits) == [2, 1, 3] + (4...205).reversed().map { Int64($0) })
+        #expect(Set(combined.map(\.id)).count == 205)
+        let repeatIndex = try repository.listIndex(periodKey: period.periodKey, kind: nil, status: nil,
+            order: .nameAscending, filter: CurrentAccountV2Filter())
+        let repeated = try repository.listIndex(periodKey: period.periodKey, kind: nil, status: nil,
+            order: .nameAscending, filter: CurrentAccountV2Filter())
+        #expect(repeatIndex.ids == repeated.ids)
+    }
+
+    @Test
+    func filteredCardsIncludeUnloadedPagesAndPreservePartialAmounts() throws {
+        let container = try SpendWiseV2PreviewContainer.makeInMemory()
+        let context = ModelContext(container)
+        let now = Date()
+        let key = V2PeriodKey(date: now, calendar: .current)
+        let period = MonthlyPeriodV2(periodKey: key.rawValue, year: key.year, month: key.month)
+        context.insert(period)
+        for index in 0...2 {
+            context.insert(MonthlyTransactionV2(occurrenceIdentity: "bill-\(index)", periodID: period.id,
+                periodKey: key.rawValue, occurrenceKey: "bill-\(index)", scheduledDate: now.addingTimeInterval(Double(index)),
+                descriptionText: index == 0 ? "Renda" : "Água", scheduledAmountMinorUnits: 1000,
+                paidOrReceivedAmountMinorUnits: index == 1 ? 300 : 0, currencyCode: "EUR", kind: "expense", category: "needs"))
+        }
+        try MonthlySummaryServiceV2(context: context).rebuildSummary(periodKey: key.rawValue)
+        let model = CurrentAccountV2ViewModel(context: context)
+        let filter = CurrentAccountV2Filter(categories: [.needs], search: "agua")
+        model.reload(periodKey: key.rawValue, transactionLimit: 1, summaryFilter: filter)
+        #expect(model.presentation?.rows.count == 1)
+        #expect(model.filteredUnpaidExpenses == 17)
+        #expect(model.remainingCalculation?.unpaidExpenses == 17)
+        model.reload(periodKey: key.rawValue, transactionLimit: 1)
+        #expect(model.filteredUnpaidExpenses == nil)
+        #expect(model.remainingCalculation?.unpaidExpenses == 27)
+    }
+
+    @Test
     func spendingCardSeparatesReceivedIncomeReservedForNextMonth() throws {
         let container = try SpendWiseV2PreviewContainer.makeInMemory()
         let context = ModelContext(container)

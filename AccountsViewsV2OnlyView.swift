@@ -21,7 +21,8 @@ struct SpendAccountV2DetailView: View {
             if let account = row {
                 LazyVStack(alignment: .leading, spacing: 16) {
                     VStack(alignment: .leading, spacing: 8) {
-                        SpendWiseIcon(systemName: account.iconName, color: account.tint, background: account.tint.opacity(0.12), size: 58)
+                        TransactionBrandIconView(brandIconURL: account.brand.url, brandDomain: account.brand.domain,
+                            fallbackSystemName: account.iconName, color: account.tint, background: account.tint.opacity(0.12), size: 58)
                         Text(account.name)
                             .font(.title2.bold())
                             .foregroundStyle(AppPalette.background)
@@ -100,8 +101,8 @@ struct SpendAccountV2DetailView: View {
                     currentBalance: row.balance, currencyCode: row.currencyCode, minorUnitScale: row.minorUnitScale)
             }
         }
-        .sheet(isPresented: $showsMetadataEditor) {
-            if let row { AccountMetadataV2Editor(account: row, onSaved: reload) }
+        .sheet(isPresented: $showsMetadataEditor, onDismiss: reload) {
+            if let row { AccountEditorV2View(account: row) }
         }
         .alert(AppStrings.text(.deleteAccountBlockedTitle), isPresented: Binding(
             get: { deleteAlertMessage != nil }, set: { if !$0 { deleteAlertMessage = nil } }
@@ -122,7 +123,7 @@ struct SpendAccountV2DetailView: View {
             try SpendAccountV2Service(context: modelContext).updateAccount(id: row.id, name: row.name,
                 iconName: row.iconName, colorName: row.colorName, isPrimary: true, operationID: UUID().uuidString)
             reload()
-        } catch { SaveResultNoticeCenter.shared.show(.saved(error.localizedDescription)) }
+        } catch { SaveResultNoticeCenter.shared.show(.failure(error.localizedDescription)) }
     }
 
     private func deleteAccount(_ row: ManagementV2AccountRow) {
@@ -181,24 +182,24 @@ private struct AccountBalanceAdjustmentV2Editor: View {
 
     @State private var newBalance = 0.0
     @State private var note = ""
-    @State private var saveNotice: SaveResultNotice?
+    @State private var validationMessage: String?
 
     var body: some View {
         NavigationStack {
             Form {
                 Section(AppStrings.text(.adjustBalance)) {
                     Text("\(AppStrings.text(.currentBalance)): \(currentBalance.decimalValue.formatted(.currency(code: currencyCode)))")
-                    MoneyAmountPicker(title: AppStrings.text(.newBalance), amount: $newBalance, maximumAmount: 999_999_999)
+                    MoneyAmountPicker(title: AppStrings.text(.newBalance), amount: $newBalance, maximumAmount: 999_999_999, onConfirm: save)
                     TextField(AppStrings.text(.note), text: $note)
                 }
             }
             .navigationTitle(AppStrings.text(.adjustBalance))
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(AppStrings.text(.cancel)) { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button(AppStrings.text(.ok)) { save() } }
+                ToolbarItem(placement: .confirmationAction) { Button(AppStrings.text(.save), action: save) }
             }
             .onAppear { newBalance = NSDecimalNumber(decimal: currentBalance.decimalValue).doubleValue }
-            .saveResultAlert($saveNotice, onDismiss: dismiss.callAsFunction)
+            .validationToast($validationMessage)
         }
     }
 
@@ -213,72 +214,14 @@ private struct AccountBalanceAdjustmentV2Editor: View {
                 operationID: "account-balance-adjustment::\(accountID.uuidString)::\(difference)::\(note)",
                 note: note.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
             )
-            saveNotice = .saved(String(format: AppStrings.text(.accountBalanceAdjustedMessage), accountName, newValue.decimalValue.formatted(.currency(code: currencyCode))))
-        } catch {
-            SaveResultNoticeCenter.shared.show(.saved(error.localizedDescription))
+            SaveResultNoticeCenter.shared.show(.saved(String(format: AppStrings.text(.accountBalanceAdjustedMessage), accountName, newValue.decimalValue.formatted(.currency(code: currencyCode)))))
             dismiss()
+        } catch {
+            validationMessage = error.localizedDescription
         }
     }
 }
 
 private extension String {
     var nilIfEmpty: String? { isEmpty ? nil : self }
-}
-
-private struct AccountMetadataV2Editor: View {
-    @Environment(\.modelContext) private var modelContext
-    @Environment(\.dismiss) private var dismiss
-    let account: ManagementV2AccountRow
-    let onSaved: () -> Void
-
-    @State private var name: String
-    @State private var iconName: String
-    @State private var colorName: String
-    @State private var saveNotice: SaveResultNotice?
-
-    init(account: ManagementV2AccountRow, onSaved: @escaping () -> Void) {
-        self.account = account
-        self.onSaved = onSaved
-        _name = State(initialValue: account.name)
-        _iconName = State(initialValue: account.iconName)
-        _colorName = State(initialValue: account.colorName)
-    }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section(AppStrings.text(.editAccount)) {
-                    TextField(AppStrings.text(.name), text: $name)
-                    TextField("SF Symbol", text: $iconName)
-                    TextField("Cor", text: $colorName)
-                }
-            }
-            .navigationTitle(AppStrings.text(.editAccount))
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(AppStrings.text(.cancel)) { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button(AppStrings.text(.ok)) { save() } }
-            }
-            .saveResultAlert($saveNotice, onDismiss: dismiss.callAsFunction)
-        }
-    }
-
-    private func save() {
-        let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanName.isEmpty else { return }
-        do {
-            try SpendAccountV2Service(context: modelContext).updateAccount(
-                id: account.id,
-                name: cleanName,
-                iconName: iconName.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? account.iconName,
-                colorName: colorName.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? account.colorName,
-                isPrimary: account.isPrimary,
-                operationID: "account-update::\(account.id.uuidString)::\(cleanName)::\(iconName)::\(colorName)"
-            )
-            onSaved()
-            saveNotice = .saved("Guardado")
-        } catch {
-            SaveResultNoticeCenter.shared.show(.saved(error.localizedDescription))
-            dismiss()
-        }
-    }
 }

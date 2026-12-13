@@ -6,6 +6,58 @@ import Testing
 @MainActor
 struct DatabaseV2TransactionServiceTests {
     @Test
+    func analyticsGroupsByExpenseTypeAndOnlyListsRecordedYears() throws {
+        let container = try SpendWiseV2PreviewContainer.makeInMemory()
+        let context = ModelContext(container)
+        let analytics = AnalyticsV2ViewModel(context: context)
+        analytics.reload()
+        #expect(analytics.transactionYears.isEmpty)
+        func add(_ year: Int, _ month: Int, _ name: String, _ type: String?, _ paid: Int64) throws -> MonthlyTransactionV2 {
+            let key = year * 100 + month
+            let period = try MonthlyPeriodV2Repository(context: context).periodOrCreate(periodKey: key, year: year, month: month)
+            let row = MonthlyTransactionV2(occurrenceIdentity: name, periodID: period.id, periodKey: key,
+                occurrenceKey: name, scheduledDate: Date.monthStart(month: month, year: year), descriptionText: name,
+                scheduledAmountMinorUnits: 1000, paidOrReceivedAmountMinorUnits: paid, currencyCode: "EUR",
+                kind: "expense", status: paid == 1000 ? "paid" : (paid == 0 ? "projected" : "partiallyPaid"),
+                category: "wants", expenseName: type)
+            context.insert(row)
+            return row
+        }
+        _ = try add(2023, 5, "Old", "Subscriptions", 0)
+        let cancelled = try add(2024, 4, "Cancelled", "Subscriptions", 0)
+        cancelled.isCancelled = true
+        let excluded = try add(2025, 3, "Excluded", "Subscriptions", 0)
+        excluded.isExcluded = true
+        _ = try add(2026, 6, "Music", " Subscrições ", 1000)
+        let film = try add(2026, 6, "Film", "Subscriptions", 125)
+        _ = try add(2026, 6, "News", "Subscriptions", 0)
+        _ = try add(2026, 6, "Missing type", nil, 0)
+        _ = try add(2026, 7, "July", "Subscriptions", 500)
+        try context.save()
+        analytics.reload()
+        #expect(analytics.transactionYears == [2023, 2026])
+        let june = [Date.monthStart(month: 6, year: 2026)]
+        let groups = analytics.expenseTypePoints(in: june)
+        #expect(groups.count == 2)
+        let subscriptions = try #require(groups.first)
+        #expect(subscriptions.title == AppStrings.text(.subscriptionsThisMonth))
+        #expect(subscriptions.amount == 30)
+        #expect(subscriptions.paidAmount == 11.25)
+        #expect(subscriptions.unpaidAmount == 18.75)
+        let lines = analytics.expenseDetailLines(title: subscriptions.title, category: .wants, months: june)
+        #expect(lines.map(\.name) == ["Film", "Music", "News"])
+        #expect(lines.allSatisfy { $0.icon == "play.rectangle.fill" })
+        #expect(lines.reduce(0) { $0 + $1.paidAmount } == subscriptions.paidAmount)
+        let annual = analytics.expenseTypePoints(in: MoneyCalculationService.monthsInYear(2026))
+        #expect(annual.first?.amount == 40)
+        #expect(annual.first?.unpaidAmount == 23.75)
+        film.paidOrReceivedAmountMinorUnits = 300
+        try context.save()
+        analytics.reload()
+        #expect(analytics.expenseTypePoints(in: june).first?.paidAmount == 13)
+    }
+
+    @Test
     func createIsIdempotentAndRebuildsPersistedSummary() throws {
         let container = try SpendWiseV2PreviewContainer.makeInMemory()
         let context = ModelContext(container)

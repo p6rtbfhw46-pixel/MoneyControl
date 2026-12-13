@@ -633,62 +633,6 @@ enum PlanningMovementAffectMode: String, CaseIterable, Identifiable {
     }
 }
 
-extension Planning {
-    var planningType: PlanningType {
-        get { PlanningType(rawValue: type) ?? .other }
-        set { type = newValue.rawValue }
-    }
-
-    var planningStatus: PlanningStatus {
-        get { PlanningStatus(rawValue: status) ?? .active }
-        set { status = newValue.rawValue }
-    }
-}
-
-extension PlanningItemType {
-    var tint: Color {
-        PlanningPalette.color(for: colorIdentifier)
-    }
-
-    var iconName: String {
-        icon ?? "tag.fill"
-    }
-}
-
-extension PlanningItem {
-    var tint: Color {
-        PlanningPalette.color(for: colorIdentifier)
-    }
-
-    var iconName: String {
-        icon ?? "tag.fill"
-    }
-
-    func movements(from allMovements: [PlanningMovement]) -> [PlanningMovement] {
-        allMovements
-            .filter { $0.itemId == id }
-            .sorted { $0.date == $1.date ? $0.title < $1.title : $0.date > $1.date }
-    }
-
-    func realAmount(from allMovements: [PlanningMovement]) -> Double {
-        allMovements
-            .filter { $0.itemId == id }
-            .reduce(0) { $0 + abs($1.amount) }
-    }
-
-    func progress(from allMovements: [PlanningMovement]) -> Double {
-        guard plannedAmount > 0 else { return 0 }
-        return min(realAmount(from: allMovements) / plannedAmount, 1)
-    }
-}
-
-extension PlanningMovement {
-    var affectMode: PlanningMovementAffectMode {
-        get { PlanningMovementAffectMode(rawValue: affectModeRawValue) ?? .planningOnly }
-        set { affectModeRawValue = newValue.rawValue }
-    }
-}
-
 enum ExpenseTypeIcon {
     static func name(for title: String) -> String {
         let normalizedTitle = title.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current).lowercased()
@@ -844,6 +788,23 @@ struct V2TransactionEditorRequest: Identifiable, Equatable {
     var month: Date { scheduledDate.monthStart }
     var isEditing: Bool { transactionID != nil || recurringTransactionID != nil }
     var isEditingSeries: Bool { transactionID == nil && recurringTransactionID != nil }
+    var seriesDay: Int {
+        occurrenceDay ?? (mode.needsExpenseClassification && frequency != "weekly"
+            ? 0 : Calendar.current.component(.day, from: scheduledDate))
+    }
+
+    func seriesStart(recurrence: RecurrenceType, selectedMonth: Int, day: Int, today: Date = .now) -> Date {
+        if isEditingSeries, frequency == recurrence.rawValue, month.monthNumber == selectedMonth {
+            // Changing only the day must not skip the next quarter or half-year.
+            return seriesDay == day ? scheduledDate : month.date(day: max(day, 1))
+        }
+        // A series edit can include the entire unpaid month, even after its original due date.
+        let boundary = isEditingSeries ? (seriesEditStart ?? today).monthStart : today
+        return Date.firstRecurringOccurrenceDate(
+            recurrence: recurrence, recurrenceMonth: selectedMonth, day: day,
+            onOrAfter: isEditingSeries ? boundary : month, today: boundary
+        )
+    }
     func amount(_ units: Int64) -> Double {
         NSDecimalNumber(decimal: MoneyV2Value(minorUnits: units, currencyCode: currencyCode,
                                                minorUnitScale: minorUnitScale).decimalValue).doubleValue
@@ -938,7 +899,11 @@ struct V2TransactionEditorRequest: Identifiable, Equatable {
         self.scheduledDate = scheduledDate
         self.paymentDate = paymentDate
         self.accountID = accountID
-        self.frequency = frequency
+        switch frequency {
+        case "semi-annually": self.frequency = RecurrenceType.semiannual.rawValue
+        case "yearly", "yearlyMonth": self.frequency = RecurrenceType.annual.rawValue
+        default: self.frequency = frequency
+        }
         self.occurrenceDay = occurrenceDay
         self.occurrenceWeekday = occurrenceWeekday
         self.endsAt = endsAt
@@ -962,7 +927,7 @@ struct V2PaymentEditorRequest: Identifiable, Equatable {
     let brandDomain: String?
     let savingDestinationName: String?
     let incomeDescription: String?
-    let paymentDate: Date
+    let scheduledDate: Date
     let latestEffectID: String?
 
     init(
@@ -981,7 +946,7 @@ struct V2PaymentEditorRequest: Identifiable, Equatable {
         brandDomain: String? = nil,
         savingDestinationName: String? = nil,
         incomeDescription: String? = nil,
-        paymentDate: Date = .now,
+        scheduledDate: Date = .now,
         latestEffectID: String? = nil
     ) {
         self.transactionID = transactionID
@@ -999,7 +964,7 @@ struct V2PaymentEditorRequest: Identifiable, Equatable {
         self.brandDomain = brandDomain
         self.savingDestinationName = savingDestinationName
         self.incomeDescription = incomeDescription
-        self.paymentDate = paymentDate
+        self.scheduledDate = scheduledDate
         self.latestEffectID = latestEffectID
     }
 }
@@ -1415,11 +1380,8 @@ extension Date {
         let earliestDate = max(calendar.startOfDay(for: today), referenceMonth.monthStart)
         var candidateMonth = earliestDate.monthStart
 
-        if day <= 0 {
-            return candidateMonth
-        }
-
         if recurrence == .weekly {
+            if day <= 0 { return candidateMonth }
             let weekday = min(max(day, 1), 7)
             while true {
                 if let occurrenceDate = candidateMonth.days(matchingWeekday: weekday)
@@ -1432,18 +1394,17 @@ extension Date {
         }
 
         let interval = recurrence.intervalInMonths
-        let anchorMonth = recurrenceMonth > 0 ? recurrenceMonth : candidateMonth.monthNumber
-
-        while true {
-            let distanceFromAnchor = (candidateMonth.monthNumber - anchorMonth + 12) % 12
-            if distanceFromAnchor.isMultiple(of: interval) {
-                let occurrenceDate = candidateMonth.date(day: min(day, candidateMonth.daysInMonth))
-                if occurrenceDate >= earliestDate {
-                    return occurrenceDate
-                }
-            }
-            candidateMonth = candidateMonth.nextMonthStart
+        // The picker specifies the first month. The interval applies only after that month.
+        if interval > 1, (1...12).contains(recurrenceMonth) {
+            let offset = (recurrenceMonth - candidateMonth.monthNumber + 12) % 12
+            candidateMonth = calendar.date(byAdding: .month, value: offset, to: candidateMonth) ?? candidateMonth
         }
+
+        if day <= 0 { return candidateMonth }
+        let occurrence = candidateMonth.date(day: day)
+        if occurrence >= earliestDate { return occurrence }
+        let next = calendar.date(byAdding: .month, value: interval, to: candidateMonth) ?? candidateMonth.nextMonthStart
+        return next.date(day: day)
     }
 
     static func monthStart(month: Int, year: Int) -> Date {

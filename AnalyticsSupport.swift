@@ -21,7 +21,7 @@ enum LightweightEvolutionKind: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .balance:
-            "Saldo"
+            AppStrings.currentLanguage == .portuguese ? "Saldo" : "Balance"
         case .savings:
             SavingsStrings.text(.settingsTitle)
         case .credits:
@@ -43,11 +43,11 @@ enum LightweightEvolutionKind: String, CaseIterable, Identifiable {
     var currentMetricTitle: String {
         switch self {
         case .balance:
-            "Saldo atual"
+            AppStrings.currentLanguage == .portuguese ? "Saldo atual" : "Current balance"
         case .savings:
-            "Total atual"
+            AppStrings.currentLanguage == .portuguese ? "Total atual" : "Current total"
         case .credits:
-            "Dívida atual"
+            AppStrings.currentLanguage == .portuguese ? "Dívida atual" : "Current debt"
         }
     }
 
@@ -198,6 +198,8 @@ struct AnalyticsExpenseDetailLine: Identifiable {
     let name: String
     let date: Date
     let amount: Double
+    let paidAmount: Double
+    let unpaidAmount: Double
     let icon: String
     let tint: Color
 }
@@ -436,10 +438,12 @@ struct AnalyticsExpenseDetailRow: View {
 
             Spacer(minLength: 8)
 
-            Text(line.amount.currencyText)
-                .font(.subheadline.bold())
-                .foregroundStyle(AppPalette.primary)
-                .lineLimit(1)
+            VStack(alignment: .trailing, spacing: 3) {
+                Text(line.amount.currencyText)
+                    .font(.subheadline.bold())
+                    .foregroundStyle(AppPalette.primary)
+                AnalyticsPaymentBreakdown(paid: line.paidAmount, unpaid: line.unpaidAmount)
+            }
         }
         .padding(12)
         .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 14))
@@ -449,7 +453,7 @@ struct AnalyticsExpenseDetailRow: View {
 struct AnalyticsHistoryLine: Identifiable {
     let id: String
     let date: Date
-    let name: String
+    var name: String
     let type: String
     let note: String
     let amount: Double

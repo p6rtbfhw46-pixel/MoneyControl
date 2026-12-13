@@ -65,6 +65,26 @@ struct AnalyticsCategoryDistributionColumn: View {
     }
 }
 
+struct AnalyticsPaymentBreakdown: View {
+    let paid: Double
+    let unpaid: Double
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) { amounts }.fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .trailing, spacing: 2) { amounts }
+        }
+        .font(.caption2.weight(.semibold).monospacedDigit())
+    }
+
+    @ViewBuilder private var amounts: some View {
+        Text("\(AppStrings.text(.paid)) \(paid.currencyText)")
+            .foregroundStyle(AppPalette.positive)
+        Text("\(AppStrings.text(.notPaid)) \(unpaid.currencyText)")
+            .foregroundStyle(AppPalette.mutedText)
+    }
+}
+
 struct AnalyticsExpenseTypeBreakdown: View {
     let points: [ExpenseTypePoint]
     let total: Double
@@ -117,6 +137,8 @@ struct AnalyticsExpenseTypeBreakdown: View {
                                         .foregroundStyle(AppPalette.mutedText)
                                 }
 
+                                AnalyticsPaymentBreakdown(paid: point.paidAmount, unpaid: point.unpaidAmount)
+                                    .frame(maxWidth: .infinity, alignment: .trailing)
                                 AnalyticsDistributionBarFill(
                                     amount: point.amount,
                                     total: total,

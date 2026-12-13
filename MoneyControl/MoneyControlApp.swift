@@ -27,8 +27,22 @@ struct MoneyControlApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 #endif
 
-    @AppStorage("hasSeenOnboarding") private var hasSeenOnboarding = false
-    @AppStorage("hasCompletedInitialSetup") private var hasCompletedInitialSetup = false
+    // Launch arguments override writes to UserDefaults. Give the first-run UI
+    // test a writable, isolated preferences domain for the two setup flags.
+    private static let setupPreferences: UserDefaults = {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-SpendWiseIsolatedStore"),
+           let key = ProcessInfo.processInfo.environment["SPENDWISE_SETUP_SUITE"],
+           let id = UUID(uuidString: key),
+           let suite = UserDefaults(suiteName: "SpendWise.SetupTest." + id.uuidString) {
+            return suite
+        }
+        #endif
+        return .standard
+    }()
+
+    @AppStorage("hasSeenOnboarding", store: MoneyControlApp.setupPreferences) private var hasSeenOnboarding = false
+    @AppStorage("hasCompletedInitialSetup", store: MoneyControlApp.setupPreferences) private var hasCompletedInitialSetup = false
     @AppStorage(AppPreferences.appLockEnabledKey) private var appLockEnabled = false
     @Environment(\.scenePhase) private var scenePhase
     @State private var isShowingLaunchLoading = true

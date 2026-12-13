@@ -2,7 +2,15 @@
 
 ## Âmbito e estado
 
-Validação em 10 de dezembro de 2026 na branch local `refactor/incremental-performance`. A referência de código e interface é a `main` em `81acf34`. O pedido restringiu a execução à aplicação V2. A leitura de ficheiros antigos foi exercitada exclusivamente através do restauro da V2. Todos os dados dos ensaios são fictícios.
+Validação de 10 a 12 de dezembro de 2026 na branch local `refactor/incremental-performance`. A referência de código e interface é a `main` em `81acf34`. Todos os dados dos ensaios são fictícios. O âmbito atual é uma instalação nova no iPhone e apenas backups V2. Os resultados de conversão de ficheiros antigos documentam uma etapa anterior. A versão atual rejeita esses ficheiros antes de substituir dados.
+
+## Resultado da regressão de 12 de dezembro
+
+A repetição do plano MoneyControl Full Tests terminou com 84 testes de domínio aprovados e dois opcionais ignorados, mais 15 testes de interface aprovados e dois opcionais ignorados. Não houve falhas. A verificação de auditoria confirmou uma criação e um ajuste para duas tentativas do mesmo ajuste. Os dois avisos de dimensão ao focar o teclado decimal e a falha de recolha de diagnósticos por simctl mantiveram-se. O resultado do Xcode foi TEST SUCCEEDED.
+
+Passaram a compilação Release para o simulador de iPhone e a compilação Debug assinada para iOS. A verificação local com codesign --verify --strict confirmou a validade da assinatura. Não se instalou a aplicação em equipamento físico. O identificador é o habitual. Usar apenas uma instalação de teste sem dados pessoais.
+
+A validação dá suporte ao teste manual no iPhone. Continuam por verificar a pesquisa de marcas com um fornecedor real, a equivalência visual de todos os estados e a fluidez por frame. A main continua em 81acf34. O relatório conserva resultados de versões anteriores devidamente separados dos resultados atuais.
 
 ## Integridade financeira
 
@@ -148,3 +156,232 @@ A suite de interface do iPhone executou oito testes com sucesso e ignorou os doi
 A consulta V2 lê as despesas com saldo em aberto por páginas de 128 e inclui o próprio dia. O aviso recupera as secções da main para o mês anterior, meses mais antigos, atrasos do mês e vencimentos de hoje. O campo opcional `wholeMonthExpense` conserva a escolha de uma despesa sem dia através da edição, materialização e exportação. Para ocorrências antigas sem esse campo, usa-se a definição recorrente quando disponível.
 
 A regressão de domínio verificou 144 resultados válidos em 150 linhas, o limite de 60 lembretes, a hora local das 9 horas na véspera e o reagendamento um minuto depois quando essa hora já passou. O teste de restauro confirmou a preservação da despesa flexível. A entrega de notificações pelo sistema operativo continua por verificar.
+
+
+O XCTest abriu o aviso «Expenses to pay» no iPhone com um backup sintético. Confirmou as secções do mês anterior e de hoje, os nomes das duas despesas e a ausência da despesa flexível. A compilação Release passou. A suite de interface executou nove testes com sucesso e ignorou os dois ensaios de carga opcionais.
+
+## Filtros e totais da Gestão
+
+A lista de despesas, o cartão e a discriminação aplicam o mesmo critério quando a opção de filtrar cartões está ativa. O teste apresentou apenas a primeira de três linhas, procurou «agua» e encontrou duas despesas «Água» nas páginas seguintes. Com 3 € já pagos em 20 €, o valor em aberto e o desconto no orçamento foram ambos de 17 €. Desativar a opção repôs 27 €.
+
+O ecrã de Gestão usava uma coleção vazia para contar contas e os modelos de apresentação liam no máximo 100 registos. O teste criou 101 contas de cada tipo e 101 planeamentos. Todas as contagens passaram e o total das contas à ordem foi de 101 €.
+
+### Nova medição após a alteração da Gestão
+
+O ensaio V2 no simulador de iPhone usou sete repetições por volume. Mediana / p95 em milissegundos. Houve compilação Release em paralelo, pelo que a comparação de tempos entre execuções tem essa limitação.
+
+| Transações | Reabertura do mês | Segunda página | Janela de recorrências |
+| ---: | ---: | ---: | ---: |
+| 1 000 | 1,72 / 1,90 | 1,69 / 2,07 | 5,62 / 11,17 |
+| 10 000 | 1,71 / 1,74 | 1,68 / 1,70 | 5,30 / 15,01 |
+| 50 000 | 1,71 / 1,77 | 1,72 / 1,79 | 5,34 / 10,20 |
+| 100 000 | 1,73 / 1,75 | 1,75 / 1,82 | 5,41 / 10,20 |
+| 500 000 | 1,71 / 1,82 | 1,74 / 1,77 | 5,03 / 10,30 |
+
+## Histórico e filtros — 12 de dezembro de 2026
+
+Na última regressão do iPhone, o Xcode contabilizou 78 testes de domínio em 23 suites, com dois testes opcionais ignorados. Na interface passaram nove testes e foram ignorados dois ensaios de carga. A compilação Release terminou com sucesso. Os cinco volumes da tabela anterior foram medidos numa execução separada, antes da alteração do histórico.
+
+O histórico de movimentos tinha um limite de 500 entradas que também afetava o total. A consulta é agora iniciada ao abrir o histórico. A lista pede 100 linhas por página e o total percorre os valores do intervalo em lotes de 200. Um teste inseriu 501 movimentos à mesma hora com valores alternados de +1 e −1 e outro no limite final exclusivo. A primeira consulta de 500 e a seguinte de uma linha devolveram 501 identificadores distintos e o total dos valores absolutos foi 501. O teste verifica a paginação do repositório, ficando por confirmar a deslocação até ao fim do histórico no ecrã preenchido.
+
+## Restauro de pagamentos e planeamentos — 12 de dezembro de 2026
+
+O teste de pagamentos parciais reproduziu a falha antes da correção. Uma conta de 100 € tinha uma fatura de 50 € e dois débitos de 10 € e 20 €. O extrato conservava ambos, mas faltava o histórico da segunda parcela. A reversão atingia a primeira parcela. O restauro passou a recuperar a data, a conta, a nota e o identificador do efeito, preservando também o UUID referido na auditoria. As duas variantes testadas retiraram a última entrada ou ambas. Depois de duas importações, reverter 20 € deixou 90 € na conta e 40 € em aberto. Reverter os 10 € restantes repôs 100 € e removeu os movimentos e o histórico associados. O teste de restauro de um pagamento agregado também confirmou a reversão após a reimportação do backup cifrado.
+
+A lista de planeamentos voltou a usar a imagem, o estado vazio, a ordenação, os cartões, o menu de contexto e o formulário da referência. O teste em iPhone abriu o editor de um planeamento restaurado de 200 €, cancelou e eliminou o planeamento pelo menu. A lista apresentou o estado vazio. A criação de uma viagem gerou os itens sugeridos em português ou inglês conforme o idioma. A consulta do detalhe localizou o 101.º planeamento, e as páginas seguintes completaram 101 itens e 201 movimentos sem repetir identidades.
+
+Um planeamento V2 restaurado continha um débito de 30 € da conta e um levantamento de 20 € da poupança. Eliminar o movimento e o item repôs os saldos de 100 € e 50 €, respetivamente, e removeu a despesa e o pagamento associados. O detalhe dos planeamentos e o editor de movimentos ainda requerem comparação integral com a main.
+
+A compilação Release para iPhone passou. Na execução completa, o Xcode contabilizou 81 testes de domínio em 23 suites e 12 de interface. Dois testes de domínio e dois de interface eram opcionais e foram ignorados. Os restantes passaram. Numa execução dirigida posterior, passaram os seis testes de planeamentos e o teste de interface ampliado. Este último guardou a alteração de «Travel» para «Renovation», confirmou que o cartão mantinha o orçamento de 200 e eliminou o planeamento. O teste de falha introduziu uma referência de poupança inexistente depois de um débito válido. O contexto ficou sem alterações pendentes e uma nova leitura confirmou os 80 € na conta, o débito, o planeamento e o movimento originais.
+
+## Detalhe e movimentos dos planeamentos no iPhone — 12 de dezembro
+
+O detalhe voltou a usar os componentes originais da main em 81acf34. O teste de interface restaurou um plano de 200, abriu um item com orçamento de 100 e verificou o movimento de 45. Abriu o formulário «New movement», confirmou a secção «Affect SpendWise» e cancelou. De volta à Gestão, alterou o tipo para «Renovation», verificou o orçamento e eliminou o plano. Este teste não confirma visualmente todos os estados nem conclui o débito pelo formulário.
+
+A regressão de domínio criou um débito de 30 € em janeiro sobre um saldo de 100 €. Repetir a criação manteve 70 €. A mudança inválida de origem foi revertida. Alterar o movimento para 15 € em fevereiro deixou 85 € e uma só despesa paga. O resumo de janeiro ficou a zero e o de fevereiro registou 15 € pagos e −15 € de fluxo de caixa. Alterar um levantamento de 5 € para 7 € manteve um só movimento de poupança. Apagar o item repôs os dois saldos e os resumos, verificados num novo contexto.
+
+Uma segunda regressão confirmou que reverter diretamente o pagamento ou eliminar o levantamento deixa os registos do planeamento independentes. Eliminar depois o plano não volta a creditar o dinheiro. Foram verificados a ordenação de itens, o orçamento inicial de zero e os totais de 101 itens e 201 movimentos antes de carregar a segunda página.
+
+A compilação Release e a regressão completa no simulador de iPhone passaram. O Swift Testing contabilizou 84 testes em 23 suites, incluindo dois opcionais ignorados. O XCTest contabilizou 12 testes de interface, dois ignorados e zero falhas. O log registou uma falha de localização de simctl na recolha de diagnósticos após os testes. O xcodebuild terminou com código 0. Não houve execução em iPad nem arranque de uma base V1.
+
+## Carga após a integração dos planeamentos
+
+O teste profile(transactionCount:) passou nos cinco volumes em SQLite isolado no simulador de iPhone. A configuração Debug fez sete repetições por volume. O planeamento tinha um item com 72 movimentos de 1,25 €, distribuídos por 72 meses. Cada repetição verificou o total de 90 € no plano e no item. A tabela apresenta mediana / p95 em milissegundos.
+
+| Transações | Mês a quente | Página seguinte | Reversão | Lista de planos | Detalhe do plano | Janela de recorrências |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1000 | 1,75 / 2,05 | 1,67 / 1,85 | 6,32 / 7,36 | 0,90 / 1,83 | 1,44 / 2,14 | 5,58 / 11,68 |
+| 10000 | 1,58 / 1,63 | 1,60 / 1,63 | 5,48 / 6,00 | 0,85 / 0,94 | 1,40 / 1,48 | 4,81 / 9,28 |
+| 50000 | 1,59 / 1,61 | 1,65 / 1,66 | 5,43 / 5,51 | 0,82 / 0,84 | 1,34 / 1,37 | 4,80 / 9,15 |
+| 100000 | 1,59 / 1,62 | 1,64 / 1,65 | 5,46 / 5,49 | 0,81 / 0,83 | 1,35 / 1,39 | 4,84 / 9,25 |
+| 500000 | 1,67 / 1,70 | 1,71 / 1,72 | 5,72 / 6,19 | 0,86 / 4,02 | 1,41 / 1,51 | 5,00 / 11,30 |
+
+De 1.000 para 500.000 transações, a mediana da consulta a quente variou -4,45%. A amostra mede o efeito de aumentar o histórico geral mantendo fixa a dimensão do planeamento. Não mede o desempenho de um plano com centenas de milhares de movimentos. A comparação é interna à V2. A main serviu de referência estática por indicação do utilizador.
+
+## Poupanças após restauro — 12 de dezembro
+
+O teste de interface no iPhone restaurou uma poupança fechada com 100 de abertura, 5 de depósito e meta de 200. A lista começou vazia e mostrou a poupança após ativar «Show closed». O cartão apresentava o saldo de 105, a meta de 200 e apenas 5 de variação mensal. O teste abriu o editor de criação e cancelou. A regressão de domínio excluiu um depósito anterior e o saldo inicial do cálculo do mês, somou um depósito de 8 e um levantamento de 3 e verificou a variação de 5. Confirmou também a proteção contra a eliminação sem confirmação e a manutenção do registo independente de planeamento após eliminação confirmada em memória.
+
+## Instalação nova e restauro exclusivo da V2
+
+Em 12 de dezembro retirou-se o importador de ficheiros antigos e o código de conversão experimental. Os testes de ocorrências semanais, pagamentos, pausa de receitas e reimportação passaram a criar dados V2. Foram retirados sete testes exclusivos das ferramentas de conversão. Os 11 testes do serviço de backup passaram, incluindo a rejeição de um formato desconhecido antes de substituir dados e a reimportação com palavra-passe.
+
+A compilação Debug para generic/platform=iOS foi assinada para com.skyIsTheLimit.MoneyControl. A verificação local com codesign --verify --strict passou e o produto indica iOS mínimo 26.0. O identificador é o habitual. Executar no mesmo dispositivo com uma aplicação já instalada pode substituir essa aplicação e reutilizar os dados existentes. Não foi feita qualquer instalação no equipamento do utilizador. Uma compilação de controlo com identificador alternativo só foi possível sem assinatura por ausência de perfil próprio.
+
+A compilação Release no simulador passou. Após a retirada do conversor, o Xcode contabilizou 78 testes de domínio em 19 suites e 13 testes de interface com zero falhas. Dois testes opcionais em cada grupo foram ignorados. A recolha de diagnósticos registou um aviso sobre simctl no final, sem alterar o resultado. O ensaio de carga dos planeamentos precede a mudança na importação e a integração do cartão de poupanças. Os tempos dessa tabela referem-se à revisão medida.
+
+A instalação nova é apropriada para ensaios com dados fictícios. A paridade integral e a preparação para produção continuam em aberto. Item.swift ainda declara modelos antigos fora do schema em uso e há caminhos de créditos e poupanças que têm de ser convertidos integralmente.
+
+## Primeiro arranque e transferências para a Conta Corrente
+
+Em 12 de dezembro, dois testes de persistência e um de interface verificaram a instalação nova com saldo inicial de 125, a reabertura sem duplicar a conta nem os lançamentos e a janela de 13 meses. A primeira tentativa de interface fixava a preferência de boas-vindas nos argumentos de arranque. A correção usa preferências isoladas por execução em Debug. No ensaio seguinte, o plano completo contabilizou 79 testes de domínio e 14 de interface, dois opcionais ignorados em cada grupo e zero falhas. A compilação Release no simulador e a compilação assinada para iPhone passaram nessa revisão.
+
+A consulta de detalhe da poupança lê páginas de 100 movimentos por data e identificador. O teste percorreu 204 movimentos sem repetição, com datas iguais, e verificou os saldos de fecho de dois meses e a exclusão de lançamentos futuros do mês corrente. O teste de interface abriu o resumo, a evolução e o formulário de movimento com pré-visualização do saldo. O ensaio dirigido teve 15 testes de domínio e um de interface sem falhas.
+
+A comparação com a main revelou que eliminar a receita associada ao levantamento também devia devolver o montante à poupança. O teste de domínio verifica agora os dois sentidos da operação com reimportação V2, adiamento, regresso à data atual, alteração de valor e eliminação. Valida saldos finais de 100 na poupança e 5 na conta e rejeita uma edição acima do saldo disponível. Os dois percursos passaram.
+
+## Créditos no iPhone
+
+Depois da correção bidirecional das poupanças, o plano completo registou 81 testes de domínio em 19 suites e 14 de interface, sem falhas. Após a integração da lista de créditos, os totais mensais, o editor original de créditos e os índices de data e de conta, a nova execução registou 82 testes de domínio em 19 suites e 15 de interface, sem falhas. Os testes opcionais de carga e de deslocamento ficam fora destas execuções. O Xcode registou um aviso de dimensão de frame ao focar o teclado decimal na instalação e na edição da receita, e um aviso do simctl na recolha final de diagnósticos.
+
+O teste de interface restaurou uma dívida inicial de 100 e um aumento de 5, com limite de 200. Confirmou que o crédito liquidado se mantém oculto até ativar o filtro e que a variação indicada é 5. Abriu e cancelou o formulário de criação. O teste de domínio percorreu 203 registos em três páginas sem duplicar identificadores, excluindo o saldo inicial e um movimento do mês seguinte da variação. A eliminação confirmada foi validada num contexto novo, preservando a despesa e a série sem referências ao crédito. Estes resultados antecedem as alterações ao atalho da Conta Corrente.
+
+## Contas, cartões e despesas recorrentes — 12 de dezembro
+
+A referência das contas e créditos foi a main 81acf34, consultada sem a executar. Substituiu-se a seleção de cor por Personalizar ícone nos dois formulários de conta. A seleção tem um símbolo de recurso. O teste de domínio criou uma conta de 125 €, preservou a marca ao atualizar metadados, reimportou um backup V2 e removeu a marca sem alterar o saldo. Na interface do iPhone abriu a pesquisa sem enviar nomes de conta ao serviço externo e confirmou a alteração de nome. A disponibilidade de imagens de fornecedores externos não foi ensaiada.
+
+Um segundo teste no iPhone confirmou a abertura do detalhe original do crédito, a evolução da dívida, o formulário de movimento e o regresso à lista. Criou um cartão sem introduzir dívida, editou a descrição através do menu e verificou o novo título. A exceção ao valor mínimo aplica-se apenas aos cartões.
+
+O terceiro teste abriu uma nova despesa recorrente em Gestão, com dois créditos e duas poupanças de nomes iguais. Verificou a distinção pelas descrições, a mudança de seletor e a posição vertical com tolerância de três pontos. O serviço de recorrências foi ainda testado separadamente com pagamento automático. Todos os valores da tabela estão em euros.
+
+| Momento | Conta | Poupança selecionada | Dívida selecionada |
+|---|---:|---:|---:|
+| Abertura | 500 | 10 | 100 |
+| Primeiro depósito de 25 e amortização de 30 | 445 | 35 | 70 |
+| Segundo ciclo e repetição na mesma data | 390 | 60 | 40 |
+| Reimportação V2 | 390 | 60 | 40 |
+| Reversão dos dois pagamentos do segundo ciclo | 445 | 35 | 70 |
+
+O pagamento pendente pelo atalho de crédito preservou o saldo e a dívida. O pagamento confirmado reduziu ambos em 10 €. Um adiantamento de 10 € aumentou ambos pelo mesmo valor, a edição para 5 € reduziu o efeito e a eliminação do adiantamento e da despesa paga repôs os saldos iniciais. A reconciliação da conta passou.
+
+Na regressão seguinte, o teste de idempotência do ajuste de saldo ainda esperava apenas um evento de auditoria. Com a reposição do registo de criação da conta, passou a verificar separadamente uma criação e um ajuste para duas tentativas com a mesma operação.
+
+## Medição final V2 com contas, créditos e poupanças
+
+O perfil opcional passou nos cinco volumes, com sete repetições em Debug no simulador de iPhone. Os tempos representam mediana / p95 em milissegundos. Os testes usam bases SQLite sintéticas isoladas e verificam os saldos de crédito de 216 € e de poupança de 360 €, com 72 movimentos em cada histórico. O mês consultado tem 100 transações. As listas usam o mês de referência da base. O detalhe mede a leitura e a preparação dos dados, sem a renderização no ecrã.
+
+| Transações | Mês a quente | Página seguinte | Lista de créditos | Detalhe crédito | Lista de poupanças | Detalhe poupança |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1000 | 1,67 / 1,74 | 1,67 / 1,69 | 0,18 / 0,46 | 1,03 / 1,09 | 0,16 / 0,19 | 0,87 / 0,91 |
+| 10000 | 1,66 / 1,80 | 1,65 / 1,75 | 0,18 / 0,20 | 1,01 / 1,07 | 0,15 / 0,17 | 0,86 / 0,88 |
+| 50000 | 1,66 / 1,67 | 1,64 / 1,66 | 0,17 / 0,17 | 0,99 / 1,00 | 0,15 / 0,15 | 0,85 / 0,87 |
+| 100000 | 1,70 / 1,75 | 1,71 / 1,77 | 0,18 / 0,20 | 1,03 / 1,07 | 0,16 / 0,17 | 0,88 / 0,91 |
+| 500000 | 1,68 / 1,78 | 1,71 / 1,73 | 0,17 / 0,31 | 0,99 / 1,02 | 0,15 / 0,16 | 0,84 / 0,85 |
+
+| Transações | Reabertura | Primeira consulta | Mudar mês | Saldos | Análise | Janela de recorrências |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1000 | 1,64 / 1,98 | 1,88 / 2,77 | 1,67 / 1,69 | 0,08 / 0,09 | 2,33 / 2,37 | 5,25 / 9,77 |
+| 10000 | 1,61 / 1,99 | 1,85 / 4,13 | 1,65 / 1,82 | 0,08 / 0,08 | 2,31 / 2,44 | 5,13 / 10,01 |
+| 50000 | 1,60 / 1,75 | 1,84 / 1,89 | 1,64 / 1,68 | 0,08 / 0,08 | 2,27 / 2,33 | 5,01 / 9,58 |
+| 100000 | 1,70 / 1,80 | 1,95 / 2,10 | 1,72 / 1,79 | 0,08 / 0,09 | 2,34 / 2,40 | 5,27 / 9,74 |
+| 500000 | 1,56 / 2,03 | 1,85 / 14,70 | 1,68 / 1,73 | 0,08 / 0,08 | 2,26 / 2,28 | 5,03 / 12,80 |
+
+| Transações | Criar | Editar | Eliminar | Pagar | Reverter | Lista de planos | Detalhe plano |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1000 | 4,04 / 4,76 | 3,19 / 3,28 | 3,26 / 3,81 | 5,75 / 7,19 | 5,91 / 6,18 | 0,89 / 0,94 | 1,44 / 1,82 |
+| 10000 | 4,18 / 4,44 | 3,15 / 3,28 | 3,13 / 3,49 | 5,63 / 7,14 | 5,73 / 6,04 | 0,87 / 0,95 | 1,45 / 1,50 |
+| 50000 | 4,40 / 4,42 | 3,05 / 3,13 | 3,09 / 3,15 | 5,58 / 6,41 | 5,69 / 5,78 | 0,86 / 0,88 | 1,41 / 1,44 |
+| 100000 | 4,17 / 4,60 | 3,16 / 3,43 | 3,20 / 3,53 | 5,75 / 6,76 | 6,05 / 6,42 | 0,91 / 0,97 | 1,46 / 1,53 |
+| 500000 | 4,34 / 4,53 | 3,08 / 3,16 | 3,13 / 3,20 | 5,60 / 6,58 | 5,71 / 5,90 | 0,86 / 5,40 | 1,41 / 1,44 |
+
+| Transações | Ficheiros SQLite em MiB | Pico RSS em MiB | CPU em segundos |
+|---:|---:|---:|---:|
+| 1000 | 0,93 | 373,41 | 0,33 |
+| 10000 | 5,00 | 379,02 | 0,32 |
+| 50000 | 23,42 | 412,25 | 0,31 |
+| 100000 | 46,59 | 453,83 | 0,33 |
+| 500000 | 236,17 | 680,72 | 0,32 |
+
+A variação da mediana da consulta a quente entre 1.000 e 500.000 transações foi de 0,13%. A amostra mantém fixos o número de registos do mês e o tamanho dos dois históricos de ativos. O RSS mede o máximo acumulado do processo incluindo a preparação dos dados. O CPU corresponde às sete repetições após a preparação. Reabrir o contentor não representa um arranque a frio do dispositivo. A comparação é interna à V2, sem execução da main.
+
+## Ordenação da lista da Conta Corrente
+
+Anteriormente a consulta paginava por data crescente e o ecrã reordenava apenas as linhas carregadas. Um movimento de outra página podia deslocar as linhas anteriores. A correção ordena as chaves do mês antes da paginação e conserva os identificadores para as páginas seguintes. Os grupos de atrasados, hoje e despesas flexíveis permanecem no topo. A ordenação aplica-se dentro de cada grupo e na lista restante.
+
+| Opção | Critério verificado |
+|---|---|
+| Por pagar e pagas, mais recente primeiro | Pendentes, despesas pagas e receitas recebidas, cada grupo por dia decrescente |
+| Predefinição | Pendentes por dia decrescente, despesas pagas e receitas recebidas por dia crescente |
+| Data, mais recente ou mais antiga | Dia civil na direção escolhida e nome como desempate |
+| Valor, maior ou menor | Valor agendado em unidades mínimas, depois dia decrescente e nome |
+| Texto livre | Título da despesa ou descrição da receita, sem espaços nas extremidades, com recurso ao nome quando vazio e depois dia decrescente |
+
+A predefinição segue a descrição no menu. Na main o código ordenava também os pendentes por dia crescente. Nos empates em que a main não definia uma ordem total, a V2 usa o identificador estável no fim da comparação. O teste de domínio verificou as sete sequências em páginas de dois registos, com pagamento parcial, receitas, horas diferentes no mesmo dia e um filtro que seleciona a última linha. O teste de interface verificou a ordem efetiva por data, valor, texto livre e reposição da predefinição.
+
+## Regressão e carga após corrigir a ordenação
+
+O teste com 205 linhas devolveu 200 na primeira página e cinco na segunda, com 205 identificadores distintos. Verificou a prioridade de atrasados, hoje e flexíveis e repetiu a ordenação de linhas empatadas. A regressão passou com 86 testes de domínio e 16 de interface, quatro opcionais ignorados e zero falhas. Mantiveram-se os avisos do teclado decimal e da recolha de diagnósticos. Compilação Release no simulador e Debug para iPhone aprovadas, com assinatura verificada.
+
+O perfil de carga opcional passou em separado. Cada volume teve sete repetições em SQLite isolado, com 100 movimentos no mês selecionado e 50 por página. A primeira coluna de tempos mede a preparação da ordem predefinida do mês. A segunda mede a leitura da primeira página com a ordem preparada. A verificação comparou os primeiros 50 identificadores com os da página. Os valores representam mediana / p95 em milissegundos.
+
+| Transações na base | Ordenar o mês | Ler a primeira página |
+|---:|---:|---:|
+| 1.000 | 2,21 / 2,23 | 1,76 / 1,83 |
+| 10.000 | 2,12 / 2,15 | 1,70 / 1,73 |
+| 50.000 | 2,04 / 2,13 | 1,68 / 1,72 |
+| 100.000 | 2,00 / 2,02 | 1,64 / 1,67 |
+| 500.000 | 1,99 / 2,02 | 1,64 / 1,67 |
+
+A preparação da ordem depende do número de movimentos do mês. A amostra não mede um mês com 500.000 movimentos. A ordenação faz uma leitura limitada aos campos necessários do mês e guarda os identificadores. As páginas seguintes reutilizam a sequência.
+
+## Edição de séries com mês explícito — 12 de dezembro de 2026
+
+Na main, o formulário guardava o mês da recorrência separadamente. Na V2, a data inicial determina o mês. O formulário passou a enviar essa data na criação e na edição e a reabrir despesas sem dia como flexíveis. Para séries trimestrais e semestrais, o mês escolhido é a primeira ocorrência da nova sequência. Uma alteração apenas do dia mantém o ciclo. O limite de edição continua a proteger o histórico.
+
+No simulador de iPhone, dois testes de interface editaram séries anual e semestral de 1 de dezembro, selecionaram fevereiro e dia flexível, guardaram e reabriram o editor com os novos valores. A bateria de domínio V2 passou com 88 testes executados e dois testes de carga opcionais ignorados. Cobertura adicional de remoção da previsão antiga, totais dos dois meses, restauro V2, intervalos de 3, 6 e 12 meses, geração repetida, saldo e pagamento preservado. A primeira execução comparou agosto em UTC com o início do mês local. A asserção corrigida usa a meia-noite local, incluindo o horário de verão. Debug para dispositivo compilado com assinatura verificada. Sem instalação no iPhone físico.
+
+## Conta Corrente, pagamentos e transferências — 13 de dezembro de 2026
+
+Validação V2 com bases isoladas e simulador de iPhone. Passaram 88 testes de domínio e 21 de interface, sem falhas. Dois testes de interface de ordenação correram em separado (fourorder1) e os restantes na execução fourrest. Foram excluídos os quatro testes opcionais de carga e deslocação. Compilaram Release para simulador e Debug para dispositivo, com a assinatura Debug verificada por codesign. Não foi feita instalação no equipamento físico.
+
+- As sete opções de ordenação e a reposição da predefinição foram exercitadas no menu, comparando a posição vertical de despesas pendentes de hoje e em atraso e depois de despesas pagas. A ordenação por estado usa a data agendada. O teste misto de domínio inclui pagamentos parciais, receitas e empates.
+- A secção flexível começou recolhida, abriu, voltou a fechar e permitiu pagar. O restante de 100 passou a 80 ao escrever 20, voltou a 100 ao limpar e chegou a zero ao escrever 100. Após guardar 20 e reabrir, o restante era 80 e passou a 65 ao escrever 15.
+- Em Mover dinheiro, Cancelar e Guardar ficaram visíveis. Guardar e Confirmar com valor vazio apresentaram o mesmo aviso temporário. Confirmar com 20 fechou o editor. O teste de serviço verificou os dois movimentos e a repetição idempotente.
+- O Xcode emitiu avisos de dimensão inválida ao focar campos numéricos e um erro de localização de simctl na recolha de diagnósticos. A execução terminou com TEST SUCCEEDED e código 0. Não foi possível identificar a origem dos avisos de dimensão.
+
+## Revisão da ordenação por proximidade — 13 de dezembro de 2026
+
+Esta revisão substitui a ordenação cronológica dos pendentes descrita acima. No teste com referência no dia 11, as secções Hoje e Em atraso ficam no topo para os sete critérios. A predefinição apresenta os vencimentos futuros de 13 e 30 por esta ordem, seguidos dos pagamentos de 2 e 7. A opção Data mais antiga primeiro apresenta o dia 30 antes do 13. O teste com 205 movimentos verificou a prioridade antes de paginar.
+
+Na execução near1 passaram 89 testes de domínio V2 e três testes de interface no simulador de iPhone, com dois testes opcionais de carga ignorados. Os testes de interface verificaram as sete escolhas e a reposição da predefinição com movimentos de hoje e em atraso, pagos e futuros. Release para simulador e Debug para dispositivo compilados, com assinatura Debug verificada.
+
+## Novas recorrências e simulação anual — 13 de dezembro de 2026
+
+A simulação V2 segue o cálculo da main para o ano hipotético. Considera os planos ativos que continuam no próximo mês, mesmo quando a primeira data real é futura. Ignora pagamentos e movimentos avulsos. Não grava ocorrências. Na Conta Corrente, uma série nova com dia definido começa na primeira data válida igual ou posterior a hoje. As séries existentes mantêm o histórico.
+
+- Em 13 de dezembro de 2026, uma receita mensal de dia 1 começa em janeiro de 2027 e uma despesa anual de 1 de dezembro começa em dezembro de 2027. A validação em memória confirmou a ausência de efeitos retroativos na conta. O teste de interface criou um salário de 765 para dia 1, confirmou o saldo inalterado e verificou janeiro em Insights.
+- Testadas as cinco frequências, a passagem do orçamento de dezembro para janeiro, a exclusão de planos inativos e expirados e os pagamentos por crédito associado. Nos três botões de informação, janeiro apresentou receitas de 950, despesas de 150 e remanescente de 800. Verificados 2 400 de reforço anual a 25%, 1 800 de amortizações recorrentes e 2 400 de amortização adicional.
+- Capturas do simulador de iPhone em português e inglês mostram o montante restante completo na segunda linha. A captura portuguesa também mostra truncagem no subtítulo da categoria e no título do cartão de orçamento, fora do estado «Ainda pode gastar».
+- Passaram 91 testes de domínio e três de interface específicos, sem falhas, nas execuções hypo5 e hypo6. Dois testes opcionais de carga ignorados. Release para simulador e Debug para dispositivo compilados, assinatura verificada. Persistem os avisos ao focar o teclado decimal e ao localizar simctl na recolha de diagnósticos. O Xcode terminou com código 0.
+
+## Análise Mês e Ano e configuração dos meses
+
+Passaram 92 testes de domínio V2 e três de interface no simulador de iPhone (types2 e typesPT). Dois testes opcionais de carga ficaram fora da execução. A agregação cobriu títulos em português e inglês, pagamentos parciais, categorias sem tipo, exclusões, cancelamentos e atualização após alteração de valor pago.
+
+No simulador, três subscrições com descrições distintas somaram 30, dos quais 15 pagos e 15 por pagar. As três descrições apareceram no detalhe. A navegação anual passou de 2026 para 2024 e regressou a 2026, com totais de 30, 10 e 30. Confirmados o ícone das subscrições, a localização portuguesa do botão «Configurar Meses considerados», a abertura e o fecho da seleção e o recálculo do reforço ao excluir janeiro e voltar a incluí-lo.
+
+## Pagamentos parciais, compras a crédito e subscrições — 13 de dezembro de 2026
+
+Nas execuções paydate e paydate2 passaram 93 testes de domínio V2 e três testes da interface no simulador de iPhone. Os dois testes opcionais de carga ficaram de fora. A primeira verificação da data na interface procurava a formatação portuguesa do executor. Após alinhar a asserção com o idioma en_US da aplicação de teste, confirmou «Dec 13, 2026» ao reabrir uma despesa flexível prevista para dia 1, com 20 pagos e 80 em falta. No domínio, os dias 13 e 20 ficaram no histórico, no extrato e na auditoria, sem duplicar o segundo pagamento ao repetir a operação.
+
+A compra a crédito de 35 e a despesa corrente de 5 apareceram no mesmo grupo. Dos 40 amortizados no mês seguinte, só 5 acresceram ao gasto. Verificados também edição, eliminação, restauro V2 e saldo bancário. Os filtros de subscrições mostraram a mensal por pagar e, em «Todos», também a anual, excluindo uma despesa de outro tipo com «subscription» na descrição.
+
+Compilações Debug para dispositivo e Release para simulador concluídas, assinatura verificada com codesign. Aviso de simctl na recolha de diagnósticos. Sem instalação em equipamento físico.
+
+## Histórico e evolução temporal — 13 de dezembro de 2026
+
+A leitura da main e da branch de trabalho mostrou que Análises usava eventos de auditoria. Uma edição ou um valor planeado podia aparecer como movimento. A V2 também apresentava ações não reconhecidas como «Conta alterada». O novo histórico consulta os lançamentos em vigor. Mantém o total em valor absoluto, incluindo transferências uma vez. O teste com datas iguais e duas páginas distingue um pagamento, uma transferência, um depósito independente e um levantamento a crédito. O total passa de 9 para 6 ao eliminar o movimento de crédito de 3. A auditoria permanece intacta. A validação usa dados sintéticos e não identifica movimentos individuais do equipamento do utilizador.
+
+O gráfico usava limites diferentes para a linha e o eixo. Os saldos dos ativos eram lidos à meia-noite, antes dos movimentos desse dia. A regressão verifica uma parcela de 20 registada às 18 horas, 80 por realizar numa poupança e uma dívida que passa de 80 para 40 na previsão. No simulador, o teste do saldo verifica 300 na data atual e a mudança da data ao tocar noutro ponto. Os testes de interface cobrem o menu, a opção de fecho ao pagar, um único movimento após um pagamento, os dois atalhos para simulações e a configuração de meses.
+
+Passaram 95 testes de domínio V2 e sete testes distintos de interface no simulador de iPhone, nas execuções ana1 a ana6, contando os resultados após as correções. Dois testes opcionais de carga ficaram de fora. As repetições corrigiram uma consulta de contagem do XCTest e a sincronização com o fecho do menu e da secção de ações rápidas. A execução ana6 passou os três testes finais de seleção no gráfico, atalho em português e pagamento com consulta do histórico. Capturas revistas em português na Visão Geral e em inglês na evolução. Debug para dispositivo e Release para simulador compilados, assinatura de dispositivo válida. Persistiu o aviso de simctl na recolha de diagnósticos. Sem instalação no iPhone físico.

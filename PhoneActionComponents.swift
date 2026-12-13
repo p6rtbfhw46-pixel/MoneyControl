@@ -118,7 +118,6 @@ struct PhoneQuickActionsBar: View {
     let onCredit: () -> Void
     let onIncome: () -> Void
     let onExpense: () -> Void
-    let onReceipt: () -> Void
 
     var body: some View {
         Group {
@@ -132,7 +131,6 @@ struct PhoneQuickActionsBar: View {
                     VStack(spacing: 10) {
                         incomeButton
                         expenseButton
-                        receiptButton
                     }
                 }
             } else if hasSavings || hasCredits {
@@ -142,7 +140,6 @@ struct PhoneQuickActionsBar: View {
                         expenseButton
                     }
 
-                    receiptButton
 
                     if hasSavings {
                         savingButton
@@ -158,7 +155,6 @@ struct PhoneQuickActionsBar: View {
                         incomeButton
                         expenseButton
                     }
-                    receiptButton
                 }
             }
         }
@@ -198,13 +194,7 @@ struct PhoneQuickActionsBar: View {
         )
     }
 
-    private var receiptButton: some View {
-        PhoneVerticalQuickActionButton(
-            title: AppStrings.text(.readReceipt),
-            imageName: "QuickActionLerFatura",
-            action: onReceipt
-        )
-    }
+
 }
 
 struct RecurringQuickActionsBar: View {

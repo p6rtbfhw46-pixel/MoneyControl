@@ -10,15 +10,14 @@ struct AccountTransferV2EditorView: View {
     @State private var amount = 0.0
     @State private var note = ""
     @State private var validationMessage: String?
-    @State private var saveNotice: SaveResultNotice?
+    @State private var operationID = "account-transfer::\(UUID().uuidString)"
 
     private var rows: [ManagementV2AccountRow] { viewModel?.rows ?? [] }
     private var source: ManagementV2AccountRow? {
-        rows.first { $0.id == fromAccountID } ?? rows.first(where: \.isPrimary) ?? rows.first
+        rows.first { $0.id == fromAccountID }
     }
     private var destination: ManagementV2AccountRow? {
         rows.first { $0.id == toAccountID && $0.id != source?.id }
-            ?? rows.first { $0.id != source?.id }
     }
 
     var body: some View {
@@ -31,18 +30,15 @@ struct AccountTransferV2EditorView: View {
                     Picker(AppStrings.text(.toAccount), selection: $toAccountID) {
                         ForEach(rows) { row in Text(row.name).tag(Optional(row.id)) }
                     }
-                    MoneyAmountPicker(title: AppStrings.text(.value), amount: $amount, maximumAmount: 999_999_999)
+                    MoneyAmountPicker(title: AppStrings.text(.value), amount: $amount, maximumAmount: 999_999_999, onConfirm: save)
                     TextField(AppStrings.text(.note), text: $note)
-                }
-                if let validationMessage {
-                    Text(validationMessage).font(.footnote).foregroundStyle(AppPalette.primary)
                 }
             }
             .navigationTitle(AppStrings.text(.moveMoney))
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(AppStrings.text(.cancel)) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(AppStrings.text(.ok)) { save() }.disabled(rows.count < 2)
+                    Button(AppStrings.text(.save), action: save)
                 }
             }
             .task {
@@ -52,24 +48,24 @@ struct AccountTransferV2EditorView: View {
                 fromAccountID = model.rows.first(where: \.isPrimary)?.id ?? model.rows.first?.id
                 toAccountID = model.rows.first { $0.id != fromAccountID }?.id
             }
-            .saveResultAlert($saveNotice, onDismiss: dismiss.callAsFunction)
+            .validationToast($validationMessage)
         }
     }
 
     private func save() {
         guard let source, let destination else {
-            validationMessage = AppStrings.text(.select)
+            validationMessage = AppStrings.text(.selectDistinctAccounts)
             return
         }
         guard source.currencyCode == destination.currencyCode,
               source.minorUnitScale == destination.minorUnitScale
         else {
-            validationMessage = "As contas têm moedas diferentes."
+            validationMessage = AppStrings.text(.transferCurrencyMismatch)
             return
         }
         let value = MoneyV2Value(legacyDouble: amount, currencyCode: source.currencyCode, minorUnitScale: source.minorUnitScale)
         guard value.minorUnits > 0 else {
-            validationMessage = "Introduza um valor válido."
+            validationMessage = AppStrings.text(.enterValidAmount)
             return
         }
         do {
@@ -77,10 +73,11 @@ struct AccountTransferV2EditorView: View {
                 amountMinorUnits: value.minorUnits,
                 from: source.id,
                 to: destination.id,
-                operationID: "account-transfer::\(UUID().uuidString)",
+                operationID: operationID,
                 note: note.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
             )
-            saveNotice = .saved(String(format: AppStrings.text(.accountTransferCreatedMessage), amount.currencyText))
+            SaveResultNoticeCenter.shared.show(.saved(String(format: AppStrings.text(.accountTransferCreatedMessage), amount.currencyText)))
+            dismiss()
         } catch {
             validationMessage = error.localizedDescription
         }

@@ -2,12 +2,17 @@ import Observation
 import SwiftData
 import SwiftUI
 
+extension Notification.Name {
+    static let recurringPlansDidChange = Notification.Name("SpendWiseRecurringPlansDidChange")
+}
+
 @MainActor
 @Observable
 final class RecurringTransactionsV2ViewModel {
     private let repository: RecurringTransactionV2Repository
     private let context: ModelContext
     private(set) var rows: [RecurringTransactionV2] = []
+    private(set) var simulation: RecurringYearSimulation?
     private(set) var errorMessage: String?
 
     init(context: ModelContext) {
@@ -18,9 +23,11 @@ final class RecurringTransactionsV2ViewModel {
     func reload(includeInactive: Bool = false) {
         do {
             rows = try repository.transactions(status: includeInactive ? nil : "active")
+            simulation = includeInactive ? nil : RecurringYearSimulation(plans: rows)
             errorMessage = nil
         } catch {
             rows = []
+            simulation = nil
             errorMessage = error.localizedDescription
         }
     }

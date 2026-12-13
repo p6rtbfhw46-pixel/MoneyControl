@@ -99,6 +99,7 @@ struct AccountsSettingsView: View {
             viewModel.reload()
             v2ViewModel = viewModel
         }
+        .onReceive(NotificationCenter.default.publisher(for: .accountsDidChange)) { _ in v2ViewModel?.reload() }
         .navigationTitle(AppStrings.text(.accounts))
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showsAccountEditor, onDismiss: { v2ViewModel?.reload() }) {
@@ -218,8 +219,9 @@ struct AccountsSettingsView: View {
                 SpendAccountV2DetailView(accountID: row.id)
             } label: {
                 HStack(spacing: 14) {
-                    SpendWiseIcon(
-                        systemName: row.iconName,
+                    TransactionBrandIconView(
+                        brandIconURL: row.brand.url, brandDomain: row.brand.domain,
+                        fallbackSystemName: row.iconName,
                         color: row.tint,
                         background: row.tint.opacity(0.12),
                         size: 50
@@ -279,7 +281,7 @@ struct AccountsSettingsView: View {
             )
             v2ViewModel?.reload()
         } catch {
-            SaveResultNoticeCenter.shared.show(.saved(error.localizedDescription))
+            SaveResultNoticeCenter.shared.show(.failure(error.localizedDescription))
         }
     }
 

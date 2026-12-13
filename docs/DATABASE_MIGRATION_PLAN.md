@@ -1,8 +1,10 @@
 # SpendWise — Plano de migração da base de dados V2
 
-Este plano está aprovado e é executado autonomamente nesta branch. A V2 será a primeira arquitetura publicada; a conversão V1→V2 existe apenas para uma cópia dos dados do dispositivo pessoal de desenvolvimento. A ordem privilegia compatibilidade, equivalência funcional, reversibilidade e uma produção sem dependências V1. A documentação distingue o que está apenas transferido do que está integrado e validado.
+## Decisão de 12 de dezembro de 2026
 
-Estado nesta branch: os contratos, modelos, serviços, repositórios e testes V2 foram transferidos, mas a inclusão nos targets Xcode, a compilação nesta integração e a ligação aos ecrãs originais ainda têm de ser confirmadas. O arranque continua baseado na aplicação original até a substituição controlada estar validada.
+O primeiro teste manual no iPhone parte de uma instalação nova com dados fictícios. Foi retirada a conversão de ficheiros antigos. A importação valida o formato e as referências dos registos V2 antes de substituir dados. Mantêm-se a exportação e o restauro V2 cifrado. As referências a um conversor pessoal nas fases históricas abaixo deixaram de se aplicar. Nenhuma etapa exige eliminar bases de dados ou backups do utilizador.
+
+O schema ativo continua com 18 modelos. Os tipos auxiliares de Item.swift são objetos temporários da interface, sem persistência. A criação e a edição de contas usam o seletor de marcas, os cartões admitem dívida inicial zero e os seletores das despesas recorrentes identificam o destino pela descrição. A validação automática abrange apenas o iPhone. A equivalência integral da interface continua por demonstrar.
 
 ## Fases
 

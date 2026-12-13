@@ -2,8 +2,7 @@ import Foundation
 import SwiftData
 
 /// Canonical V2 schema shared by production and isolated contract tests.
-/// V1 entities are intentionally absent; legacy backup conversion is isolated
-/// from the normal application container.
+/// Installation and restore both use this model set.
 enum SpendWiseSchemaV2Preview: VersionedSchema {
     static let versionIdentifier = Schema.Version(2, 0, 0)
 

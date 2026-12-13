@@ -218,6 +218,21 @@ final class CreditAccountV2Repository {
         return try context.fetch(descriptor)
     }
 
+    func variations(in month: Date) throws -> [UUID: Decimal] {
+        let start = month.monthStart
+        let end = start.nextMonthStart
+        var descriptor = FetchDescriptor<CreditMovementV2>(predicate: #Predicate {
+            $0.occurredAt >= start && $0.occurredAt < end && $0.kind != "openingBalance"
+        })
+        descriptor.propertiesToFetch = [\.creditAccountID, \.amountMinorUnits, \.currencyCode]
+        var totals: [UUID: Decimal] = [:]
+        try context.enumerate(descriptor, batchSize: 200) { movement in
+            totals[movement.creditAccountID, default: 0] += MoneyV2Value(minorUnits: movement.amountMinorUnits,
+                currencyCode: movement.currencyCode, minorUnitScale: 2).decimalValue
+        }
+        return totals
+    }
+
     func account(id: UUID) throws -> CreditAccountV2? {
         var descriptor = FetchDescriptor<CreditAccountV2>(predicate: #Predicate { $0.id == id })
         descriptor.fetchLimit = 1
@@ -231,6 +246,64 @@ final class CreditAccountV2Repository {
         )
         descriptor.fetchLimit = max(1, limit)
         return try context.fetch(descriptor)
+    }
+
+    func history(accountID: UUID, offset: Int, limit: Int) throws -> [CreditMovementV2] {
+        var descriptor = FetchDescriptor<CreditMovementV2>(
+            predicate: #Predicate { $0.creditAccountID == accountID && $0.kind != "openingBalance" },
+            sortBy: [SortDescriptor(\.occurredAt, order: .reverse), SortDescriptor(\.effectID)])
+        descriptor.fetchOffset = max(0, offset)
+        descriptor.fetchLimit = max(1, limit)
+        return try context.fetch(descriptor)
+    }
+
+    func summary(for account: CreditAccountV2, calendar: Calendar, now: Date) throws -> CreditPeriodSummary {
+        let id = account.id
+        let current = calendar.dateInterval(of: .month, for: now)!.start
+        let start = calendar.date(byAdding: .month, value: -11, to: current)!
+        var earliest = FetchDescriptor<CreditMovementV2>(predicate: #Predicate { $0.creditAccountID == id },
+            sortBy: [SortDescriptor(\.occurredAt)])
+        earliest.fetchLimit = 1
+        let first = try context.fetch(earliest).first?.occurredAt ?? account.balanceUpdatedAt
+        let firstMonth = calendar.dateInterval(of: .month, for: first)!.start
+        var recent = FetchDescriptor<CreditMovementV2>(predicate: #Predicate {
+            $0.creditAccountID == id && $0.occurredAt >= start && $0.kind != "openingBalance"
+        })
+        recent.propertiesToFetch = [\.amountMinorUnits, \.kind, \.occurredAt]
+        var changes: [Date: Int64] = [:]
+        var balance = account.currentBalanceMinorUnits
+        var result = CreditPeriodSummary()
+        var latest = FetchDescriptor<CreditMovementV2>(predicate: #Predicate { $0.creditAccountID == id },
+            sortBy: [SortDescriptor(\.occurredAt, order: .reverse)])
+        latest.fetchLimit = 1
+        let last = try context.fetch(latest).first?.occurredAt ?? current
+        let firstYear = calendar.component(.year, from: min(first, current))
+        let lastYear = calendar.component(.year, from: max(last, current))
+        result.years = Array((firstYear...lastYear).reversed())
+        let since = calendar.date(byAdding: .month, value: -2, to: current)!
+        try context.enumerate(recent, batchSize: 200) { movement in
+            let month = calendar.dateInterval(of: .month, for: movement.occurredAt)!.start
+            let amount = movement.amountMinorUnits
+            if month > current {
+                balance -= amount
+                return
+            }
+            changes[month, default: 0] += amount
+            if month >= since && movement.kind == "payment" { result.paidLastThreeMonths += abs(amount) }
+            if month == current {
+                if amount > 0 && movement.kind != "adjustment" { result.increase += amount }
+                if movement.kind == "payment" { result.paid += abs(amount) }
+            }
+        }
+        result.variation = changes[current] ?? 0
+        // Walk back from the persisted balance, without reading the older ledger.
+        var cursor = current
+        while cursor >= max(start, min(firstMonth, current)) {
+            result.closingBalances[cursor] = balance
+            balance -= changes[cursor] ?? 0
+            cursor = calendar.date(byAdding: .month, value: -1, to: cursor)!
+        }
+        return result
     }
 
     func allMovements(accountID: UUID) throws -> [CreditMovementV2] {
@@ -265,6 +338,21 @@ final class SavingAccountV2Repository {
         return try context.fetch(descriptor)
     }
 
+    func variations(in month: Date) throws -> [UUID: Decimal] {
+        let start = month.monthStart
+        let end = start.nextMonthStart
+        var descriptor = FetchDescriptor<SavingMovementV2>(predicate: #Predicate {
+            $0.occurredAt >= start && $0.occurredAt < end && $0.kind != "openingBalance"
+        })
+        descriptor.propertiesToFetch = [\.savingAccountID, \.amountMinorUnits, \.currencyCode]
+        var totals: [UUID: Decimal] = [:]
+        try context.enumerate(descriptor, batchSize: 200) { movement in
+            totals[movement.savingAccountID, default: 0] += MoneyV2Value(minorUnits: movement.amountMinorUnits,
+                currencyCode: movement.currencyCode, minorUnitScale: 2).decimalValue
+        }
+        return totals
+    }
+
     func account(id: UUID) throws -> SavingAccountV2? {
         var descriptor = FetchDescriptor<SavingAccountV2>(predicate: #Predicate { $0.id == id })
         descriptor.fetchLimit = 1
@@ -280,12 +368,53 @@ final class SavingAccountV2Repository {
         return try context.fetch(descriptor)
     }
 
-    func allMovements(accountID: UUID) throws -> [SavingMovementV2] {
-        let descriptor = FetchDescriptor<SavingMovementV2>(
-            predicate: #Predicate { $0.savingAccountID == accountID },
-            sortBy: [SortDescriptor(\.occurredAt), SortDescriptor(\.effectID)]
-        )
+    func history(accountID: UUID, offset: Int, limit: Int) throws -> [SavingMovementV2] {
+        var descriptor = FetchDescriptor<SavingMovementV2>(
+            predicate: #Predicate { $0.savingAccountID == accountID && $0.kind != "openingBalance" },
+            sortBy: [SortDescriptor(\.occurredAt, order: .reverse), SortDescriptor(\.effectID)])
+        descriptor.fetchOffset = max(0, offset)
+        descriptor.fetchLimit = max(1, limit)
         return try context.fetch(descriptor)
+    }
+
+    func summary(for account: SavingAccountV2, calendar: Calendar, now: Date) throws -> SavingPeriodSummary {
+        let id = account.id
+        let current = calendar.dateInterval(of: .month, for: now)!.start
+        let start = calendar.date(byAdding: .month, value: -11, to: current)!
+        var earliest = FetchDescriptor<SavingMovementV2>(predicate: #Predicate { $0.savingAccountID == id },
+            sortBy: [SortDescriptor(\.occurredAt)])
+        earliest.fetchLimit = 1
+        let first = try context.fetch(earliest).first?.occurredAt ?? account.balanceUpdatedAt
+        let firstMonth = calendar.dateInterval(of: .month, for: first)!.start
+        var recent = FetchDescriptor<SavingMovementV2>(predicate: #Predicate {
+            $0.savingAccountID == id && $0.occurredAt >= start && $0.kind != "openingBalance"
+        })
+        recent.propertiesToFetch = [\.amountMinorUnits, \.kind, \.occurredAt]
+        var changes: [Date: Int64] = [:]
+        var balance = account.currentBalanceMinorUnits
+        var result = SavingPeriodSummary()
+        try context.enumerate(recent, batchSize: 200) { movement in
+            let month = calendar.dateInterval(of: .month, for: movement.occurredAt)!.start
+            let amount = movement.amountMinorUnits
+            if month > current {
+                balance -= amount
+                return
+            }
+            changes[month, default: 0] += amount
+            if month == current {
+                if movement.kind == "deposit" { result.deposits += abs(amount) }
+                if movement.kind == "withdrawal" { result.withdrawals += abs(amount) }
+            }
+        }
+        result.variation = changes[current] ?? 0
+        // Walk back from the persisted balance, without reading the older ledger.
+        var cursor = current
+        while cursor >= max(start, min(firstMonth, current)) {
+            result.closingBalances[cursor] = balance
+            balance -= changes[cursor] ?? 0
+            cursor = calendar.date(byAdding: .month, value: -1, to: cursor)!
+        }
+        return result
     }
 }
 
@@ -297,29 +426,37 @@ final class PlanningV2Repository {
         self.context = context
     }
 
-    func plannings(limit: Int = 100) throws -> [PlanningV2] {
+    func plannings(limit: Int? = 100) throws -> [PlanningV2] {
         var descriptor = FetchDescriptor<PlanningV2>(
             sortBy: [SortDescriptor(\.updatedAt, order: .reverse), SortDescriptor(\.id)]
         )
-        descriptor.fetchLimit = max(1, limit)
+        descriptor.fetchLimit = limit.map { max(1, $0) }
         return try context.fetch(descriptor)
     }
 
-    func items(planningID: UUID, limit: Int = 100) throws -> [PlanningItemV2] {
+    func planning(id: UUID) throws -> PlanningV2? {
+        var descriptor = FetchDescriptor<PlanningV2>(predicate: #Predicate { $0.id == id })
+        descriptor.fetchLimit = 1
+        return try context.fetch(descriptor).first
+    }
+
+    func items(planningID: UUID, limit: Int = 100, offset: Int = 0) throws -> [PlanningItemV2] {
         var descriptor = FetchDescriptor<PlanningItemV2>(
             predicate: #Predicate { $0.planningID == planningID },
-            sortBy: [SortDescriptor(\.id)]
+            sortBy: [SortDescriptor(\.sortOrder), SortDescriptor(\.createdAt), SortDescriptor(\.id)]
         )
         descriptor.fetchLimit = max(1, limit)
+        descriptor.fetchOffset = max(0, offset)
         return try context.fetch(descriptor)
     }
 
-    func movements(planningID: UUID, limit: Int = 200) throws -> [PlanningMovementV2] {
+    func movements(planningID: UUID, limit: Int = 200, offset: Int = 0) throws -> [PlanningMovementV2] {
         var descriptor = FetchDescriptor<PlanningMovementV2>(
             predicate: #Predicate { $0.planningID == planningID },
             sortBy: [SortDescriptor(\.occurredAt), SortDescriptor(\.effectID)]
         )
         descriptor.fetchLimit = max(1, limit)
+        descriptor.fetchOffset = max(0, offset)
         return try context.fetch(descriptor)
     }
 }

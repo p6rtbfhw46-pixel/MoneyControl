@@ -1,9 +1,9 @@
 # SpendWise V2 — Matriz de equivalência da interface original
 
-Estado em 2026-12-06: esta branch preserva a aplicação original. Os serviços e
-modelos V2 estão transferidos, mas ainda não existe evidência de que todos os
-ficheiros estejam nos targets Xcode ou ligados às views originais. Nenhuma linha
-abaixo pode ser marcada como `VALIDADO` apenas por compilar um serviço isolado.
+Em 12 de dezembro de 2026, a aplicação usa ContentView com persistência V2.
+O âmbito de testes atual é o iPhone. A paridade integral continua por demonstrar.
+As referências históricas à importação antiga foram ultrapassadas pela decisão
+de testar uma instalação nova e aceitar exclusivamente ficheiros V2.
 
 | Área/funcionalidade | Ficheiro original | Dependência V1 a substituir | Serviço/repositório V2 | Estado financeiro | Estado funcional | Estado visual | Próxima ação |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -426,3 +426,73 @@ O formulário original recebe a ocorrência ou série V2 diretamente. A gestão 
 A consulta V2 lê as despesas com saldo em aberto por páginas de 128 e inclui o próprio dia. O aviso recupera as secções da main para o mês anterior, meses mais antigos, atrasos do mês e vencimentos de hoje. O campo opcional `wholeMonthExpense` conserva a escolha de uma despesa sem dia através da edição, materialização e exportação. Para ocorrências antigas sem esse campo, usa-se a definição recorrente quando disponível.
 
 A regressão de domínio verificou 144 resultados válidos em 150 linhas, o limite de 60 lembretes, a hora local das 9 horas na véspera e o reagendamento um minuto depois quando essa hora já passou. O teste de restauro confirmou a preservação da despesa flexível. A entrega de notificações pelo sistema operativo continua por verificar.
+
+## Histórico e filtros — 12 de dezembro de 2026
+
+O aviso de arranque foi exercitado no iPhone com uma despesa de hoje, outra do mês anterior e uma sem data fixa. O teste confirmou os dois cabeçalhos e a exclusão da despesa flexível. O valor por pagar filtrado e o total do histórico foram verificados ao nível dos dados de apresentação e do repositório, respetivamente.
+
+## Restauro de pagamentos e planeamentos — 12 de dezembro de 2026
+
+A Gestão abre PlanningManagementView e usa PlanningListSection, PlanningRow e PlanningEditorView com dados V2. O teste no iPhone abriu o editor pelo menu de contexto de uma viagem restaurada e confirmou o estado vazio após a eliminação. A navegação do detalhe ainda usa PlanningV2DetailView. A equivalência integral do detalhe e dos movimentos continua pendente.
+
+## Detalhe original e movimentos — 12 de dezembro
+
+PlanningV2DetailView prepara o modelo V2 e apresenta PlanningDetailView. O cabeçalho, o aviso de independência, os itens expansíveis, a ordenação por arrasto, os editores e a confirmação usam os componentes de PlanningViews.swift. As fontes de saldo vêm das contas V2. O teste no iPhone percorreu Gestão → planeamento restaurado → item → Budget / Movements → New movement, voltou à lista, editou e eliminou o plano. A comparação por capturas e a confirmação de uma saída pelo formulário continuam por validar.
+
+## Poupanças no iPhone — 12 de dezembro
+
+A lista de Gestão voltou a mostrar o estado vazio, a opção de incluir poupanças fechadas, o nome com descrição, o ícone associado à finalidade, a variação do mês e o progresso da meta. O editor apresenta novamente as finalidades, o controlo de estado e a meta opcional. O percurso de interface restaurou uma poupança fechada, ativou «Show closed», confirmou 105 de saldo para uma meta de 200 e uma variação de +5, abriu «New Saving» e cancelou. O detalhe gráfico e a transferência de levantamentos para receita ainda requerem integração.
+
+## Tutoriais e poupanças no iPhone
+
+O commit c9eafe3 contém a entrada Tutoriais depois de Dados e privacidade em SettingsEditor.swift, ações de repetição e uma máscara escura translúcida que destaca o controlo em TutorialSystem.swift. A integração 18bbce4 substituiu a interação por instruções em folhas. A opção atual surge depois de Sobre a SpendWise. Não se confirmou o desenho de setas de orientação no histórico consultado. A main 81acf34 não inclui este sistema. Pesquisa apenas, sem alterações aos tutoriais.
+
+Na V2, o teste no iPhone abriu o detalhe da poupança restaurada, verificou o resumo e a evolução e abriu o formulário de movimentos com pré-visualização. A verificação não certifica equivalência visual integral.
+
+## Lista de créditos
+
+O cartão original e a opção de mostrar liquidados foram verificados no iPhone com dados V2 restaurados. O editor original de contas de crédito grava o tipo, os detalhes, o estado e o limite. O teste de interface abriu e cancelou o formulário de criação. Falta validar a navegação no detalhe e os movimentos associados.
+
+## Contas, cartões e seletores nas despesas recorrentes
+
+Comparação estática com AccountsViews.swift e CreditViews.swift de 81acf34. O formulário de conta recupera nome, símbolo, saldo inicial só na criação, validação e barra de navegação. A pedido do utilizador, a paleta foi substituída pela secção Personalizar ícone. A cor guardada mantém-se na edição e a nova conta usa o azul predefinido. A definição da conta principal continua acessível na lista e no detalhe.
+
+No simulador de iPhone foram abertos os dois formulários de conta, expandida a pesquisa na criação e guardada a alteração de nome na edição. O teste do cartão abriu resumo, gráfico e formulário de movimento, criou um cartão de dívida zero, abriu o menu de edição e verificou a nova descrição no título. O formulário recupera tipo, descrição, estado, limite e eliminação com confirmação. O saldo da dívida vem dos movimentos.
+
+Na Gestão, o teste abriu Recorrentes, adicionou uma despesa e escolheu a categoria de pagamentos e poupanças. Os menus distinguiram Trip - Porto de Trip - Lisbon e Card - One de Card - Two. O seletor de crédito substituiu o da poupança com diferença vertical inferior ou igual a três pontos. A pesquisa externa de marcas e a comparação visual integral continuam sem validação.
+
+## Ordenação da Conta Corrente no iPhone
+
+Os sete títulos e as opções de ordenação mantêm-se. Comparou-se a implementação com orderedOccurrences, compareNames, freeTextSortValue e displayRank de MoneyComponents.swift na main 81acf34. O texto da predefinição pede pendentes mais recentes primeiro e pagos mais antigos primeiro. A main ordenava ambos por dia crescente. A V2 segue o texto desta opção e mantém a sequência de grupos da main.
+
+No iPhone, o teste testCurrentAccountOrderingAndDefault abriu Filtros e verificou a posição de dois movimentos após escolher data decrescente, valor crescente, texto livre e reposição da predefinição. As sete opções foram também testadas com páginas de dois movimentos.
+
+## Mês e dia flexível das despesas recorrentes
+
+A edição anual e semestral de 1 de dezembro para fevereiro flexível passou na interface do simulador de iPhone, incluindo guardar e reabrir. A trimestral tem validação de domínio. O formulário mantém os textos e controlos originais.
+
+## Conta Corrente e formulários de valores — 13 de dezembro de 2026
+
+A secção de flexíveis pendentes começa recolhida. O contador e o cabeçalho permitem abrir e voltar a fechar a secção. «Hoje» e «Em atraso» ficam sempre no topo por esta ordem, seguidos dos flexíveis pendentes. Cada grupo respeita o critério escolhido. Na predefinição, os pendentes são ordenados por proximidade a hoje e os liquidados por data crescente. As opções de data usam a distância a hoje, da mais próxima à mais distante ou no sentido inverso. Em caso de empate surge primeiro a data anterior.
+
+Nos pagamentos, o valor abaixo de Confirmar e Limpar mostra quanto falta após a entrada. O total acumulado continua separado. Nos formulários com MoneyAmountPicker, Confirmar usa a ação de Guardar e as mesmas condições de validação. Mantêm-se os passos de confirmação de operações que exigem uma decisão. As mensagens de validação dos editores monetários aparecem temporariamente no topo. Mover dinheiro tem Cancelar e Guardar e mantém o formulário aberto em caso de erro.
+
+## Detalhes anuais e valor disponível
+
+Verificados no simulador de iPhone os detalhes do potencial de poupança, reforço e amortização com séries de início futuro. A simulação respeita a periodicidade de cada série durante o ano hipotético completo. «Ainda pode gastar» surge numa linha e o valor na seguinte, confirmado em português e inglês.
+
+## Análise Mês e Ano e seletor das simulações
+
+«Onde gastou» apresenta uma linha por tipo e categoria, com o ícone do tipo, total, percentagem, valor pago e valor por pagar. Ao abrir a linha, cada movimento mantém a descrição e mostra os dois valores. O seletor anual reutiliza as setas do mensal e salta anos sem movimentos. O gráfico de evolução mantém a sua janela própria. Nas simulações, «Configurar Meses considerados» tem o botão circular imediatamente à direita do texto. Capturas verificadas no simulador de iPhone.
+
+## Crédito, subscrições e histórico — 13 de dezembro de 2026
+
+O seletor «Como utilizou este crédito» mantém as opções da main. «Onde gastou» agrupa compras a crédito e despesas equivalentes por tipo e categoria no mês e no ano. A compra aparece como paga ao comerciante. Os levantamentos e transferências de saldo ficam de fora. Em Insights, «Mensal» e «Todos» usam o tipo da despesa recorrente mesmo sem pagamento. Só na ausência do tipo se consulta a descrição.
+
+Ao confirmar cada parcela manual, o histórico apresenta o dia do registo. O vencimento da despesa mantém-se, incluindo nas flexíveis.
+
+## Alterações pedidas ao menu, pagamento e Análises — 13 de dezembro de 2026
+
+O menu «+» deixou de mostrar «Ler fatura». Mantém-se o código de leitura. Em «Pagar», a opção «Fechar com o valor a utilizar» inclui a nova parcela e o montante já pago. O botão «Fechar com o valor usado» mantém o montante já pago.
+
+Na Visão Geral, os cartões de Poupanças e Créditos identificam as simulações respetivas e mantêm os totais. Retirou-se a linha «Resumo rápido» com «Ver todos». Os dois cartões com os maiores valores mantêm-se. A evolução temporal mantém uma janela própria de 60 dias anteriores e 90 seguintes, centrada na data atual, independente do seletor de mês ou ano. A escala da linha é a mesma do eixo vertical, sem curvas que ultrapassem os valores diários. A seleção de um dia apresenta data e valor com a moeda configurada.

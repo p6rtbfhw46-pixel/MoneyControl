@@ -6,6 +6,36 @@ import Testing
 struct DatabaseV2PersistentStoreTests {
     @Test
     @MainActor
+    func newInstallationKeepsItsOpeningBalanceAfterFirstRestartWithoutImport() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("SpendWiseV2.sqlite")
+        let month = V2PeriodKey(date: .now, calendar: .current).rawValue
+        var primaryID: UUID?
+        for opening: Int64 in [12_500, 0] {
+            let schema = MoneyControlApp.makeV2Schema()
+            let configuration = ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none)
+            let container = try ModelContainer(for: schema, configurations: [configuration])
+            let context = ModelContext(container)
+            let account = try SpendAccountV2Service(context: context).createInitialPrimaryAccountIfNeeded(
+                name: "Teste", currencyCode: "EUR", minorUnitScale: 2,
+                initialBalance: MoneyV2Value(minorUnits: opening, currencyCode: "EUR", minorUnitScale: 2))
+            if let primaryID { #expect(account.id == primaryID) }
+            primaryID = account.id
+            try RecurrenceGenerationServiceV2(context: context).ensureCurrentWindow()
+            #expect(try AutomaticPaymentServiceV2(context: context).settleDueTransactions() == 0)
+            let page = try CurrentAccountV2Repository(context: context).load(periodKey: month, transactionLimit: 50)
+            #expect(page.accountBalances.count == 1)
+            #expect(page.accountBalances.first?.currentBalanceMinorUnits == 12_500)
+            #expect(page.transactions.isEmpty)
+            #expect(try context.fetchCount(FetchDescriptor<MonthlyPeriodV2>()) == 13)
+            #expect(try context.fetchCount(FetchDescriptor<AccountMovementV2>()) == 0)
+        }
+    }
+
+    @Test
+    @MainActor
     func persistentV2StoreSurvivesContainerReopenAndScopesCurrentAccountRead() throws {
         let storeURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("SpendWise-V2-\(UUID().uuidString)")

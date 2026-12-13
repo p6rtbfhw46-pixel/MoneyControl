@@ -10,21 +10,14 @@ struct CurrentAccountV2ListView: View {
     let onPay: (UUID) -> Void
     let onDelete: (UUID) -> Void
     let onExclude: (UUID) -> Void
-    let paymentFilter: CurrentAccountPaymentFilter
-    let incomeFilter: CurrentAccountIncomeFilter
-    let filteredCategories: Set<ExpenseCategory>
-    let filteredExpenseType: String
-    let freeTextFilter: String
-    let sortOrder: CurrentAccountSortOrder
+    let filter: CurrentAccountV2Filter
     let onScrollDirectionChanged: (Bool) -> Void
 
+    @State private var flexibleExpanded = false
     @State private var expandedRowID: UUID?
     @State private var pendingDeleteRowID: UUID?
 
-    private var hasActiveFilters: Bool {
-        paymentFilter != .all || incomeFilter != .all || !filteredCategories.isEmpty ||
-            !filteredExpenseType.isEmpty || !freeTextFilter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
+    private var hasActiveFilters: Bool { filter != CurrentAccountV2Filter() }
 
     private var deleteConfirmationTitle: String {
         guard let row = presentation.rows.first(where: { $0.id == pendingDeleteRowID }) else {
@@ -34,100 +27,34 @@ struct CurrentAccountV2ListView: View {
         return "\(AppStrings.text(.deleteConfirmation)) - \(type) \(NSDecimalNumber(decimal: row.amount).doubleValue.currencyText)"
     }
 
-    private var visibleRows: [CurrentAccountV2DisplayRow] {
-        presentation.rows
-            .filter { row in
-                if row.isIncome {
-                    switch incomeFilter {
-                    case .all: break
-                    case .received where !row.isPaidOrReceived: return false
-                    case .pending where row.isPaidOrReceived: return false
-                    default: break
-                    }
-                } else {
-                    switch paymentFilter {
-                    case .all: break
-                    case .paid where !row.isPaidOrReceived: return false
-                    case .unpaid where row.isPaidOrReceived: return false
-                    default: break
-                    }
-                }
+    private var visibleRows: [CurrentAccountV2DisplayRow] { presentation.rows }
 
-                if !filteredCategories.isEmpty {
-                    guard let category = row.category,
-                          filteredCategories.contains(where: { $0.rawValue == category }) else {
-                        return false
-                    }
-                }
+    private typealias Section = CurrentAccountV2Repository.Section
 
-                if !filteredExpenseType.isEmpty,
-                   !(row.expenseName ?? row.title).localizedCaseInsensitiveContains(filteredExpenseType) {
-                    return false
-                }
-
-                let query = freeTextFilter.trimmingCharacters(in: .whitespacesAndNewlines)
-                return query.isEmpty
-                    || row.title.localizedCaseInsensitiveContains(query)
-                    || (row.expenseName ?? row.title).localizedCaseInsensitiveContains(query)
-            }
-            .sorted { first, second in
-                switch sortOrder {
-                case .dateNewestFirst:
-                    return first.date > second.date
-                case .dateOldestFirst:
-                    return first.date < second.date
-                case .amountHighestFirst:
-                    return abs(NSDecimalNumber(decimal: first.amount).doubleValue) > abs(NSDecimalNumber(decimal: second.amount).doubleValue)
-                case .amountLowestFirst:
-                    return abs(NSDecimalNumber(decimal: first.amount).doubleValue) < abs(NSDecimalNumber(decimal: second.amount).doubleValue)
-                case .nameAscending:
-                    return first.title.localizedCaseInsensitiveCompare(second.title) == .orderedAscending
-                case .paymentStatusNewestFirst, .currentPaymentStatusOrder:
-                    if first.isPending != second.isPending { return first.isPending }
-                    if sortOrder == .currentPaymentStatusOrder && !first.isPending { return first.date < second.date }
-                    return first.date > second.date
-                }
-            }
-    }
-
-    private var todayRows: [CurrentAccountV2DisplayRow] {
-        guard presentation.periodKey == Self.periodKey(for: Date()) else { return [] }
-        let today = Calendar.current.component(.day, from: Date())
-        return visibleRows.filter {
-            Calendar.current.component(.day, from: $0.date) == today && !$0.isFlexible
+    private var sections: [Section: [CurrentAccountV2DisplayRow]] {
+        let calendar = Calendar.current
+        let now = Date()
+        let today = presentation.periodKey == Self.periodKey(for: now) ? calendar.component(.day, from: now) : nil
+        return Dictionary(grouping: visibleRows) { row in
+            Section.resolve(day: calendar.component(.day, from: row.date), today: today,
+                            flexible: row.isFlexible, income: row.isIncome, paid: row.isPaidOrReceived)
         }
-    }
-
-    private var overdueRows: [CurrentAccountV2DisplayRow] {
-        guard presentation.periodKey == Self.periodKey(for: Date()) else { return [] }
-        let today = Calendar.current.startOfDay(for: Date())
-        return visibleRows.filter {
-            !$0.isIncome && !$0.isFlexible && $0.date < today && !$0.isPaidOrReceived
-        }
-    }
-
-    private var flexibleRows: [CurrentAccountV2DisplayRow] {
-        visibleRows.filter { $0.isFlexible && !$0.isPaidOrReceived }
-    }
-
-    private var groupedRows: [CurrentAccountV2DisplayRow] {
-        let groupedIDs = Set(todayRows.map(\.id) + overdueRows.map(\.id) + flexibleRows.map(\.id))
-        return visibleRows.filter { !groupedIDs.contains($0.id) }
     }
 
     var body: some View {
+        let groups = sections
         List {
-                if !overdueRows.isEmpty {
-                    groupCard(title: AppStrings.text(.overdue), rows: overdueRows)
-                }
-                if !todayRows.isEmpty {
-                    groupCard(title: AppStrings.text(.today), rows: todayRows)
-                }
-                if !flexibleRows.isEmpty {
-                    flexibleGroupCard(rows: flexibleRows)
-                }
-                ForEach(groupedRows) { row in
-                    rowView(row)
+            if let today = groups[.today] {
+                groupCard(title: AppStrings.text(.today), rows: today)
+            }
+            if let overdue = groups[.overdue] {
+                groupCard(title: AppStrings.text(.overdue), rows: overdue)
+            }
+            if let flexible = groups[.flexible] {
+                flexibleGroupCard(rows: flexible)
+            }
+            ForEach(groups[.regular] ?? []) { row in
+                rowView(row)
                     .listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
                     .listRowBackground(AppPalette.appBackground)
@@ -261,9 +188,14 @@ struct CurrentAccountV2ListView: View {
                         } else {
                             Text(paymentStatusText(for: row))
                                 .font(.caption.bold())
+                                .lineLimit(2)
+                                .multilineTextAlignment(.trailing)
+                                .minimumScaleFactor(0.75)
+                                .fixedSize(horizontal: false, vertical: true)
                                 .foregroundStyle(row.isPaidOrReceived ? AppPalette.positive : AppPalette.mutedText)
                         }
                     }
+                    .layoutPriority(1)
 
                     Image(systemName: "chevron.down")
                         .font(.caption.bold())
@@ -361,21 +293,33 @@ struct CurrentAccountV2ListView: View {
 
     private func flexibleGroupCard(rows: [CurrentAccountV2DisplayRow]) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 8) {
-                Text("\(rows.count)")
-                    .font(.caption.bold())
-                    .foregroundStyle(AppPalette.surface)
-                    .frame(width: 24, height: 24)
-                    .background(AppPalette.mediumBlue, in: Circle())
-                Text(AppStrings.text(.flexible))
-                    .font(.subheadline.bold())
-                    .foregroundStyle(AppPalette.background)
-                Spacer()
+            Button {
+                withAnimation(.snappy) { flexibleExpanded.toggle() }
+            } label: {
+                HStack(spacing: 8) {
+                    Text("\(rows.count)")
+                        .font(.caption.bold())
+                        .foregroundStyle(AppPalette.surface)
+                        .frame(width: 24, height: 24)
+                        .background(AppPalette.mediumBlue, in: Circle())
+                    Text(AppStrings.text(.flexible))
+                        .font(.subheadline.bold())
+                        .foregroundStyle(AppPalette.background)
+                    Spacer()
+                    Image(systemName: "chevron.down")
+                        .rotationEffect(.degrees(flexibleExpanded ? 180 : 0))
+                }
+                .contentShape(Rectangle())
             }
-            VStack(spacing: 8) {
-                ForEach(rows) { row in rowView(row) }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("current.flexible")
+            .accessibilityValue(Text(flexibleExpanded ? "−" : "+"))
+            if flexibleExpanded {
+                VStack(spacing: 8) {
+                    ForEach(rows) { row in rowView(row) }
+                }
+                .padding(.vertical, 2)
             }
-            .padding(.vertical, 2)
         }
         .padding(.horizontal, 10)
         .padding(.top, 7)
@@ -465,10 +409,10 @@ struct CurrentAccountV2ListView: View {
             return AppStrings.text(.paid)
         }
         if paid > 0 {
-            let prefix = usesRemainingSpendStatus(for: row)
-                ? AppStrings.text(.canStillSpend)
-                : AppStrings.text(.notPaid)
-            return "\(prefix) \(remainingSpend.currencyText)"
+            if usesRemainingSpendStatus(for: row) {
+                return "\(AppStrings.text(.canStillSpend))\n\(remainingSpend.currencyText)"
+            }
+            return "\(AppStrings.text(.notPaid)) \(remainingSpend.currencyText)"
         }
         return usesRemainingSpendStatus(for: row)
             ? AppStrings.text(.unusedExpense)

@@ -6,10 +6,18 @@
 //
 
 import Foundation
-import SwiftData
+import Observation
 
-@Model
-final class MoneyTransaction {
+/// Transient values used by the original SwiftUI views. Only V2 models belong to SwiftData.
+protocol PresentationRecord: AnyObject, Identifiable, Hashable {}
+
+extension PresentationRecord {
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs === rhs }
+    nonisolated func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
+}
+
+@Observable
+final class MoneyTransaction: PresentationRecord {
     var id: UUID
     var title: String
     var day: Int
@@ -93,8 +101,8 @@ final class MoneyTransaction {
     }
 }
 
-@Model
-final class RecurrenceExclusion {
+@Observable
+final class RecurrenceExclusion: PresentationRecord {
     var transactionID: UUID
     var monthStart: Date
     var occurrenceDay: Int?
@@ -106,8 +114,8 @@ final class RecurrenceExclusion {
     }
 }
 
-@Model
-final class ExpensePayment {
+@Observable
+final class ExpensePayment: PresentationRecord {
     var transactionID: UUID
     var monthStart: Date
     var amountPaid: Double?
@@ -121,8 +129,8 @@ final class ExpensePayment {
     }
 }
 
-@Model
-final class PaymentHistoryEntry {
+@Observable
+final class PaymentHistoryEntry: PresentationRecord {
     var id: UUID
     var transactionID: UUID
     var monthStart: Date
@@ -144,8 +152,8 @@ final class PaymentHistoryEntry {
     }
 }
 
-@Model
-final class SpendAccount {
+@Observable
+final class SpendAccount: PresentationRecord {
     var id: UUID
     var name: String
     var iconName: String
@@ -172,8 +180,8 @@ final class SpendAccount {
     }
 }
 
-@Model
-final class AccountMovement {
+@Observable
+final class AccountMovement: PresentationRecord {
     var id: UUID
     var accountID: UUID
     var relatedAccountID: UUID?
@@ -206,8 +214,8 @@ final class AccountMovement {
     }
 }
 
-@Model
-final class AuditLogEntry {
+@Observable
+final class AuditLogEntry: PresentationRecord {
     var id: UUID
     var date: Date
     var action: String
@@ -255,8 +263,8 @@ final class AuditLogEntry {
     }
 }
 
-@Model
-final class CreditAccount {
+@Observable
+final class CreditAccount: PresentationRecord {
     var id: UUID
     var name: String
     var details: String = ""
@@ -286,8 +294,8 @@ final class CreditAccount {
     }
 }
 
-@Model
-final class CreditMovement {
+@Observable
+final class CreditMovement: PresentationRecord {
     var id: UUID
     var creditID: UUID
     var date: Date
@@ -326,8 +334,8 @@ final class CreditMovement {
     }
 }
 
-@Model
-final class SavingAccount {
+@Observable
+final class SavingAccount: PresentationRecord {
     var id: UUID
     var name: String
     var details: String = ""
@@ -354,8 +362,8 @@ final class SavingAccount {
     }
 }
 
-@Model
-final class SavingMovement {
+@Observable
+final class SavingMovement: PresentationRecord {
     var id: UUID
     var savingID: UUID
     var date: Date
@@ -388,147 +396,5 @@ final class SavingMovement {
         self.linkedTransactionID = linkedTransactionID
         self.linkedTransactionMonthStart = linkedTransactionMonthStart
         self.linkedTransactionOccurrenceDay = linkedTransactionOccurrenceDay
-    }
-}
-
-@Model
-final class Planning {
-    var id: UUID
-    var name: String
-    var type: String
-    var totalBudget: Double
-    var startDate: Date?
-    var endDate: Date?
-    var status: String
-    var createdAt: Date
-
-    init(
-        name: String,
-        type: String,
-        totalBudget: Double,
-        startDate: Date? = nil,
-        endDate: Date? = nil,
-        status: String = PlanningStatus.active.rawValue,
-        createdAt: Date = Date()
-    ) {
-        self.id = UUID()
-        self.name = name
-        self.type = type
-        self.totalBudget = totalBudget
-        self.startDate = startDate
-        self.endDate = endDate
-        self.status = status
-        self.createdAt = createdAt
-    }
-}
-
-@Model
-final class PlanningItemType {
-    var id: UUID
-    var name: String
-    var icon: String?
-    var colorIdentifier: String?
-    var planningId: UUID
-    var isCustom: Bool
-    var createdAt: Date
-
-    init(
-        name: String,
-        icon: String? = nil,
-        colorIdentifier: String? = nil,
-        planningId: UUID,
-        isCustom: Bool = false,
-        createdAt: Date = Date()
-    ) {
-        self.id = UUID()
-        self.name = name
-        self.icon = icon
-        self.colorIdentifier = colorIdentifier
-        self.planningId = planningId
-        self.isCustom = isCustom
-        self.createdAt = createdAt
-    }
-}
-
-@Model
-final class PlanningItem {
-    var id: UUID
-    var planningId: UUID
-    var itemTypeId: UUID?
-    var name: String
-    var details: String
-    var plannedAmount: Double
-    var icon: String?
-    var colorIdentifier: String?
-    var sortOrder: Double?
-    var createdAt: Date
-
-    init(
-        planningId: UUID,
-        itemTypeId: UUID? = nil,
-        name: String,
-        details: String = "",
-        plannedAmount: Double,
-        icon: String? = nil,
-        colorIdentifier: String? = nil,
-        sortOrder: Double? = nil,
-        createdAt: Date = Date()
-    ) {
-        self.id = UUID()
-        self.planningId = planningId
-        self.itemTypeId = itemTypeId
-        self.name = name
-        self.details = details
-        self.plannedAmount = plannedAmount
-        self.icon = icon
-        self.colorIdentifier = colorIdentifier
-        self.sortOrder = sortOrder
-        self.createdAt = createdAt
-    }
-}
-
-@Model
-final class PlanningMovement {
-    var id: UUID
-    var planningId: UUID
-    var itemId: UUID
-    var date: Date
-    var title: String
-    var amount: Double
-    var note: String
-    var affectModeRawValue: String
-    var linkedAccountID: UUID?
-    var linkedSavingID: UUID?
-    var linkedAccountMovementID: UUID?
-    var linkedSavingMovementID: UUID?
-    var createdAt: Date
-
-    init(
-        planningId: UUID,
-        itemId: UUID,
-        date: Date = Date(),
-        title: String,
-        amount: Double,
-        note: String = "",
-        affectModeRawValue: String = PlanningMovementAffectMode.planningOnly.rawValue,
-        linkedAccountID: UUID? = nil,
-        linkedSavingID: UUID? = nil,
-        linkedAccountMovementID: UUID? = nil,
-        linkedSavingMovementID: UUID? = nil,
-        createdAt: Date = Date()
-    ) {
-        self.id = UUID()
-        self.planningId = planningId
-        self.itemId = itemId
-        self.date = date
-        self.title = title
-        self.amount = amount
-        self.note = note
-        self.affectModeRawValue = affectModeRawValue
-        self.linkedAccountID = linkedAccountID
-        self.linkedSavingID = linkedSavingID
-        self.linkedAccountMovementID = linkedAccountMovementID
-        self.linkedSavingMovementID = linkedSavingMovementID
-        self.createdAt = createdAt
     }
 }

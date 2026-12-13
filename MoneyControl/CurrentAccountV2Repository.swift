@@ -113,6 +113,29 @@ struct CurrentAccountV2Snapshot: Sendable {
     let accountBalances: [CurrentAccountV2BalanceSnapshot]
 }
 
+struct CurrentAccountV2Filter: Hashable {
+    var payment: CurrentAccountPaymentFilter = .all
+    var income: CurrentAccountIncomeFilter = .all
+    var categories: Set<ExpenseCategory> = []
+    var expenseType = ""
+    var search = ""
+
+    func matches(isIncome: Bool, paid: Bool, category: String?, name: String?, title: String, description: String?) -> Bool {
+        if isIncome {
+            guard categories.isEmpty, expenseType.isEmpty else { return false }
+            if income == .all && payment != .all { return false }
+            if income != .all && (income == .received) != paid { return false }
+        } else {
+            if payment == .all && income != .all { return false }
+            if payment != .all && (payment == .paid) != paid { return false }
+            if !categories.isEmpty && !categories.contains(where: { $0.rawValue == category }) { return false }
+            if !expenseType.isEmpty && (name ?? title) != expenseType { return false }
+        }
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        return query.isEmpty || [title, name ?? "", description ?? ""].contains { $0.localizedStandardContains(query) }
+    }
+}
+
 @MainActor
 final class CurrentAccountV2Repository {
     private let context: ModelContext
@@ -121,25 +144,143 @@ final class CurrentAccountV2Repository {
         self.context = context
     }
 
+    struct ListIndex {
+        let ids: [UUID]
+        let expenseTypes: [ExpenseTypePoint]
+    }
+
+    enum Section: Int {
+        case today, overdue, flexible, regular
+
+        static func resolve(day: Int, today: Int?, flexible: Bool, income: Bool, paid: Bool) -> Self {
+            if flexible { return paid ? .regular : .flexible }
+            guard let today else { return .regular }
+            if day == today { return .today }
+            if day < today && !income && !paid { return .overdue }
+            return .regular
+        }
+    }
+
+    private struct ListKey {
+        let id: UUID
+        var section: Section
+        let distance: Int
+        let rank: Int
+        let day: Int
+        let income: Bool
+        let amount: Int64
+        let name: String
+        let text: String
+
+        func precedes(_ other: Self, order: CurrentAccountSortOrder) -> Bool {
+            if section != other.section { return section.rawValue < other.section.rawValue }
+            switch order {
+            case .paymentStatusNewestFirst, .currentPaymentStatusOrder:
+                if rank != other.rank { return rank < other.rank }
+                if day != other.day {
+                    if order == .currentPaymentStatusOrder && rank == 1 { return day < other.day }
+                    return distance == other.distance ? day < other.day : distance < other.distance
+                }
+                if income != other.income { return !income }
+            case .dateNewestFirst, .dateOldestFirst:
+                if distance != other.distance {
+                    return order == .dateNewestFirst ? distance < other.distance : distance > other.distance
+                }
+                if day != other.day { return day < other.day }
+            case .amountHighestFirst, .amountLowestFirst:
+                if amount != other.amount { return order == .amountHighestFirst ? amount > other.amount : amount < other.amount }
+                if day != other.day { return day > other.day }
+            case .nameAscending:
+                let comparison = text.localizedCaseInsensitiveCompare(other.text)
+                if comparison != .orderedSame { return comparison == .orderedAscending }
+                if day != other.day { return day > other.day }
+            }
+            let comparison = name.localizedCaseInsensitiveCompare(other.name)
+            if comparison != .orderedSame { return comparison == .orderedAscending }
+            return id.uuidString < other.id.uuidString
+        }
+    }
+
+    // Only the month's sort keys are scanned. Full rows and related records are fetched per page.
+    func listIndex(periodKey: Int, kind: String?, status: String?, order: CurrentAccountSortOrder,
+                   filter: CurrentAccountV2Filter, now: Date = .now) throws -> ListIndex {
+        var query = FetchDescriptor<MonthlyTransactionV2>(
+            predicate: transactionPredicate(periodKey: periodKey, kind: kind, status: status))
+        query.propertiesToFetch = [\.id, \.scheduledDate, \.kind, \.status, \.wholeMonthExpense, \.category,
+            \.expenseName, \.descriptionText, \.incomeDescription, \.scheduledAmountMinorUnits, \.recurringTransactionID]
+        let calendar = Calendar.current
+        let current = V2PeriodKey(date: now, calendar: calendar).rawValue
+        let today = periodKey == current ? calendar.component(.day, from: now) : nil
+        // In other months the nearest edge gives the same order as distance to today.
+        let referenceDay = today ?? (periodKey < current ? 32 : 0)
+        var keys: [ListKey] = []
+        var types: [String: ExpenseTypePoint] = [:]
+        var unresolved: [UUID: [Int]] = [:]
+        try context.enumerate(query, batchSize: 200) { row in
+            let income = row.kind == "income"
+            let paid = row.status == "paid" || row.status == "received"
+            let name = income ? row.descriptionText : row.expenseName ?? row.descriptionText
+            if !income && !name.isEmpty {
+                let category = ExpenseCategory(rawValue: row.category ?? "") ?? .needs
+                types["\(category.rawValue)-\(name)"] = ExpenseTypePoint(title: name, category: category, amount: 0)
+            }
+            guard filter.matches(isIncome: income, paid: paid, category: row.category, name: row.expenseName,
+                                 title: row.descriptionText, description: row.incomeDescription) else { return }
+            let day = calendar.component(.day, from: row.scheduledDate)
+            let flexible = row.wholeMonthExpense == true
+            if !income, row.wholeMonthExpense == nil, let series = row.recurringTransactionID {
+                unresolved[series, default: []].append(keys.count)
+            }
+            let text = (income ? row.incomeDescription ?? "" : row.descriptionText)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let section = Section.resolve(day: day, today: today, flexible: flexible, income: income, paid: paid)
+            keys.append(ListKey(id: row.id, section: section, distance: abs(day - referenceDay), rank: paid ? 1 : 0,
+                day: day, income: income, amount: row.scheduledAmountMinorUnits,
+                name: name, text: text.isEmpty ? name : text))
+        }
+        // Older V2 backups can omit the flexible flag. Resolve only referenced definitions.
+        let series = Array(unresolved.keys)
+        for start in stride(from: 0, to: series.count, by: 200) {
+            let ids = Array(series.dropFirst(start).prefix(200))
+            var definitions = FetchDescriptor<RecurringTransactionV2>(predicate: #Predicate {
+                ids.contains($0.id) && $0.occurrenceDay == nil && $0.occurrenceWeekday == nil
+            })
+            definitions.propertiesToFetch = [\.id]
+            for definition in try context.fetch(definitions) {
+                for index in unresolved[definition.id] ?? [] {
+                    keys[index].section = keys[index].rank == 0 ? .flexible : .regular
+                }
+            }
+        }
+        keys.sort { $0.precedes($1, order: order) }
+        return ListIndex(ids: keys.map(\.id), expenseTypes: types.values.sorted {
+            $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
+        })
+    }
+
     func load(
         periodKey: Int,
         transactionLimit: Int = 200,
         transactionOffset: Int = 0,
         kind: String? = nil,
-        status: String? = nil
+        status: String? = nil,
+        listIndex: ListIndex? = nil
     ) throws -> CurrentAccountV2Snapshot {
-        let transactions = try fetchTransactions(
-            periodKey: periodKey,
-            limit: transactionLimit,
-            offset: transactionOffset,
-            kind: kind,
-            status: status
-        )
-        let matchingTransactionCount = try countTransactions(
-            periodKey: periodKey,
-            kind: kind,
-            status: status
-        )
+        let transactions: [MonthlyTransactionV2]
+        let matchingTransactionCount: Int
+        if let listIndex {
+            let ids = Array(listIndex.ids.dropFirst(max(0, transactionOffset)).prefix(max(1, transactionLimit)))
+            matchingTransactionCount = listIndex.ids.count
+            let rows = ids.isEmpty ? [] : try context.fetch(FetchDescriptor<MonthlyTransactionV2>(
+                predicate: #Predicate { $0.periodKey == periodKey && ids.contains($0.id) && !$0.isCancelled && !$0.isExcluded }
+            ))
+            let byID = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+            transactions = ids.compactMap { byID[$0] }
+        } else {
+            transactions = try fetchTransactions(periodKey: periodKey, limit: transactionLimit,
+                offset: transactionOffset, kind: kind, status: status)
+            matchingTransactionCount = try countTransactions(periodKey: periodKey, kind: kind, status: status)
+        }
         let summary = try fetchSummary(periodKey: periodKey)
         let recurrences = try allRecurringTransactions(ids: Array(Set(transactions.compactMap(\.recurringTransactionID))))
         let creditNames = try allCreditNames(ids: Array(Set(transactions.compactMap(\.linkedCreditID))))
@@ -175,7 +316,7 @@ final class CurrentAccountV2Repository {
         )
     }
 
-    func remainingCalculation(for snapshot: CurrentAccountV2Snapshot, now: Date = .now) throws -> MonthRemainingCalculation {
+    func remainingCalculation(for snapshot: CurrentAccountV2Snapshot, now: Date = .now, filter: CurrentAccountV2Filter? = nil, filteredUnpaid: Int64? = nil) throws -> MonthRemainingCalculation {
         let current = V2PeriodKey(date: now, calendar: .current)
         let key = current.rawValue
         let selected = snapshot.periodKey
@@ -190,7 +331,10 @@ final class CurrentAccountV2Repository {
         let pending = try context.fetch(FetchDescriptor<MonthlyTransactionV2>(predicate: #Predicate {
             $0.periodKey == key && $0.kind == "income" && ($0.budgetPeriodKey ?? key) == key
                 && $0.status != "paid" && !$0.isExcluded && !$0.isCancelled
-        })).reduce(Int64.zero) { $0 + max(0, $1.scheduledAmountMinorUnits - $1.paidOrReceivedAmountMinorUnits) }
+        })).filter { row in
+            filter?.matches(isIncome: true, paid: false, category: nil, name: nil,
+                            title: row.descriptionText, description: row.incomeDescription) ?? true
+        }.reduce(Int64.zero) { $0 + max(0, $1.scheduledAmountMinorUnits - $1.paidOrReceivedAmountMinorUnits) }
         let account = snapshot.accountBalances.first
         func amount(_ units: Int64) -> Double {
             NSDecimalNumber(decimal: MoneyV2Value(minorUnits: units, currencyCode: account?.currencyCode ?? "EUR",
@@ -202,13 +346,27 @@ final class CurrentAccountV2Repository {
             let period = current.addingMonths(offset).rawValue
             let summary = try fetchSummary(periodKey: period)
             let income = offset == 0 ? pending : summary?.projectedIncomeMinorUnits ?? 0
-            let unpaid = summary?.unpaidExpensesMinorUnits ?? 0
+            let unpaid = (period == selected ? filteredUnpaid : nil) ?? summary?.unpaidExpensesMinorUnits ?? 0
             if period == selected {
                 return MonthRemainingCalculation(base: amount(base), income: amount(income), unpaidExpenses: amount(unpaid))
             }
             base += income - unpaid
         }
         return MonthRemainingCalculation(base: 0, income: 0, unpaidExpenses: 0)
+    }
+
+    func unpaidExpenses(periodKey: Int, filter: CurrentAccountV2Filter) throws -> Int64 {
+        var descriptor = FetchDescriptor<MonthlyTransactionV2>(
+            predicate: transactionPredicate(periodKey: periodKey, kind: "expense", status: "unpaid"))
+        descriptor.propertiesToFetch = [\.descriptionText, \.expenseName, \.category, \.scheduledAmountMinorUnits, \.paidOrReceivedAmountMinorUnits]
+        var total: Int64 = 0
+        try context.enumerate(descriptor, batchSize: 200) { row in
+            if filter.matches(isIncome: false, paid: false, category: row.category, name: row.expenseName,
+                              title: row.descriptionText, description: nil) {
+                total += max(0, row.scheduledAmountMinorUnits - row.paidOrReceivedAmountMinorUnits)
+            }
+        }
+        return total
     }
 
     private func allAccounts() throws -> [SpendAccountV2] {

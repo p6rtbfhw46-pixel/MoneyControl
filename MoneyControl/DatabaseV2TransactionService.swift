@@ -33,7 +33,10 @@ final class MonthlyTransactionServiceV2 {
         revisionID: String? = nil,
         budgetPeriodKey: Int? = nil,
         wholeMonthExpense: Bool? = nil,
-        markAsPaid: Bool = false
+        markAsPaid: Bool = false,
+        paymentNote: String? = nil,
+        paymentOperationID: String? = nil,
+        persist: Bool = true
     ) throws -> MonthlyTransactionV2 {
         guard amountMinorUnits > 0 else { throw MonthlyTransactionServiceV2Error.invalidAmount }
         guard try period(periodKey: periodKey)?.id == periodID else {
@@ -75,13 +78,13 @@ final class MonthlyTransactionServiceV2 {
             if markAsPaid && kind == "expense", let accountID {
                 let effect = "expense-ui::\(transaction.id.uuidString)"
                 try PaymentServiceV2(context: context).recordPayment(transactionID: transaction.id, accountID: accountID,
-                    amountMinorUnits: amountMinorUnits, operationID: effect, effectID: effect,
+                    amountMinorUnits: amountMinorUnits, operationID: paymentOperationID ?? effect, effectID: effect, note: paymentNote,
                     occurredAt: scheduledDate, persist: false)
             } else {
                 try AutomaticPaymentServiceV2(context: context).settle(transaction)
             }
             try rebuildBudgetPeriod(transaction.budgetPeriodKey, excluding: periodKey)
-            try rebuildAndSave(periodKey: periodKey)
+            try rebuildAndSave(periodKey: periodKey, persist: persist)
         } catch {
             context.rollback()
             throw error
@@ -106,7 +109,9 @@ final class MonthlyTransactionServiceV2 {
         scheduledDate: Date,
         accountID: UUID?,
         budgetPeriodKey: Int? = nil,
-        wholeMonthExpense: Bool? = nil
+        wholeMonthExpense: Bool? = nil,
+        fromSaving: Bool = false,
+        persist: Bool = true
     ) throws {
         guard amountMinorUnits > 0 else { throw MonthlyTransactionServiceV2Error.invalidAmount }
         guard let transaction = try transaction(id: transactionID) else {
@@ -119,6 +124,17 @@ final class MonthlyTransactionServiceV2 {
         do {
             let oldBudgetPeriod = transaction.budgetPeriodKey
             let oldPeriod = transaction.periodKey
+            let assets = AssetMovementServiceV2(context: context)
+            var resolvedSavingID = linkedSavingID
+            if !fromSaving, let movement = try assets.linkedWithdrawal(for: transaction) {
+                guard kind == "income", let accountID,
+                      try SpendAccountV2Repository(context: context).account(id: accountID)?.currencyCode == transaction.currencyCode
+                else { throw MonthlyTransactionServiceV2Error.invalidAmount }
+                resolvedSavingID = movement.savingAccountID
+                try assets.updateSavingMovement(effectID: movement.effectID, amountMinorUnits: -amountMinorUnits,
+                    kind: movement.kind, operationID: UUID().uuidString, note: description,
+                    occurredAt: scheduledDate, persist: false)
+            }
             if transaction.kind == "income", transaction.paidOrReceivedAmountMinorUnits > 0,
                transaction.scheduledAmountMinorUnits != amountMinorUnits || transaction.accountID != accountID
                 || !Calendar.current.isDate(transaction.scheduledDate, inSameDayAs: scheduledDate) || kind != transaction.kind {
@@ -132,7 +148,7 @@ final class MonthlyTransactionServiceV2 {
             transaction.expenseName = expenseName
             transaction.incomeDescription = incomeDescription
             transaction.linkedCreditID = linkedCreditID
-            transaction.linkedSavingID = linkedSavingID
+            transaction.linkedSavingID = resolvedSavingID
             transaction.autoMarkPaidOnDay = autoMarkPaidOnDay
             transaction.isAutomatic = autoMarkPaidOnDay
             transaction.customIconBrandName = customIconBrandName
@@ -161,7 +177,7 @@ final class MonthlyTransactionServiceV2 {
             try AutomaticPaymentServiceV2(context: context).settle(transaction)
             try rebuildBudgetPeriod(oldBudgetPeriod, excluding: transaction.periodKey)
             try rebuildBudgetPeriod(transaction.budgetPeriodKey, excluding: transaction.periodKey)
-            try rebuildAndSave(periodKey: transaction.periodKey)
+            try rebuildAndSave(periodKey: transaction.periodKey, persist: persist)
         } catch {
             context.rollback()
             throw error
@@ -197,7 +213,7 @@ final class MonthlyTransactionServiceV2 {
         try rebuildAndSave(periodKey: transaction.periodKey)
     }
 
-    func delete(transactionID: UUID) throws {
+    func delete(transactionID: UUID, persist: Bool = true, fromPlanning: Bool = false, fromSaving: Bool = false) throws {
         guard let transaction = try transaction(id: transactionID) else {
             throw MonthlyTransactionServiceV2Error.transactionNotFound(transactionID)
         }
@@ -205,7 +221,12 @@ final class MonthlyTransactionServiceV2 {
         let periodKey = transaction.periodKey
         let budget = transaction.budgetPeriodKey
         do {
-            try removePostings(for: transactionID)
+            let assets = AssetMovementServiceV2(context: context)
+            if !fromSaving, let movement = try assets.linkedWithdrawal(for: transaction) {
+                try assets.deleteSavingMovement(effectID: movement.effectID, operationID: UUID().uuidString,
+                    persist: false, fromIncome: true)
+            }
+            try removePostings(for: transactionID, fromPlanning: fromPlanning)
             if transaction.recurringTransactionID != nil {
                 transaction.paidOrReceivedAmountMinorUnits = 0
                 transaction.isExcluded = true
@@ -216,14 +237,15 @@ final class MonthlyTransactionServiceV2 {
                 context.delete(transaction)
             }
             try rebuildBudgetPeriod(budget, excluding: periodKey)
-            try rebuildAndSave(periodKey: periodKey)
+            try MonthlySummaryServiceV2(context: context).rebuildSummary(periodKey: periodKey, persist: false)
+            if persist { try context.save() }
         } catch {
             context.rollback()
             throw error
         }
     }
 
-    private func removePostings(for transactionID: UUID) throws {
+    private func removePostings(for transactionID: UUID, fromPlanning: Bool = false) throws {
         var changes: [Int: Int64] = [:]
         for movement in try context.fetch(FetchDescriptor<AccountMovementV2>(
             predicate: #Predicate { $0.transactionID == transactionID }
@@ -232,6 +254,9 @@ final class MonthlyTransactionServiceV2 {
                 account.currentBalanceMinorUnits -= movement.amountMinorUnits
                 account.balanceVersion += 1
                 account.balanceUpdatedAt = .now
+            }
+            if !fromPlanning && movement.amountMinorUnits < 0 {
+                try PlanningServiceV2(context: context).detachPosting(effectID: movement.effectID, saving: false)
             }
             try AssetMovementServiceV2(context: context).reverseLinkedEffects(paymentEffectID: movement.effectID)
             let key = V2PeriodKey(date: movement.occurredAt, calendar: .current).rawValue
@@ -264,6 +289,9 @@ final class MonthlyTransactionServiceV2 {
             throw MonthlyTransactionServiceV2Error.paymentNotFound(effectID)
         }
 
+        if movement.amountMinorUnits < 0 {
+            try PlanningServiceV2(context: context).detachPosting(effectID: effectID, saving: false)
+        }
         try AssetMovementServiceV2(context: context).reverseLinkedEffects(paymentEffectID: effectID)
         let amount = abs(movement.amountMinorUnits)
         account.currentBalanceMinorUnits -= movement.amountMinorUnits
@@ -300,11 +328,12 @@ final class MonthlyTransactionServiceV2 {
         try MonthlySummaryServiceV2(context: context).rebuildSummary(periodKey: key, persist: false)
     }
 
-    private func rebuildAndSave(periodKey: Int) throws {
+    private func rebuildAndSave(periodKey: Int, persist: Bool = true) throws {
         try MonthlySummaryServiceV2(context: context).rebuildSummary(
             periodKey: periodKey,
             persist: false
         )
+        guard persist else { return }
         do {
             try context.save()
         } catch {

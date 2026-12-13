@@ -30,6 +30,7 @@ struct CreditMovementV2Editor: View {
 
     @State private var amount = 0.0
     @State private var kind = "debtIncrease"
+    @State private var validationMessage: String?
     @State private var note = ""
     @State private var date = Date()
 
@@ -42,13 +43,14 @@ struct CreditMovementV2Editor: View {
                     Text("Taxa").tag("fee")
                     Text("Ajuste").tag("adjustment")
                 }
-                MoneyAmountPicker(title: AppStrings.text(.value), amount: $amount, maximumAmount: 1_000_000)
+                MoneyAmountPicker(title: AppStrings.text(.value), amount: $amount, maximumAmount: 1_000_000, onConfirm: save)
                 TextField(AppStrings.text(.note), text: $note)
                 DatePicker("Data", selection: $date, displayedComponents: .date)
             }
             .scrollContentBackground(.hidden)
             .background(AppPalette.appBackground)
             .navigationTitle(movementID == nil ? CreditStrings.text(.addMovement) : "Editar movimento")
+            .validationToast($validationMessage)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(AppStrings.text(.cancel)) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button(AppStrings.text(.save), action: save) }
@@ -57,7 +59,7 @@ struct CreditMovementV2Editor: View {
     }
 
     private func save() {
-        guard amount > 0 else { return }
+        guard amount > 0 else { validationMessage = AppStrings.text(.fillValue); return }
         let value = MoneyV2Value(legacyDouble: amount, currencyCode: currencyCode, minorUnitScale: 2)
         let signedAmount = kind == "payment" ? -value.minorUnits : value.minorUnits
         let operationID = "credit-v2-ui::\(UUID().uuidString)"
@@ -70,7 +72,7 @@ struct CreditMovementV2Editor: View {
             }
             onSaved()
             dismiss()
-        } catch { SaveResultNoticeCenter.shared.show(.saved(error.localizedDescription)) }
+        } catch { validationMessage = error.localizedDescription }
     }
 }
 

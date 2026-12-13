@@ -29,7 +29,6 @@ struct V2BackupRestoreScreen: View {
     @State private var isExporting = false
     @State private var isImporting = false
     @State private var notice: String?
-    @State private var detectedBackupKind: SpendWiseBackupKind?
     @State private var pendingEncryptedBackup: EncryptedSpendWiseBackup?
     @State private var importPassword = ""
     @State private var showsImportPasswordPrompt = false
@@ -51,7 +50,7 @@ struct V2BackupRestoreScreen: View {
                     }
                 }
                 Section {
-                    Text("O fluxo normal usa apenas o store V2. O restore aceita backups V1 e V2; um backup V1 é convertido para V2 antes de substituir os dados.")
+                    Text("O restauro aceita apenas backups da SpendWise V2.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -83,7 +82,7 @@ struct V2BackupRestoreScreen: View {
                     decryptAndImportPendingBackup()
                 }
             } message: {
-                Text("Este backup V1 está protegido. Introduza a palavra-passe usada na exportação.")
+                Text("Este backup está protegido. Introduza a palavra-passe usada na exportação.")
             }
             .alert("Backup", isPresented: Binding(
                 get: { notice != nil },
@@ -99,8 +98,8 @@ struct V2BackupRestoreScreen: View {
     private func handleImportedData(_ data: Data) throws {
         let service = SpendWiseV2BackupService(context: modelContext)
 
-        if let kind = try? service.detectBackupKind(data) {
-            importData(data, kind: kind, service: service)
+        if (try? service.validateBackup(data)) != nil {
+            importData(data, service: service)
             return
         }
 
@@ -124,8 +123,8 @@ struct V2BackupRestoreScreen: View {
 
             let data = try pendingEncryptedBackup.decrypt(password: importPassword)
             let service = SpendWiseV2BackupService(context: modelContext)
-            let kind = try service.detectBackupKind(data)
-            importData(data, kind: kind, service: service)
+            try service.validateBackup(data)
+            importData(data, service: service)
             self.pendingEncryptedBackup = nil
             importPassword = ""
         } catch {
@@ -135,16 +134,12 @@ struct V2BackupRestoreScreen: View {
 
     private func importData(
         _ data: Data,
-        kind: SpendWiseBackupKind,
         service: SpendWiseV2BackupService
     ) {
         do {
             try service.importData(data)
             NotificationCenter.default.post(name: .spendWiseStoreDidRestore, object: nil)
-            detectedBackupKind = kind
-            notice = kind == .v1Legacy
-                ? "Backup V1 convertido e restaurado no store V2. Reabra a conta corrente para atualizar os dados."
-                : "Backup V2 restaurado. Reabra a conta corrente para atualizar os dados."
+            notice = "Backup V2 restaurado. Reabra a conta corrente para atualizar os dados."
         } catch {
             notice = "Não foi possível restaurar este backup: \(error)"
         }

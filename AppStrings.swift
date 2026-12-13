@@ -460,6 +460,10 @@ enum AppTextKey: String, CaseIterable {
     case netWorthAccountsFormula
     case addAccount
     case moveMoney
+    case selectDistinctAccounts
+    case transferCurrencyMismatch
+    case enterValidAmount
+    case errorTitle
     case noAccounts
     case accountsMigrationHint
     case totalInAccounts
@@ -991,7 +995,7 @@ enum AppStrings {
             .annualSimulationMonthlyExpenses: "Despesas recorrentes",
             .annualSimulationMonthlyRemaining: "Remanescente positivo",
             .annualSimulationMonthlyAvailable: "Valor aplicado",
-            .annualSimulationMonthsTitle: "Meses considerados",
+            .annualSimulationMonthsTitle: "Configurar Meses considerados",
             .annualSimulationRestoreMonths: "Incluir todos",
             .annualSimulationMonthIncluded: "%@ incluído na simulação",
             .annualSimulationMonthExcluded: "%@ excluído da simulação",
@@ -1096,6 +1100,10 @@ enum AppStrings {
             .netWorthAccountsFormula: "Contas + poupanças - créditos",
             .addAccount: "Adicionar Conta",
             .moveMoney: "Mover dinheiro",
+            .selectDistinctAccounts: "Selecione duas contas diferentes.",
+            .transferCurrencyMismatch: "As contas têm moedas diferentes.",
+            .enterValidAmount: "Introduza um valor válido.",
+            .errorTitle: "Erro",
             .noAccounts: "Ainda não existem contas.",
             .accountsMigrationHint: "A sua Conta Corrente atual passará a ser a Conta Principal. Pode adicionar outras contas para representar dinheiro guardado noutros locais.",
             .totalInAccounts: "Total em contas",
@@ -1151,11 +1159,11 @@ enum AppStrings {
             .transferOutAccountTitle: "Esta conta → %@",
             .flexible: "Flexível",
             .closeBudgetWithConsumedValue: "Fechar com o valor usado",
-            .closePlanningOnSave: "Fechar com o valor utilizado",
-            .closePlanningOnSaveDescription: "Ao guardar, o valor planeado será ajustado ao total já utilizado, incluindo o valor agora introduzido, e o planeamento ficará concluído.",
+            .closePlanningOnSave: "Fechar com o valor a utilizar",
+            .closePlanningOnSaveDescription: "Ao guardar, o planeamento fecha com a soma do valor já pago e deste pagamento.",
             .quickPayment: "Ações rápidas",
             .temporalEvolution: "Evolução temporal",
-            .temporalEvolutionSubtitle: "30 dias visíveis, com histórico e previsão",
+            .temporalEvolutionSubtitle: "60 dias de histórico e 90 de previsão. Desliza para ver outras datas e toca num dia para consultar o valor.",
             .temporalEvolutionUnavailable: "Esta secção está temporariamente indisponível.",
             .temporalEvolutionNoData: "Ainda não existem dados suficientes para apresentar a evolução.",
             .temporalEvolutionLoading: "A preparar evolução temporal...",
@@ -1163,7 +1171,7 @@ enum AppStrings {
             .updatingAnalysis: "A atualizar análise…",
             .temporalEvolutionLoadingNote: "A página continua disponível enquanto os dados são preparados.",
             .maximum: "Máximo",
-            .expectedEndOfMonth: "Previsto fim mês",
+            .expectedEndOfMonth: "Fim do mês",
             .history: "Histórico",
             .forecast: "Previsto",
             .readReceipt: "Ler fatura",
@@ -1537,7 +1545,7 @@ enum AppStrings {
             .annualSimulationMonthlyExpenses: "Recurring expenses",
             .annualSimulationMonthlyRemaining: "Positive remainder",
             .annualSimulationMonthlyAvailable: "Amount applied",
-            .annualSimulationMonthsTitle: "Months included",
+            .annualSimulationMonthsTitle: "Configure included months",
             .annualSimulationRestoreMonths: "Include all",
             .annualSimulationMonthIncluded: "%@ included in the simulation",
             .annualSimulationMonthExcluded: "%@ excluded from the simulation",
@@ -1642,6 +1650,10 @@ enum AppStrings {
             .netWorthAccountsFormula: "Accounts + savings - credits",
             .addAccount: "Add Account",
             .moveMoney: "Move money",
+            .selectDistinctAccounts: "Select two different accounts.",
+            .transferCurrencyMismatch: "The accounts use different currencies.",
+            .enterValidAmount: "Enter a valid amount.",
+            .errorTitle: "Error",
             .noAccounts: "There are no accounts yet.",
             .accountsMigrationHint: "Your current account will become the Primary Account. You can add other accounts to represent money kept elsewhere.",
             .totalInAccounts: "Total in accounts",
@@ -1697,11 +1709,11 @@ enum AppStrings {
             .transferOutAccountTitle: "This account → %@",
             .flexible: "Flexible",
             .closeBudgetWithConsumedValue: "Close with used value",
-            .closePlanningOnSave: "Close with the amount used",
-            .closePlanningOnSaveDescription: "When saved, the planned amount will be adjusted to the total already used, including the amount entered now, and the planning will be completed.",
+            .closePlanningOnSave: "Close including this payment",
+            .closePlanningOnSaveDescription: "Saving closes the budget with the amount already paid plus this payment.",
             .quickPayment: "Quick actions",
             .temporalEvolution: "Timeline evolution",
-            .temporalEvolutionSubtitle: "30 visible days, with history and forecast",
+            .temporalEvolutionSubtitle: "60 days of history and a 90-day forecast. Scroll for other dates and tap a day to see its value.",
             .temporalEvolutionUnavailable: "This section is temporarily unavailable.",
             .temporalEvolutionNoData: "There is not enough data yet to show the evolution.",
             .temporalEvolutionLoading: "Preparing timeline evolution...",
@@ -1709,7 +1721,7 @@ enum AppStrings {
             .updatingAnalysis: "Updating analysis…",
             .temporalEvolutionLoadingNote: "The page remains available while the data is being prepared.",
             .maximum: "Maximum",
-            .expectedEndOfMonth: "Expected end of month",
+            .expectedEndOfMonth: "Month-end",
             .history: "History",
             .forecast: "Forecast",
             .readReceipt: "Read receipt",
@@ -1802,6 +1814,21 @@ enum AppStrings {
 
     static func text(_ key: AppTextKey) -> String {
         textValues[currentLanguage]?[key] ?? textValues[.portuguese]?[key] ?? key.rawValue
+    }
+
+    // Both lists store the same expense types in the same order.
+    static func expenseTypeTitle(_ stored: String?, category: ExpenseCategory) -> String {
+        let value = stored?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let titles = expenseNames(for: category)
+        if value.isEmpty { return titles.last ?? text(.expense) }
+        for language in [AppLanguage.portuguese, .english] {
+            if let index = expenseNames[language]?[category]?.firstIndex(where: {
+                $0.caseInsensitiveCompare(value) == .orderedSame
+            }), titles.indices.contains(index) {
+                return titles[index]
+            }
+        }
+        return value
     }
 
     static func expenseNames(for category: ExpenseCategory) -> [String] {
