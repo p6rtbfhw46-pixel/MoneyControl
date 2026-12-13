@@ -622,6 +622,8 @@ struct ContentView: View {
     @State private var managementPlanningV2ViewModel: PlanningV2ViewModel?
     @State private var managementRecurringV2ViewModel: RecurringTransactionsV2ViewModel?
     @State private var analyticsV2ViewModel: AnalyticsV2ViewModel?
+    @State private var financialRevision = 0
+    @State private var loadedAnalyticsRevision: Int?
     @State private var analyticsHistoryLines: [AnalyticsHistoryLine] = []
     @State private var historyCursor: MovementHistoryV2Repository.Cursor?
     @State private var historyHasMore = false
@@ -778,7 +780,7 @@ struct ContentView: View {
         hasher.combine(notificationsEnabled)
         hasher.combine(Calendar.current.component(.year, from: Date()))
         hasher.combine(Calendar.current.component(.month, from: Date()))
-        hasher.combine(analyticsV2ViewModel?.revision)
+        hasher.combine(financialRevision)
         hasher.combine(Calendar.current.startOfDay(for: Date()))
         return hasher.finalize()
     }
@@ -1482,11 +1484,6 @@ struct ContentView: View {
             managementPlanningV2ViewModel = planning
             managementRecurringV2ViewModel = recurring
         }
-        .task {
-            let viewModel = AnalyticsV2ViewModel(context: modelContext)
-            viewModel.reload()
-            analyticsV2ViewModel = viewModel
-        }
         .onChange(of: analyticsV2ViewModel?.revision) {
             lightweightEvolutionTable = .empty
         }
@@ -1691,9 +1688,6 @@ struct ContentView: View {
     }
 
     private func handlePhoneTabSelection(_ tab: PhoneTab) {
-        if tab == .currentAccount {
-            reloadCurrentAccountV2()
-        }
         if let mainTab = tab.mainTab {
             if tab == .credits && selectedTab != .credits {
                 selectedAnalyticsSidebarTab = .overview
@@ -3269,6 +3263,7 @@ struct ContentView: View {
     }
 
     private func selectMainTab(_ tab: MainTab) {
+        if tab == .credits { loadAnalyticsIfNeeded() }
         selectedTab = tab
         if tab == .currentAccount {
             reloadCurrentAccountV2()
@@ -3329,6 +3324,23 @@ struct ContentView: View {
         }
     }
 
+    private func invalidateAnalytics() {
+        financialRevision += 1
+        if selectedTab == .credits { loadAnalyticsIfNeeded() }
+    }
+
+    private func loadAnalyticsIfNeeded() {
+        guard loadedAnalyticsRevision != financialRevision else { return }
+        let model = analyticsV2ViewModel ?? AnalyticsV2ViewModel(context: modelContext)
+        model.reload()
+        analyticsV2ViewModel = model
+        if let error = model.lastError {
+            saveNoticeCenter.show(.failure(error.localizedDescription))
+        } else {
+            loadedAnalyticsRevision = financialRevision
+        }
+    }
+
     private func reloadV2Presentation() {
         currentAccountV2ViewModel?.reload(
             periodKey: selectedMonthV2PeriodKey,
@@ -3341,7 +3353,7 @@ struct ContentView: View {
         managementSavingsV2ViewModel?.reload()
         managementPlanningV2ViewModel?.reload()
         managementRecurringV2ViewModel?.reload()
-        analyticsV2ViewModel?.reload()
+        invalidateAnalytics()
 
     }
 
@@ -3350,7 +3362,7 @@ struct ContentView: View {
             managementAccountsV2ViewModel?.reload()
             managementCreditsV2ViewModel?.reload()
             managementSavingsV2ViewModel?.reload()
-            analyticsV2ViewModel?.reload()
+            invalidateAnalytics()
         }
     }
 
@@ -3360,7 +3372,7 @@ struct ContentView: View {
             periodKey: selectedMonthV2PeriodKey,
             reason: "Excluído na conta corrente"
         ) == true {
-            analyticsV2ViewModel?.reload()
+            invalidateAnalytics()
         }
     }
 
@@ -3604,10 +3616,10 @@ struct ContentView: View {
         await Task.yield()
         guard !Task.isCancelled else { return }
         do {
-            try RecurrenceGenerationServiceV2(context: modelContext)
-                .ensureCurrentWindow(now: .now, persist: true)
-            let today = Calendar.current.startOfDay(for: Date())
-            if try AutomaticPaymentServiceV2(context: modelContext).settleDueTransactions(now: .now) > 0 || lastAccountSortDay != today {
+            let now = Date()
+            let changed = try RecurrenceGenerationServiceV2(context: modelContext).refreshAfterInactivity(now: now)
+            let today = Calendar.current.startOfDay(for: now)
+            if changed || lastAccountSortDay != today {
                 lastAccountSortDay = today
                 reloadV2Presentation()
             }

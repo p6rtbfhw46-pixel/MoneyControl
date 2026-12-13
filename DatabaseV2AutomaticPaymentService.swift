@@ -28,10 +28,10 @@ final class AutomaticPaymentServiceV2 {
         do {
             var changedPeriods = Set<Int>()
             var cashChanges: [Int: Int64] = [:]
-            let payments = PaymentServiceV2(context: context) { amount, date in
+            let payments = PaymentServiceV2(context: context, updateCashFlow: { amount, date in
                 let month = V2PeriodKey(date: date, calendar: .current).rawValue
                 cashChanges[month, default: 0] += amount
-            }
+            })
             for transaction in due where try settle(transaction, payments: payments, now: now, persist: false) {
                 changedPeriods.insert(transaction.periodKey)
                 settled += 1

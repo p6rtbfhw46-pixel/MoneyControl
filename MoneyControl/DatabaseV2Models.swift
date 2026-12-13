@@ -1,8 +1,7 @@
 import Foundation
 import SwiftData
 
-/// Transitional V2 schema models. They are intentionally not registered in the active
-/// container until the migration plan and compatibility checks are complete.
+/// Persistent models registered by SpendWiseSchemaV2 in the app and isolated tests.
 @Model
 final class MonthlyPeriodV2 {
     #Index<MonthlyPeriodV2>([\.id])

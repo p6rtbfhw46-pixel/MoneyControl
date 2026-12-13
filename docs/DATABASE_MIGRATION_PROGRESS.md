@@ -1838,3 +1838,9 @@ Na evolução, o histórico de caixa e os marcadores usam a data real do movimen
 ## Gravação conjunta da parcela e do fecho
 
 O pagamento com a caixa de fecho selecionada atualiza o planeado com base no total efetivamente pago dentro da mesma operação. A alteração ao planeado, o débito, o reforço ou amortização ligada, o histórico, a auditoria e o resumo passam pela mesma gravação. O botão de fecho sem nova parcela exige o valor já pago exato. O teste paymentAndClosureCommitOnceOrRollBackTogether passou com uma base SQLite temporária, falha injetada no ponto de gravação e reabertura antes e depois da repetição.
+
+## Reabertura e consultas em Análises
+
+A recuperação da janela e a liquidação automática usam uma gravação conjunta. A janela procura apenas as identidades candidatas, em grupos de 200, inclusive quando a data foi editada para outro mês. Uma ocorrência nova sem pagamento também atualiza a apresentação. A Conta Corrente deixa o carregamento de Análises para a primeira visita após uma alteração. Os movimentos dos ativos são lidos por lotes e agrupados por dia. Os adiantamentos usam os identificadores dos efeitos candidatos.
+
+A regressão de domínio goal-ledger26 em iOS 26.5 passou com 99 testes executados e dois opcionais ignorados. Na primeira tentativa, a enumeração de movimentos durante uma gravação não incluiu corretamente os lançamentos pendentes. A reconstrução com alterações por gravar usa fetch com os campos necessários. A validação de contas de destino e do tipo de planeamento ocorre antes de modificar os saldos.

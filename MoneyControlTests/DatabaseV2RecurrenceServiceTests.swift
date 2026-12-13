@@ -6,6 +6,68 @@ import Testing
 @MainActor
 struct DatabaseV2RecurrenceServiceTests {
     @Test
+    func reopeningMaterializesOnlyMissingOccurrencesAndSettlesOnce() throws {
+        let container = try SpendWiseV2PreviewContainer.makeInMemory()
+        let context = ModelContext(container)
+        let calendar = Calendar.current
+        let now = try #require(calendar.date(from: DateComponents(year: 2026, month: 8, day: 16)))
+        let start = now.monthStart
+        let account = SpendAccountV2(name: "Main", currencyCode: "EUR", minorUnitScale: 2)
+        context.insert(account)
+        for index in 0..<205 {
+            context.insert(RecurringTransactionV2(stableIdentity: "bill-\(index)", revisionID: "1",
+                startsAt: start, endsAt: now, frequency: "monthly", occurrenceDay: 4, descriptionText: "Bill \(index)",
+                amountMinorUnits: 100, currencyCode: "EUR", minorUnitScale: 2, kind: "expense", accountID: account.id))
+        }
+        try context.save()
+        let generator = RecurrenceGenerationServiceV2(context: context)
+        #expect(try generator.refreshAfterInactivity(now: now))
+        #expect(try context.fetchCount(FetchDescriptor<MonthlyTransactionV2>()) == 205)
+        #expect(try !generator.refreshAfterInactivity(now: now))
+        let moved = try #require(context.fetch(FetchDescriptor<MonthlyTransactionV2>()).first)
+        try MonthlyTransactionServiceV2(context: context).update(transactionID: moved.id,
+            description: "Moved", amountMinorUnits: 100, kind: "expense", category: nil,
+            scheduledDate: start.nextMonthStart, accountID: account.id)
+        context.insert(RecurringTransactionV2(stableIdentity: "salary", revisionID: "1", startsAt: start,
+            endsAt: now, frequency: "monthly", occurrenceDay: 1, descriptionText: "Salary",
+            amountMinorUnits: 100000, currencyCode: "EUR", minorUnitScale: 2, kind: "income", accountID: account.id))
+        try context.save()
+        #expect(try generator.refreshAfterInactivity(now: now))
+        #expect(try !generator.refreshAfterInactivity(now: now))
+        let reopened = ModelContext(container)
+        #expect(try reopened.fetchCount(FetchDescriptor<MonthlyTransactionV2>()) == 206)
+        #expect(try reopened.fetchCount(FetchDescriptor<AccountMovementV2>()) == 1)
+        #expect(try reopened.fetch(FetchDescriptor<SpendAccountV2>()).first?.currentBalanceMinorUnits == 100000)
+        let september = try MonthlyTransactionV2Repository(context: reopened).allTransactions(periodKey: 202609)
+        #expect(september.count == 1)
+        #expect(september.first?.id == moved.id)
+    }
+
+    @Test
+    func failedAutomaticPostingRollsBackGenerationAndItsMarker() throws {
+        let container = try SpendWiseV2PreviewContainer.makeInMemory()
+        let context = ModelContext(container)
+        let now = Date()
+        let account = SpendAccountV2(name: "Main", currencyCode: "EUR", minorUnitScale: 2)
+        context.insert(account)
+        context.insert(RecurringTransactionV2(stableIdentity: "broken", revisionID: "1", startsAt: now.monthStart,
+            frequency: "monthly", occurrenceDay: 1, descriptionText: "Bad link", amountMinorUnits: 100,
+            currencyCode: "EUR", minorUnitScale: 2, kind: "expense", linkedSavingID: UUID(),
+            autoMarkPaidOnDay: true, accountID: account.id, isAutomatic: true))
+        try context.save()
+        #expect(throws: AssetMovementServiceV2Error.self) {
+            _ = try RecurrenceGenerationServiceV2(context: context).refreshAfterInactivity(now: now)
+        }
+        #expect(!context.hasChanges)
+        let reopened = ModelContext(container)
+        #expect(try reopened.fetchCount(FetchDescriptor<MonthlyTransactionV2>()) == 0)
+        #expect(try reopened.fetchCount(FetchDescriptor<MonthlySummaryV2>()) == 0)
+        #expect(try reopened.fetchCount(FetchDescriptor<RecurrenceGenerationMarkerV2>()) == 0)
+        #expect(try reopened.fetchCount(FetchDescriptor<AccountMovementV2>()) == 0)
+        #expect(try reopened.fetch(FetchDescriptor<SpendAccountV2>()).first?.currentBalanceMinorUnits == 0)
+    }
+
+    @Test
     func materializesCurrentMonthAndTwelveFollowingMonthsIdempotently() throws {
         let container = try SpendWiseV2PreviewContainer.makeInMemory()
         let context = ModelContext(container)

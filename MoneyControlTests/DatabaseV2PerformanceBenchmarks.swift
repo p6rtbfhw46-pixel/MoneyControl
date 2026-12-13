@@ -42,6 +42,13 @@ struct DatabaseV2PerformanceBenchmarks {
                 let selectedPeriod = try MonthlyPeriodV2Repository(context: context).period(periodKey: 202608)
                 let period = try #require(selectedPeriod)
                 let date = try #require(V2PeriodKey(rawValue: 202608).startDate)
+                let reportMonth = Calendar.current.date(from: DateComponents(year: 2026, month: 8))!
+                let history = try time("movementHistory") {
+                    try MovementHistoryV2Repository(context: context).page(from: reportMonth, until: reportMonth.nextMonthStart, scale: 2)
+                }
+                #expect(history.lines.count == 27)
+                let groups = time("expenseGroups") { analytics.expenseTypePoints(in: [reportMonth]) }
+                #expect(!groups.isEmpty)
                 let service = MonthlyTransactionServiceV2(context: context)
                 let id = "bench-write-\(repetition)"
                 let row = try time("create") {
@@ -59,7 +66,7 @@ struct DatabaseV2PerformanceBenchmarks {
                 }
                 try time("reverse") { try service.reversePayment(effectID: id) }
                 try time("delete") { try service.delete(transactionID: row.id) }
-                try time("window") { try RecurrenceGenerationServiceV2(context: context).ensureCurrentWindow() }
+                _ = try time("window") { try RecurrenceGenerationServiceV2(context: context).ensureCurrentWindow() }
                 let plans = PlanningV2ViewModel(context: context)
                 time("planningList") { plans.reload(includeTotals: true) }
                 let plan = try #require(plans.rows.first)

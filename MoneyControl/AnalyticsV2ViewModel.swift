@@ -120,17 +120,19 @@ final class AnalyticsV2ViewModel {
                                      .needs: summary.projectedExpensesMinorUnits - summary.wantsMinorUnits - summary.savingsAndDebtMinorUnits])
             })
             let savingIDs = Set(savings.map(\.id))
-            let creditIDs = Set(credits.map(\.id))
-            let savingMovements = try context.fetch(FetchDescriptor<SavingMovementV2>())
-            let creditMovements = try context.fetch(FetchDescriptor<CreditMovementV2>(
-                sortBy: [SortDescriptor(\.occurredAt), SortDescriptor(\.effectID)]))
             creditNames = Dictionary(uniqueKeysWithValues: credits.map { ($0.id, $0.name) })
-            try indexCreditSpending(creditMovements)
+            let calendar = Calendar.current
+            var savedByDay: [Date: Int64] = [:]
+            var deposits = FetchDescriptor<SavingMovementV2>()
+            deposits.propertiesToFetch = [\.savingAccountID, \.occurredAt, \.amountMinorUnits]
+            try context.enumerate(deposits, batchSize: 200) { movement in
+                guard savingIDs.contains(movement.savingAccountID) else { return }
+                savedByDay[calendar.startOfDay(for: movement.occurredAt), default: 0] += movement.amountMinorUnits
+            }
+            savingHistory = history(current: savings.reduce(0) { $0 + $1.currentBalanceMinorUnits }, movementsByDate: savedByDay)
+            let debtByDay = try indexCreditSpending(calendar: calendar)
+            creditHistory = history(current: credits.reduce(0) { $0 + $1.currentBalanceMinorUnits }, movementsByDate: debtByDay)
             transactionYears = Set(transactionYears).union(creditSpending.keys.map { $0 / 100 }).sorted()
-            savingHistory = history(current: savings.reduce(0) { $0 + $1.currentBalanceMinorUnits },
-                                    movements: savingMovements.filter { savingIDs.contains($0.savingAccountID) }.map { ($0.occurredAt, $0.amountMinorUnits) })
-            creditHistory = history(current: credits.reduce(0) { $0 + $1.currentBalanceMinorUnits },
-                                    movements: creditMovements.filter { creditIDs.contains($0.creditAccountID) }.map { ($0.occurredAt, $0.amountMinorUnits) })
             lastError = nil
         } catch {
             snapshot = nil
@@ -274,10 +276,7 @@ final class AnalyticsV2ViewModel {
         return accountBalance + savings - creditDebt
     }
 
-    private func history(current: Int64, movements: [(Date, Int64)]) -> [(date: Date, balanceMinorUnits: Int64)] {
-        let movementsByDate = movements.reduce(into: [Date: Int64]()) { result, movement in
-            result[movement.0, default: 0] += movement.1
-        }
+    private func history(current: Int64, movementsByDate: [Date: Int64]) -> [(date: Date, balanceMinorUnits: Int64)] {
         let totalMovement = movementsByDate.values.reduce(0, +)
         var futureMovement = totalMovement
         var result: [(date: Date, balanceMinorUnits: Int64)] = [
@@ -355,16 +354,37 @@ final class AnalyticsV2ViewModel {
 
     // A purchase is paid to the merchant on its purchase date. Settling that same
     // debt later is a cash movement, not another purchase in "Where you spent".
-    private func indexCreditSpending(_ movements: [CreditMovementV2]) throws {
+    private func indexCreditSpending(calendar: Calendar) throws -> [Date: Int64] {
         creditSpending = [:]
         coveredRepayments = [:]
         advanceEffects = []
-        guard !movements.isEmpty else { return }
-        var advances = FetchDescriptor<AccountMovementV2>(predicate: #Predicate { $0.effectRole == "creditAdvance" })
-        advances.propertiesToFetch = [\.effectID]
-        advanceEffects = Set(try context.fetch(advances).map(\.effectID))
-
+        var byDay: [Date: Int64] = [:]
         var outstanding: [UUID: Int64] = [:]
+        var batch: [CreditMovementV2] = []
+        var query = FetchDescriptor<CreditMovementV2>(sortBy: [SortDescriptor(\.occurredAt), SortDescriptor(\.effectID)])
+        query.propertiesToFetch = [\.creditAccountID, \.occurredAt, \.effectID, \.amountMinorUnits, \.kind, \.expenseName, \.expenseCategory]
+        try context.enumerate(query, batchSize: 200) { movement in
+            guard creditNames[movement.creditAccountID] != nil else { return }
+            byDay[calendar.startOfDay(for: movement.occurredAt), default: 0] += movement.amountMinorUnits
+            batch.append(movement)
+            if batch.count == 200 {
+                try indexCreditBatch(batch, outstanding: &outstanding)
+                batch.removeAll(keepingCapacity: true)
+            }
+        }
+        if !batch.isEmpty { try indexCreditBatch(batch, outstanding: &outstanding) }
+        return byDay
+    }
+
+    private func indexCreditBatch(_ movements: [CreditMovementV2], outstanding: inout [UUID: Int64]) throws {
+        let candidates = movements.compactMap { purchaseType($0) == nil ? nil : "cash-advance::" + $0.effectID }
+        if !candidates.isEmpty {
+            var advances = FetchDescriptor<AccountMovementV2>(predicate: #Predicate {
+                candidates.contains($0.effectID) && $0.effectRole == "creditAdvance"
+            })
+            advances.propertiesToFetch = [\.effectID]
+            advanceEffects.formUnion(try context.fetch(advances).map(\.effectID))
+        }
         var coveredByEffect: [String: Int64] = [:]
         for movement in movements {
             let id = movement.creditAccountID

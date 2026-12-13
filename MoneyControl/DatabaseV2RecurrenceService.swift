@@ -48,7 +48,32 @@ final class RecurrenceGenerationServiceV2 {
         self.markerScopeKey = markerScopeKey
     }
 
-    func ensureCurrentWindow(now: Date = .now, persist: Bool = true, startingAt: Date? = nil) throws {
+    @discardableResult
+    func refreshAfterInactivity(now: Date = .now) throws -> Bool {
+        do {
+            let generated = try ensureCurrentWindow(now: now, persist: false)
+            let settled = try AutomaticPaymentServiceV2(context: context).settleDueTransactions(now: now, persist: false)
+            if context.hasChanges { try context.save() }
+            return generated || settled > 0
+        } catch {
+            context.rollback()
+            throw error
+        }
+    }
+
+    @discardableResult
+    func ensureCurrentWindow(now: Date = .now, persist: Bool = true, startingAt: Date? = nil) throws -> Bool {
+        do {
+            let changed = try materialize(now: now, startingAt: startingAt)
+            if persist && context.hasChanges { try context.save() }
+            return changed
+        } catch {
+            context.rollback()
+            throw error
+        }
+    }
+
+    private func materialize(now: Date, startingAt: Date?) throws -> Bool {
         let current = V2PeriodKey(date: now, calendar: calendar)
         let upperBound = current.addingMonths(12)
         let marker = try generationMarker()
@@ -67,9 +92,7 @@ final class RecurrenceGenerationServiceV2 {
             firstPeriod = current
         }
 
-        guard firstPeriod.rawValue <= upperBound.rawValue else {
-            return
-        }
+        guard firstPeriod.rawValue <= upperBound.rawValue else { return false }
 
         let recurringTransactions = try context.fetch(
             FetchDescriptor<RecurringTransactionV2>(
@@ -77,9 +100,6 @@ final class RecurrenceGenerationServiceV2 {
             )
         )
 
-        let editedIdentities = Set(try context.fetch(FetchDescriptor<MonthlyTransactionV2>(
-            predicate: #Predicate { $0.isIndividuallyModified && $0.recurringTransactionID != nil }
-        )).map(\.occurrenceIdentity))
         var changedPeriods = Set<Int>()
         var period = startingAt.map { V2PeriodKey(rawValue: min(firstPeriod.rawValue, V2PeriodKey(date: $0, calendar: calendar).rawValue)) } ?? firstPeriod
         while period.rawValue <= upperBound.rawValue {
@@ -87,27 +107,28 @@ final class RecurrenceGenerationServiceV2 {
             _ = try summaryModel(for: period, periodID: monthlyPeriod.id)
 
             let key = period.rawValue
-            var identities = Set(try context.fetch(FetchDescriptor<MonthlyTransactionV2>(
-                predicate: #Predicate { $0.periodKey == key }
-            )).map(\.occurrenceIdentity))
-            let exclusions = Set(try context.fetch(FetchDescriptor<RecurrenceExclusionV2>(
-                predicate: #Predicate { $0.periodKey == key }
-            )).map(\.exclusionIdentity))
-            for recurringTransaction in recurringTransactions where (recurringTransaction.resumePeriodKey ?? key) <= key {
-                let scheduledOccurrences = scheduledDates(
-                    for: recurringTransaction,
-                    period: period
-                )
-
-                for occurrence in scheduledOccurrences {
-                    let occurrenceIdentity = V2OccurrenceIdentity.occurrenceIdentity(
-                        stableIdentity: recurringTransaction.stableIdentity,
-                        occurrenceToken: occurrence.token
-                    )
-
-                    guard !editedIdentities.contains(occurrenceIdentity), !exclusions.contains(occurrenceIdentity),
-                          identities.insert(occurrenceIdentity).inserted else { continue }
-
+            // Look up only the candidate identities, including occurrences moved to another month.
+            var pending: [(series: RecurringTransactionV2, date: Date, identity: String)] = []
+            for series in recurringTransactions where (series.resumePeriodKey ?? key) <= key {
+                for occurrence in scheduledDates(for: series, period: period) {
+                    let identity = V2OccurrenceIdentity.occurrenceIdentity(stableIdentity: series.stableIdentity,
+                                                                         occurrenceToken: occurrence.token)
+                    pending.append((series, occurrence.date, identity))
+                }
+            }
+            if !pending.isEmpty {
+                var identities = Set(try context.fetch(FetchDescriptor<RecurrenceExclusionV2>(
+                    predicate: #Predicate { $0.periodKey == key }
+                )).map(\.exclusionIdentity))
+                for offset in stride(from: 0, to: pending.count, by: 200) {
+                    let ids = pending.dropFirst(offset).prefix(200).map(\.identity)
+                    var query = FetchDescriptor<MonthlyTransactionV2>(predicate: #Predicate { ids.contains($0.occurrenceIdentity) })
+                    query.propertiesToFetch = [\.occurrenceIdentity]
+                    identities.formUnion(try context.fetch(query).map(\.occurrenceIdentity))
+                }
+                for occurrence in pending where identities.insert(occurrence.identity).inserted {
+                    let recurringTransaction = occurrence.series
+                    let occurrenceIdentity = occurrence.identity
                     let transaction = MonthlyTransactionV2(
                         occurrenceIdentity: occurrenceIdentity,
                         periodID: monthlyPeriod.id,
@@ -152,15 +173,12 @@ final class RecurrenceGenerationServiceV2 {
             try summaries.rebuildSummary(periodKey: key, persist: false)
         }
         try MonthlyCashFlowServiceV2(context: context).refresh()
-        marker.lastCompletedPeriodKey = upperBound.rawValue
-        marker.updatedAt = now
-        guard persist else { return }
-        do {
-            try context.save()
-        } catch {
-            context.rollback()
-            throw error
+        let advanced = marker.lastCompletedPeriodKey != upperBound.rawValue
+        if advanced || !changedPeriods.isEmpty {
+            marker.lastCompletedPeriodKey = upperBound.rawValue
+            marker.updatedAt = now
         }
+        return advanced || !changedPeriods.isEmpty
     }
 
     private func generationMarker() throws -> RecurrenceGenerationMarkerV2 {

@@ -273,6 +273,9 @@ final class PlanningServiceV2 {
         guard movement.operationID != operationID, try context.fetchCount(FetchDescriptor<AuditLogEntryV2>(
             predicate: #Predicate { $0.eventIdentity == event })) == 0 else { return }
         guard let plan = try planning(id: movement.planningID),
+              amountMinorUnits != .min,
+              (kind == "account") == ((movement.accountID ?? accountID) != nil),
+              (kind == "saving") == ((movement.savingID ?? savingID) != nil),
               (movement.accountID != nil) == (movement.accountEffectID != nil),
               (movement.savingID != nil) == (movement.savingEffectID != nil),
               movement.accountID == nil || accountID == nil || accountID == movement.accountID,

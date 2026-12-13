@@ -15,9 +15,17 @@ struct MonthlyCashFlowServiceV2 {
         var amounts = changes
         if rescan {
             amounts.removeAll()
-            for movement in try context.fetch(FetchDescriptor<AccountMovementV2>()) {
+            var query = FetchDescriptor<AccountMovementV2>()
+            query.propertiesToFetch = [\.occurredAt, \.amountMinorUnits]
+            func accumulate(_ movement: AccountMovementV2) {
                 let key = V2PeriodKey(date: movement.occurredAt, calendar: .current).rawValue
                 amounts[key, default: 0] += movement.amountMinorUnits
+            }
+            if context.hasChanges {
+                // Include unsaved inserts and deletions in the active financial operation.
+                for movement in try context.fetch(query) { accumulate(movement) }
+            } else {
+                try context.enumerate(query, batchSize: 200) { accumulate($0) }
             }
             if marker == nil { context.insert(RecurrenceGenerationMarkerV2(scopeKey: markerKey)) }
         }

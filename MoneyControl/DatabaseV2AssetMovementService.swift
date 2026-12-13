@@ -282,6 +282,10 @@ final class AssetMovementServiceV2 {
         if kind == .withdrawal && saving.currentBalanceMinorUnits - (existing?.amountMinorUnits ?? 0) < amountMinorUnits {
             throw AssetMovementServiceV2Error.invalidAmount
         }
+        if let incomeAccountID {
+            guard try SpendAccountV2Repository(context: context).account(id: incomeAccountID)?.currencyCode == saving.currencyCode
+            else { throw AssetMovementServiceV2Error.invalidAmount }
+        }
         do {
             if editing {
                 try updateSavingMovement(effectID: effectID, amountMinorUnits: signed, kind: kind.rawValue,
@@ -293,8 +297,6 @@ final class AssetMovementServiceV2 {
             let transactions = MonthlyTransactionServiceV2(context: context)
             let income = try withdrawalIncome(effectID: effectID)
             if let incomeAccountID {
-                guard try SpendAccountV2Repository(context: context).account(id: incomeAccountID)?.currencyCode == saving.currencyCode
-                else { throw AssetMovementServiceV2Error.invalidAmount }
                 let title = note ?? saving.name
                 if let income {
                     try transactions.update(transactionID: income.id, description: title, amountMinorUnits: amountMinorUnits,
