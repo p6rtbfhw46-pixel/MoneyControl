@@ -277,9 +277,14 @@ final class MonthlyTransactionServiceV2 {
             context.delete(movement)
         }
         if !changes.isEmpty { try MonthlyCashFlowServiceV2(context: context).refresh(changes: changes) }
-        try context.fetch(FetchDescriptor<PaymentHistoryEntryV2>(
+        for entry in try context.fetch(FetchDescriptor<PaymentHistoryEntryV2>(
             predicate: #Predicate { $0.transactionID == transactionID }
-        )).forEach(context.delete)
+        )) {
+            if entry.postingRetired == true {
+                try AssetMovementServiceV2(context: context).reverseLinkedEffects(paymentEffectID: entry.effectID)
+            }
+            context.delete(entry)
+        }
         try context.fetch(FetchDescriptor<AuditLogEntryV2>(
             predicate: #Predicate { $0.transactionID == transactionID }
         )).forEach(context.delete)
@@ -295,42 +300,46 @@ final class MonthlyTransactionServiceV2 {
     }
 
     private func reversePosting(effectID: String) throws {
-        guard let movement = try accountMovement(effectID: effectID),
-              let transactionID = movement.transactionID,
-              let transaction = try transaction(id: transactionID),
-              let account = try account(id: movement.accountID) else {
+        let history = try context.fetch(FetchDescriptor<PaymentHistoryEntryV2>(
+            predicate: #Predicate { $0.effectID == effectID }
+        )).first
+        let movement = try accountMovement(effectID: effectID)
+        guard let transactionID = movement?.transactionID ?? history?.transactionID,
+              let transaction = try transaction(id: transactionID) else {
             throw MonthlyTransactionServiceV2Error.paymentNotFound(effectID)
         }
 
-        if movement.amountMinorUnits < 0 {
-            try PlanningServiceV2(context: context).detachPosting(effectID: effectID, saving: false)
+        let amount: Int64
+        if let movement, let account = try account(id: movement.accountID) {
+            if movement.amountMinorUnits < 0 {
+                try PlanningServiceV2(context: context).detachPosting(effectID: effectID, saving: false)
+            }
+            amount = abs(movement.amountMinorUnits)
+            let signed = movement.amountMinorUnits
+            let date = movement.occurredAt
+            account.currentBalanceMinorUnits -= signed
+            account.balanceVersion += 1
+            account.balanceUpdatedAt = .now
+            context.delete(movement)
+            try MonthlyCashFlowServiceV2(context: context).apply(-signed, on: date)
+        } else if movement == nil, let history, history.postingRetired == true {
+            amount = history.amountMinorUnits
+        } else {
+            throw MonthlyTransactionServiceV2Error.paymentNotFound(effectID)
         }
         try AssetMovementServiceV2(context: context).reverseLinkedEffects(paymentEffectID: effectID)
-        let amount = abs(movement.amountMinorUnits)
-        account.currentBalanceMinorUnits -= movement.amountMinorUnits
-        account.balanceVersion += 1
-        account.balanceUpdatedAt = .now
         transaction.paidOrReceivedAmountMinorUnits = max(0, transaction.paidOrReceivedAmountMinorUnits - amount)
         transaction.status = transaction.paidOrReceivedAmountMinorUnits == 0
             ? "projected"
             : (transaction.paidOrReceivedAmountMinorUnits >= transaction.scheduledAmountMinorUnits ? "paid" : "partiallyPaid")
         transaction.updatedAt = .now
 
-        if let history = try context.fetch(FetchDescriptor<PaymentHistoryEntryV2>(
-            predicate: #Predicate { $0.effectID == effectID }
-        )).first {
-            context.delete(history)
-        }
+        if let history { context.delete(history) }
         if let audit = try context.fetch(FetchDescriptor<AuditLogEntryV2>(
             predicate: #Predicate { $0.eventIdentity == "payment::\(effectID)" }
         )).first {
             context.delete(audit)
         }
-        let signed = movement.amountMinorUnits
-        let date = movement.occurredAt
-        context.delete(movement)
-        try MonthlyCashFlowServiceV2(context: context).apply(-signed, on: date)
-
         try rebuildAndSave(periodKey: transaction.periodKey)
     }
 

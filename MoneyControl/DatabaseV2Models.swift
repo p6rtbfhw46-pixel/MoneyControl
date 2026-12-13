@@ -621,6 +621,8 @@ final class PaymentHistoryEntryV2 {
     var paidAt: Date
     var note: String?
     var accountID: UUID?
+    // A deleted account intentionally has no live posting to recreate on restore.
+    var postingRetired: Bool?
     var operationID: String
     var effectID: String
     var createdAt: Date

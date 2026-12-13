@@ -71,7 +71,7 @@ final class SpendWiseV2BackupService {
             record("planningMovement", ["title": $0.title ?? "", "note": $0.note ?? "", "accountID": $0.accountID?.uuidString ?? "", "savingID": $0.savingID?.uuidString ?? "", "accountEffect": $0.accountEffectID ?? "", "savingEffect": $0.savingEffectID ?? "", "effectID": $0.effectID, "operationID": $0.operationID, "planningID": $0.planningID.uuidString, "planningItemID": $0.planningItemID?.uuidString ?? "", "amount": "\($0.amountMinorUnits)", "currency": $0.currencyCode, "date": date($0.occurredAt), "kind": $0.kind])
         }
         records += try context.fetch(FetchDescriptor<PaymentHistoryEntryV2>()).map {
-            record("paymentHistory", ["note": $0.note ?? "", "id": $0.id.uuidString, "transactionID": $0.transactionID.uuidString, "periodKey": "\($0.periodKey)", "amount": "\($0.amountMinorUnits)", "currency": $0.currencyCode, "paidAt": date($0.paidAt), "accountID": $0.accountID?.uuidString ?? "", "operationID": $0.operationID, "effectID": $0.effectID, "createdAt": date($0.createdAt)])
+            record("paymentHistory", ["postingRetired": String($0.postingRetired == true), "note": $0.note ?? "", "id": $0.id.uuidString, "transactionID": $0.transactionID.uuidString, "periodKey": "\($0.periodKey)", "amount": "\($0.amountMinorUnits)", "currency": $0.currencyCode, "paidAt": date($0.paidAt), "accountID": $0.accountID?.uuidString ?? "", "operationID": $0.operationID, "effectID": $0.effectID, "createdAt": date($0.createdAt)])
         }
         records += try context.fetch(FetchDescriptor<RecurrenceExclusionV2>()).map {
             record("recurrenceExclusion", ["identity": $0.exclusionIdentity, "id": $0.id.uuidString, "recurringID": $0.recurringTransactionID?.uuidString ?? "", "transactionID": $0.transactionID?.uuidString ?? "", "periodKey": "\($0.periodKey)", "occurrenceKey": $0.occurrenceKey, "reason": $0.reason ?? "", "status": $0.status, "createdAt": date($0.createdAt), "updatedAt": date($0.updatedAt)])
@@ -174,6 +174,14 @@ final class SpendWiseV2BackupService {
         let byHistory = Dictionary(grouping: history, by: \.transactionID)
         let byTransaction = Dictionary(grouping: movements, by: \.transactionID)
         var historyIDs = Set(history.map(\.id))
+        var seenPayments = Set<String>()
+        for entry in history {
+            guard !entry.effectID.isEmpty, seenPayments.insert(entry.effectID).inserted,
+                  entry.amountMinorUnits > 0 else { throw SpendWiseV2BackupError.invalidFormat }
+            if entry.postingRetired == true, effectIDs.contains(entry.effectID) {
+                throw SpendWiseV2BackupError.invalidFormat
+            }
+        }
         var auditHistoryIDs: [String: UUID] = [:]
         for event in try context.fetch(FetchDescriptor<AuditLogEntryV2>(
             predicate: #Predicate { $0.paymentHistoryID != nil }
@@ -184,7 +192,8 @@ final class SpendWiseV2BackupService {
             let entries = byHistory[row.id] ?? []
             let historyAmount = entries.reduce(Int64.zero) { $0 + $1.amountMinorUnits }
             let sign: Int64 = row.kind == "income" ? 1 : -1
-            let posted = byTransaction[row.id]?.reduce(Int64.zero) { $0 + sign * $1.amountMinorUnits } ?? 0
+            let retired = entries.reduce(Int64.zero) { $0 + ($1.postingRetired == true ? $1.amountMinorUnits : 0) }
+            let posted = retired + (byTransaction[row.id]?.reduce(Int64.zero) { $0 + sign * $1.amountMinorUnits } ?? 0)
             let evidence = max(row.paidOrReceivedAmountMinorUnits, historyAmount, posted)
             let paidFlag = row.status == "paid" || row.status == "received"
             let amount = min(row.scheduledAmountMinorUnits, evidence == 0 && paidFlag ? row.scheduledAmountMinorUnits : evidence)
@@ -223,7 +232,7 @@ final class SpendWiseV2BackupService {
                 if row.accountID == nil { row.accountID = account.id }
                 return account.id
             }
-            for entry in entries where missing > 0 && !effectIDs.contains(entry.effectID) {
+            for entry in entries where entry.postingRetired != true && missing > 0 && !effectIDs.contains(entry.effectID) {
                 let units = min(missing, entry.amountMinorUnits)
                 guard units > 0 else { continue }
                 entry.accountID = try recover(units, effect: entry.effectID, operation: entry.operationID,
@@ -342,6 +351,7 @@ final class SpendWiseV2BackupService {
             context.insert(movement)
         case "paymentHistory":
             let model = PaymentHistoryEntryV2(transactionID: uuid(f, "transactionID"), periodKey: int(f, "periodKey"), amountMinorUnits: int64(f, "amount"), currencyCode: f["currency"] ?? "EUR", paidAt: date(f, "paidAt"), note: emptyNil(f["note"]), accountID: optionalUUID(f, "accountID"), operationID: f["operationID"] ?? "", effectID: f["effectID"] ?? "", now: date(f, "createdAt"))
+            model.postingRetired = bool(f, "postingRetired")
             model.id = uuid(f, "id")
             context.insert(model)
         case "recurrenceExclusion":

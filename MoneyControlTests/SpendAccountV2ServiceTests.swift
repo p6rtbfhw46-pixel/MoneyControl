@@ -217,6 +217,60 @@ struct SpendAccountV2ServiceTests {
     }
 
     @Test
+    func deletedAccountPaymentsStaySettledWithoutDebitingThePrimaryOnRestore() throws {
+        let container = try SpendWiseV2PreviewContainer.makeInMemory()
+        let context = ModelContext(container)
+        let primary = SpendAccountV2(name: "Main", currencyCode: "EUR", minorUnitScale: 2,
+                                     initialBalanceMinorUnits: 20000, isPrimary: true)
+        let secondary = SpendAccountV2(name: "Other", currencyCode: "EUR", minorUnitScale: 2, initialBalanceMinorUnits: 1000)
+        let saving = SavingAccountV2(name: "Trip", currencyCode: "EUR")
+        let date = Date()
+        let key = V2PeriodKey(date: date, calendar: .current)
+        let month = MonthlyPeriodV2(periodKey: key.rawValue, year: key.year, month: key.month)
+        context.insert(month)
+        context.insert(primary)
+        context.insert(secondary)
+        context.insert(saving)
+        context.insert(RecurringTransactionV2(stableIdentity: "future", revisionID: "1", startsAt: date.nextMonthStart,
+            frequency: "monthly", occurrenceDay: 12, descriptionText: "Bill", amountMinorUnits: 400,
+            currencyCode: "EUR", minorUnitScale: 2, kind: "expense", accountID: secondary.id))
+        try context.save()
+        let fallback = primary.id
+        let bill = try MonthlyTransactionServiceV2(context: context).create(occurrenceIdentity: "trip",
+            periodKey: key.rawValue, periodID: month.id, occurrenceKey: "trip", scheduledDate: date,
+            description: "Trip", amountMinorUnits: 3000, currencyCode: "EUR", kind: "expense",
+            linkedSavingID: saving.id, accountID: secondary.id)
+        let payments = PaymentServiceV2(context: context)
+        try payments.recordPayment(transactionID: bill.id, accountID: secondary.id, amountMinorUnits: 1000,
+                                   operationID: "first", effectID: "first")
+        try payments.recordPayment(transactionID: bill.id, accountID: primary.id, amountMinorUnits: 500,
+                                   operationID: "second", effectID: "second")
+        try SpendAccountV2Service(context: context).deleteAccount(id: secondary.id, operationID: "delete")
+        #expect(bill.accountID == fallback)
+        #expect(try context.fetch(FetchDescriptor<RecurringTransactionV2>()).first?.accountID == fallback)
+        let backup = SpendWiseV2BackupService(context: context)
+        for _ in 0..<2 { try backup.importData(backup.exportData()) }
+        let restored = ModelContext(container)
+        let account = try #require(restored.fetch(FetchDescriptor<SpendAccountV2>()).first)
+        let expense = try #require(restored.fetch(FetchDescriptor<MonthlyTransactionV2>()).first)
+        let trip = try #require(restored.fetch(FetchDescriptor<SavingAccountV2>()).first)
+        #expect(account.currentBalanceMinorUnits == 19500)
+        #expect(try restored.fetchCount(FetchDescriptor<AccountMovementV2>()) == 1)
+        #expect(expense.paidOrReceivedAmountMinorUnits == 1500)
+        #expect(trip.currentBalanceMinorUnits == 1500)
+        #expect(try restored.fetch(FetchDescriptor<PaymentHistoryEntryV2>()).allSatisfy { $0.accountID == fallback })
+        let service = MonthlyTransactionServiceV2(context: restored)
+        try service.reversePayment(effectID: "first")
+        #expect(account.currentBalanceMinorUnits == 19500)
+        #expect(trip.currentBalanceMinorUnits == 500)
+        #expect(expense.paidOrReceivedAmountMinorUnits == 500)
+        try service.reversePayment(effectID: "second")
+        #expect(account.currentBalanceMinorUnits == 20000)
+        #expect(trip.currentBalanceMinorUnits == 0)
+        #expect(expense.paidOrReceivedAmountMinorUnits == 0)
+    }
+
+    @Test
     func deletingSecondaryAccountRemovesItsMovementsAndKeepsPrimaryProtected() throws {
         let container = try SpendWiseV2PreviewContainer.makeInMemory()
         let context = ModelContext(container)

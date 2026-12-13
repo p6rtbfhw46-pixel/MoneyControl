@@ -251,3 +251,7 @@ O campo opcional wholeMonthExpense da ocorrência distingue despesas sem dia fix
 ## Restauro de pagamentos e planeamentos — 12 de dezembro de 2026
 
 O restauro recupera entradas de pagamento ausentes a partir do extrato, sem aplicar novamente o débito. As referências de movimentos de planeamento apontam para o identificador efetivo após a reconciliação. A eliminação de um planeamento acumula as reversões dos movimentos da conta, despesas e poupanças no mesmo contexto antes de gravar.
+
+## Pagamentos de contas entretanto eliminadas
+
+PaymentHistoryEntryV2 conserva uma marca opcional postingRetired quando o utilizador elimina uma conta secundária a zero. A referência passa para a conta principal da mesma moeda ou outra elegível. A marca permite distinguir uma parcela cujo movimento foi retirado de propósito de uma parcela cujo movimento está em falta no backup. O valor continua a contar como pago. Ao reverter, a aplicação desfaz o efeito ligado na poupança ou no crédito, sem criar um crédito bancário na conta substituta. Uma entrada sem marca mantém a regra de reconciliação anterior. A marca também segue no backup V2.

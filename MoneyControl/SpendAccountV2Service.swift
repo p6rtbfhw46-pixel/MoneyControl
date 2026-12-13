@@ -207,22 +207,44 @@ final class SpendAccountV2Service {
             throw SpendAccountV2ServiceError.accountHasRelatedTransfers
         }
 
-        try AuditLogServiceV2(context: context).append(
-            eventIdentity: "account-delete::\(operationID)",
-            date: occurredAt,
-            action: "accountDeleted",
-            title: account.name,
-            balanceAfterMinorUnits: account.currentBalanceMinorUnits,
-            accountID: id,
-            operationID: operationID
-        )
-        let descriptor = FetchDescriptor<AccountMovementV2>(predicate: #Predicate { $0.accountID == id })
-        for movement in try context.fetch(descriptor) {
-            context.delete(movement)
+        let remaining = try repository.allAccounts().filter { $0.id != id && $0.currencyCode == account.currencyCode }
+        let fallback = (remaining.first(where: \.isPrimary) ?? remaining.first)?.id
+        do {
+            for row in try context.fetch(FetchDescriptor<MonthlyTransactionV2>(predicate: #Predicate { $0.accountID == id })) {
+                row.accountID = fallback
+            }
+            for row in try context.fetch(FetchDescriptor<RecurringTransactionV2>(predicate: #Predicate { $0.accountID == id })) {
+                row.accountID = fallback
+            }
+            for entry in try context.fetch(FetchDescriptor<PaymentHistoryEntryV2>(predicate: #Predicate { $0.accountID == id })) {
+                entry.accountID = fallback
+                entry.postingRetired = true
+            }
+            for row in try context.fetch(FetchDescriptor<PlanningMovementV2>(predicate: #Predicate { $0.accountID == id })) {
+                row.accountID = nil
+                row.accountEffectID = nil
+                if row.savingEffectID == nil { row.kind = PlanningMovementAffectMode.planningOnly.rawValue }
+            }
+            try AuditLogServiceV2(context: context).append(
+                eventIdentity: "account-delete::\(operationID)",
+                date: occurredAt,
+                action: "accountDeleted",
+                title: account.name,
+                balanceAfterMinorUnits: account.currentBalanceMinorUnits,
+                accountID: id,
+                operationID: operationID
+            )
+            let descriptor = FetchDescriptor<AccountMovementV2>(predicate: #Predicate { $0.accountID == id })
+            for movement in try context.fetch(descriptor) {
+                context.delete(movement)
+            }
+            context.delete(account)
+            try MonthlyCashFlowServiceV2(context: context).refresh(rebuild: true)
+            try context.save()
+        } catch {
+            context.rollback()
+            throw error
         }
-        context.delete(account)
-        try MonthlyCashFlowServiceV2(context: context).refresh(rebuild: true)
-        try context.save()
     }
 }
 

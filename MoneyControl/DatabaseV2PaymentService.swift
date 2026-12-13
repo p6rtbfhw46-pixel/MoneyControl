@@ -54,6 +54,12 @@ final class PaymentServiceV2 {
             return
         }
 
+        var retired = FetchDescriptor<PaymentHistoryEntryV2>(predicate: #Predicate {
+            $0.effectID == effectID && $0.postingRetired == true
+        })
+        retired.fetchLimit = 1
+        if try context.fetch(retired).first != nil { return }
+
         guard let transaction = try monthlyTransaction(id: transactionID) else {
             throw PaymentServiceV2Error.transactionNotFound(transactionID)
         }
