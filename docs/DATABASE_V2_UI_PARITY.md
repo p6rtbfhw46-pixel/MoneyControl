@@ -445,7 +445,7 @@ A lista de Gestão voltou a mostrar o estado vazio, a opção de incluir poupan�
 
 ## Tutoriais e poupanças no iPhone
 
-O commit c9eafe3 contém a entrada Tutoriais depois de Dados e privacidade em SettingsEditor.swift, ações de repetição e uma máscara escura translúcida que destaca o controlo em TutorialSystem.swift. A integração 18bbce4 substituiu a interação por instruções em folhas. A opção atual surge depois de Sobre a SpendWise. Não se confirmou o desenho de setas de orientação no histórico consultado. A main 81acf34 não inclui este sistema. Pesquisa apenas, sem alterações aos tutoriais.
+A referência dos tutoriais é o commit c9eafe3, posterior à interface de 81acf34. A integração 18bbce4 substituiu a interação por folhas de texto. Em 14 de dezembro de 2026, a opção Tutoriais voltou a seguir Dados e privacidade. As quatro secções recuperam os 12 guias, ícones, descrições e o indicador de apresentação. A repetição pelo menu usa os ecrãs V2 da aplicação com a máscara translúcida, o contorno do alvo e o cartão de instruções de TutorialSystem.swift. Cada guia aparece automaticamente na primeira visita aplicável. O primeiro explica os cartões, o seletor de mês, a lista, os filtros e os atalhos. Nenhum passo pede a criação de uma despesa. Ao concluir, surge o convite para configurar recorrências, com exemplos de rendimentos e despesas e acesso direto à área Recorrentes. Os únicos passos que exigem tocar no destaque são a abertura do menu de ações em Recorrentes e das ações rápidas no pagamento. Ver DATABASE_MIGRATION_PROGRESS.md para os testes executados.
 
 Na V2, o teste no iPhone abriu o detalhe da poupança restaurada, verificou o resumo e a evolução e abriu o formulário de movimentos com pré-visualização. A verificação não certifica equivalência visual integral.
 
@@ -504,3 +504,13 @@ O ecrã «Mover dinheiro» recupera da main as duas listas horizontais «De» e 
 Na Conta Corrente, o texto «Apenas no orçamento do mês seguinte» fica visível sem expandir a receita. O detalhe apresenta o mês e o ano do orçamento. Para um mês personalizado diferente do seguinte, o resumo já identifica o destino.
 
 Na Visão Geral, «Maior poupança» e «Maior crédito» abrem o detalhe do maior registo ativo em Gestão. Sem registos, mantêm o destino anterior. Os cartões superiores continuam a abrir as simulações. A lista após cada simulação usa o identificador do registo selecionado e o mesmo detalhe de Gestão. Ao fechar o detalhe no iPhone, a respetiva lista permanece aberta.
+
+### Contas e evolução temporal — 14 de dezembro de 2026
+
+Por pedido do utilizador, Contas deixa de apresentar o botão flutuante de receita. Mantém «Adicionar conta» e «Mover dinheiro». A criação de receitas continua disponível na Conta Corrente. A Análise Mês/Ano prepara automaticamente Saldo, Poupanças e Créditos ao apresentar a secção de evolução temporal. O seletor continua a mostrar uma série de cada vez.
+
+### Disponível no mês e idioma dos tutoriais — 14 de dezembro de 2026
+
+A Conta Corrente mostra «Disponível no mês» no mês atual e nos dois seguintes, incluindo resultados reais de zero. Nos restantes meses, a ausência de previsão oculta o cartão e a linha correspondente na barra lateral. O cartão «Ainda por Pagar» ocupa a largura disponível no iPhone.
+
+Os 12 tutoriais e o convite para Recorrentes acompanham o idioma da app. A introdução explica a duração da previsão. Os ecrãs de boas-vindas, o resumo de Recorrentes e o detalhe mensal passam a ter textos em inglês e português. Os guias destacam os próprios ecrãs da aplicação, com os respetivos cabeçalhos localizados.

@@ -11,13 +11,19 @@ enum SpendWiseTutorialID: String, CaseIterable, Identifiable {
     case manageDebt
     case planFuture
     case firstPayment
+    case monthYear
+    case planningDetail
+    case planningMovement
 }
 
 enum TutorialTargetID: String, Hashable {
     case currentAccountSummary
     case currentAccountCardsVisibility
+    case sidebarAccounts
     case currentAccountAddButton
-    case currentAccountExpenseButton
+    case currentAccountMonth
+    case currentAccountMovements
+    case currentAccountFilters
     case newExpenseName
     case newExpenseAmount
     case newExpenseDate
@@ -94,34 +100,69 @@ enum PlanningTutorialPreferences {
 
 enum SpendWiseTutorials {
     static var firstSteps: [TutorialStep] {
-        let isPortuguese = AppStrings.currentLanguage == .portuguese
+        let pt = AppStrings.currentLanguage == .portuguese
         return [
             TutorialStep(
-                id: "firstSteps.summary",
-                target: .currentAccountSummary,
-                title: isPortuguese ? "O seu ponto de partida" : "Your starting point",
-                message: isPortuguese
-                    ? "Aqui acompanha o saldo disponível e o que ainda está previsto para o mês."
-                    : "Here you can follow your available balance and what is still expected for the month.",
+                id: "firstSteps.summary", target: .currentAccountSummary,
+                title: pt ? "O seu mês num relance" : "Your month at a glance",
+                message: pt
+                    ? "Aqui vê o saldo atual e o que falta pagar. Para este mês e os dois seguintes, também pode ver quanto deverá sobrar. Toque num cartão para ver os detalhes."
+                    : "See your current balance and what you still owe. For this month and the next two, you can also see how much you expect to have left. Tap a card for details.",
                 advanceMode: .nextButton
             ),
             TutorialStep(
-                id: "firstSteps.add",
-                target: .currentAccountAddButton,
-                title: isPortuguese ? "O seu primeiro movimento" : "Your first movement",
-                message: isPortuguese
-                    ? "Toque no botão + para adicionar uma despesa ou receita. O botão + e os filtros podem ficar ocultos enquanto percorre a lista; deslize-a ligeiramente para voltarem a aparecer."
-                    : "Tap the + button to add an expense or income. The + button and filters may hide while you browse the list; scroll it slightly to make them appear again.",
-                advanceMode: .targetTap
+                id: "firstSteps.month", target: .currentAccountMonth,
+                title: pt ? "Escolha o mês" : "Choose a month",
+                message: pt
+                    ? "Use as setas para consultar meses anteriores ou ver as receitas e despesas previstas para os próximos meses."
+                    : "Use the arrows to review past months or see the income and expenses expected in the coming months.",
+                advanceMode: .nextButton
             ),
             TutorialStep(
-                id: "firstSteps.expense",
-                target: .currentAccountExpenseButton,
-                title: isPortuguese ? "Registe uma despesa" : "Record an expense",
-                message: isPortuguese
-                    ? "Escolha Despesa. O formulário abre normalmente para poder registar o movimento."
-                    : "Choose Expense. The usual form will open so you can record the movement.",
-                advanceMode: .targetTap
+                id: "firstSteps.movements", target: .currentAccountMovements,
+                title: pt ? "Os seus movimentos" : "Your transactions",
+                message: pt
+                    ? "Aqui aparecem as receitas e despesas do mês. O estado indica o que já recebeu ou pagou e o que continua pendente."
+                    : "This list shows income and expenses for the month. Each status tells you what you have received or paid and what is still pending.",
+                advanceMode: .nextButton
+            ),
+            TutorialStep(
+                id: "firstSteps.filters", target: .currentAccountFilters,
+                title: pt ? "Encontre o que procura" : "Find a transaction",
+                message: pt
+                    ? "Os filtros permitem ver, por exemplo, só as despesas por pagar ou os movimentos de uma categoria."
+                    : "Use filters to see just unpaid expenses or transactions in a particular category.",
+                advanceMode: .nextButton
+            ),
+            TutorialStep(
+                id: "firstSteps.add", target: .currentAccountAddButton,
+                title: pt ? "Atalhos do dia a dia" : "Everyday shortcuts",
+                message: pt
+                    ? "O botão + reúne as opções para registar movimentos, como uma compra ou uma receita pontual."
+                    : "The + button opens shortcuts for recording transactions such as a purchase or a one-off payment you receive.",
+                advanceMode: .nextButton
+            )
+        ]
+    }
+
+    static var sidebarAccounts: [TutorialStep] {
+        let pt = AppStrings.currentLanguage == .portuguese
+        return [
+            TutorialStep(
+                id: "multipleAccounts.sidebarBalance", target: .currentAccountSummary,
+                title: pt ? "Saldo da conta principal" : "Primary account balance",
+                message: pt
+                    ? "O resumo mostra o saldo da conta principal. Os movimentos do mês podem pertencer a contas diferentes."
+                    : "The summary shows your primary account balance. Transactions for the month can belong to different accounts.",
+                advanceMode: .nextButton
+            ),
+            TutorialStep(
+                id: "multipleAccounts.sidebarAccounts", target: .sidebarAccounts,
+                title: pt ? "Consulte as suas contas" : "View your accounts",
+                message: pt
+                    ? "Abra Contas para consultar os saldos individuais e escolher a conta principal."
+                    : "Open Accounts to see individual balances and choose your primary account.",
+                advanceMode: .nextButton
             )
         ]
     }
@@ -143,8 +184,8 @@ enum SpendWiseTutorials {
                 target: .currentAccountCardsVisibility,
                 title: isPortuguese ? "Escolha o que quer ver" : "Choose what you want to see",
                 message: isPortuguese
-                    ? "Use o ícone do olho para ocultar ou voltar a mostrar os três cartões da Conta Corrente sempre que precisar de mais espaço para a lista."
-                    : "Use the eye icon to hide or show the three Current Account cards whenever you need more room for the list.",
+                    ? "Use o ícone do olho para ocultar ou voltar a mostrar os cartões da Conta Corrente sempre que precisar de mais espaço para a lista."
+                    : "Use the eye icon to hide or show the Current Account cards whenever you need more room for the list.",
                 advanceMode: .nextButton
             )
         ]
@@ -270,10 +311,10 @@ enum SpendWiseTutorials {
             TutorialStep(
                 id: "planningOverview.add",
                 target: .planningAddButton,
-                title: isPortuguese ? "Crie um planeamento" : "Create a planning",
+                title: isPortuguese ? "Crie um planeamento" : "Create a plan",
                 message: isPortuguese
                     ? "Toque no + para preparar um objetivo como uma viagem, casamento, obras ou outro projeto. Um planeamento permite definir um orçamento, dividi-lo por itens e acompanhar o valor previsto e o valor realmente utilizado, sem misturar tudo na Conta Corrente."
-                    : "Tap + to prepare a goal such as a trip, wedding, home renovation or another project. A planning lets you set a budget, divide it into items, and track planned versus actual spending without mixing everything into the Current Account.",
+                    : "Tap + to prepare a goal such as a trip, wedding, home renovation or another project. A plan lets you set a budget, divide it into items, and track planned versus actual spending without mixing everything into the Current Account.",
                 advanceMode: .nextButton
             )
         ]
@@ -288,16 +329,16 @@ enum SpendWiseTutorials {
                 title: isPortuguese ? "Comece com uma estrutura pronta" : "Start with a ready-made structure",
                 message: isPortuguese
                     ? "A SpendWise cria alguns itens sugeridos de acordo com o tipo de planeamento. São apenas um ponto de partida: pode alterar o nome, o ícone e o orçamento de cada item."
-                    : "SpendWise creates suggested items based on the planning type. They are only a starting point: you can change each item's name, icon and budget.",
+                    : "SpendWise creates suggested items based on the type of plan. You can change each item's name, icon and budget.",
                 advanceMode: .nextButton
             ),
             TutorialStep(
                 id: "planningDetail.manageItems",
                 target: .planningItems,
-                title: isPortuguese ? "Adapte o planeamento" : "Adapt the planning",
+                title: isPortuguese ? "Adapte o planeamento" : "Customise your plan",
                 message: isPortuguese
                     ? "Toque num item para abrir as ações de editar e eliminar. Use o + desta área para criar novos itens e arraste-os para ajustar a ordem. A soma dos orçamentos dos itens não pode ultrapassar o orçamento total."
-                    : "Tap an item to reveal the edit and delete actions. Use the + in this area to create new items and drag them to change their order. The combined item budgets cannot exceed the total planning budget.",
+                    : "Tap an item to reveal the edit and delete actions. Use the + in this area to create new items and drag them to change their order. The combined item budgets cannot exceed the plan’s total budget.",
                 advanceMode: .nextButton
             )
         ]
@@ -359,6 +400,7 @@ extension View {
         step: TutorialStep?,
         stepNumber: Int,
         totalSteps: Int,
+        onPresent: @escaping () -> Void,
         onNext: @escaping () -> Void,
         onSkip: @escaping () -> Void
     ) -> some View {
@@ -377,8 +419,10 @@ extension View {
                             targetFrame: targetFrame,
                             containerSize: proxy.size,
                             onNext: onNext,
-                            onSkip: onSkip
+                            onSkip: onSkip,
+                            dimInsets: proxy.safeAreaInsets
                         )
+                        .onAppear(perform: onPresent)
                     }
                 }
             }
@@ -392,6 +436,7 @@ extension View {
         stepNumber: Int,
         totalSteps: Int,
         globalTargetFrame: CGRect,
+        onPresent: @escaping () -> Void,
         onNext: @escaping () -> Void,
         onSkip: @escaping () -> Void
     ) -> some View {
@@ -419,6 +464,7 @@ extension View {
                     )
                     .frame(width: proxy.size.width, height: overlayHeight)
                     .offset(y: -topExtension)
+                    .onAppear(perform: onPresent)
                 }
             }
         }
@@ -434,6 +480,8 @@ private struct TutorialOverlay: View {
     let onNext: () -> Void
     let onSkip: () -> Void
 
+    var dimInsets = EdgeInsets()
+
     @State private var calloutSize: CGSize = .zero
 
     private var highlightedFrame: CGRect {
@@ -444,7 +492,7 @@ private struct TutorialOverlay: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            TutorialDimLayer(hole: highlightedFrame)
+            TutorialDimLayer(hole: highlightedFrame, insets: dimInsets)
                 .fill(Color.black.opacity(0.62), style: FillStyle(eoFill: true))
                 .allowsHitTesting(false)
 
@@ -496,10 +544,13 @@ private struct TutorialCalloutSizePreferenceKey: PreferenceKey {
 
 private struct TutorialDimLayer: Shape {
     let hole: CGRect
+    let insets: EdgeInsets
 
     func path(in rect: CGRect) -> Path {
         var path = Path()
-        path.addRect(rect)
+        // Extend only the shade. Keep the instructions inside the safe area.
+        path.addRect(CGRect(x: rect.minX, y: rect.minY - insets.top, width: rect.width,
+                            height: rect.height + insets.top + insets.bottom))
         path.addRoundedRect(in: hole, cornerSize: CGSize(width: 18, height: 18))
         return path
     }
@@ -614,6 +665,7 @@ private struct TutorialCallout: View {
                     : "Step \(stepNumber) of \(totalSteps)"
             )
                 .font(.caption)
+                .accessibilityIdentifier("tutorial.step")
                 .foregroundStyle(AppPalette.secondaryText)
 
             Text(step.title)
@@ -642,6 +694,7 @@ private struct TutorialCallout: View {
                         .font(.subheadline.bold())
                         .foregroundStyle(AppPalette.primary)
                         .contentShape(Rectangle())
+                        .accessibilityIdentifier("tutorial.next")
                         .onTapGesture(perform: onNext)
                         .accessibilityAddTraits(.isButton)
                 } else {
@@ -664,5 +717,107 @@ private struct TutorialCallout: View {
             }
         }
         .position(x: cardCenterX, y: cardCenterY)
+    }
+}
+
+// A replay is always available, even after the automatic introduction was skipped.
+@MainActor
+@Observable
+final class TutorialSession {
+    let tutorial: SpendWiseTutorialID
+    let steps: [TutorialStep]
+    private(set) var index = 0
+
+    init(_ tutorial: SpendWiseTutorialID) {
+        self.tutorial = tutorial
+        self.steps = tutorial == .multipleAccounts && UIDevice.current.userInterfaceIdiom == .pad
+            ? SpendWiseTutorials.sidebarAccounts : tutorial.steps
+    }
+
+    static func automatic(_ tutorial: SpendWiseTutorialID) -> TutorialSession? {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-DisableAutomaticTutorials") { return nil }
+        #endif
+        let preferences = MoneyControlApp.setupPreferences
+        guard !preferences.bool(forKey: tutorial.completedKey),
+              !preferences.bool(forKey: tutorial.presentedKey) else { return nil }
+        return TutorialSession(tutorial)
+    }
+
+    func presented() {
+        MoneyControlApp.setupPreferences.set(true, forKey: tutorial.presentedKey)
+    }
+
+    var step: TutorialStep? { steps.indices.contains(index) ? steps[index] : nil }
+
+    func tapped(_ target: TutorialTargetID) {
+        guard step?.target == target, step?.advanceMode == .targetTap else { return }
+        advance()
+    }
+
+    func advance() {
+        guard step != nil else { return }
+        index += 1
+        if step == nil { MoneyControlApp.setupPreferences.set(true, forKey: tutorial.completedKey) }
+    }
+
+    func skip() { index = steps.count }
+}
+
+extension EnvironmentValues {
+    @Entry var tutorialSession: TutorialSession? = nil
+}
+
+extension View {
+    func tutorialField(_ target: TutorialTargetID) -> some View {
+        id(target).tutorialTarget(target)
+    }
+
+    @MainActor
+    func guidedTutorial(_ session: TutorialSession?, onFinish: @escaping () -> Void = {}) -> some View {
+        tutorialOverlay(
+            step: session?.step, stepNumber: (session?.index ?? 0) + 1,
+            totalSteps: session?.steps.count ?? 0,
+            onPresent: { session?.presented() },
+            onNext: {
+                guard let session, session.step != nil else { return }
+                session.advance()
+                if session.step == nil { onFinish() }
+            },
+            onSkip: { session?.skip() }
+        )
+    }
+
+    func tutorialForm(_ tutorial: SpendWiseTutorialID, eligible: Bool = true,
+                      activated: TutorialTargetID? = nil) -> some View {
+        modifier(TutorialFormModifier(tutorial: tutorial, eligible: eligible, activated: activated))
+    }
+}
+
+private struct TutorialFormModifier: ViewModifier {
+    @Environment(\.tutorialSession) private var replay
+    @State private var automatic: TutorialSession?
+    let tutorial: SpendWiseTutorialID
+    let eligible: Bool
+    let activated: TutorialTargetID?
+
+    func body(content: Content) -> some View {
+        let session = replay?.tutorial == tutorial ? replay : automatic
+        ScrollViewReader { proxy in
+            content
+                .guidedTutorial(session)
+                .onAppear {
+                    if eligible, session == nil { automatic = TutorialSession.automatic(tutorial) }
+                }
+                .onChange(of: activated) { _, target in
+                    if let target { session?.tapped(target) }
+                }
+                .task(id: session?.step?.target) {
+                    guard let target = session?.step?.target else { return }
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                    proxy.scrollTo(target, anchor: .center)
+                }
+        }
     }
 }

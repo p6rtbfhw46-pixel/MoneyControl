@@ -18,48 +18,6 @@ struct AnalyticsEvolutionUnavailableCard: View {
     }
 }
 
-struct AnalyticsEvolutionLoadingView: View {
-    let isLoading: Bool
-    let tint: Color
-    let onLoad: () -> Void
-
-    var body: some View {
-        VStack(spacing: 12) {
-            if isLoading {
-                ProgressView()
-                    .tint(tint)
-
-                Text(AppStrings.text(.temporalEvolutionLoading))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(AppPalette.mutedText)
-            } else {
-                Image(systemName: "chart.xyaxis.line")
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(tint)
-                    .frame(width: 42, height: 42)
-                    .background(tint.opacity(0.12), in: Circle())
-
-                Button(action: onLoad) {
-                    Text(AppStrings.text(.loadChart))
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(AppPalette.surface)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .background(tint, in: Capsule())
-                }
-                .buttonStyle(.plain)
-
-                Text(AppStrings.text(.temporalEvolutionLoadingNote))
-                    .font(.caption2)
-                    .foregroundStyle(AppPalette.mutedText)
-                    .multilineTextAlignment(.center)
-            }
-        }
-        .frame(maxWidth: .infinity, minHeight: 180)
-        .background(AppPalette.appBackground, in: RoundedRectangle(cornerRadius: 14))
-    }
-}
-
 struct AnalyticsEvolutionSegment: View {
     let kind: LightweightEvolutionKind
     let isSelected: Bool
@@ -85,6 +43,7 @@ struct AnalyticsEvolutionSegment: View {
             )
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("evolution.kind.\(kind.rawValue)")
         .frame(maxWidth: .infinity)
     }
 }

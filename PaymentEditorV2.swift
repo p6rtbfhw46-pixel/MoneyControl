@@ -79,6 +79,7 @@ struct PaymentEditorV2: View {
                     if remainingAmount > 0 {
                         accountSection
                         quickPaymentSection
+                        .tutorialField(.paymentQuickActions)
 
                         paymentCard {
                             MoneyAmountPicker(
@@ -91,6 +92,7 @@ struct PaymentEditorV2: View {
                         }
 
                         .id("amount.entry")
+                        .tutorialField(.paymentAmount)
 
                         paymentCard(title: AppStrings.text(.paymentNote)) {
                             TextField(
@@ -118,6 +120,8 @@ struct PaymentEditorV2: View {
                 }
                 .padding()
             }
+            .tutorialForm(.firstPayment, eligible: !isHistoryOnly,
+                          activated: showingQuickPayment ? .paymentQuickActions : nil)
             .keepAmountActionsVisible()
             .background(AppPalette.appBackground.ignoresSafeArea())
             .navigationTitle(isHistoryOnly ? AppStrings.text(.paymentHistory) : AppStrings.text(.pay))

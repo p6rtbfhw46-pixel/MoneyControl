@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct SettingsV2OnlyView: View {
+    let onTutorial: (SpendWiseTutorialID) -> Void
     @AppStorage(AppPreferences.selectedCurrencyCodeKey) private var selectedCurrencyCode = ""
     @AppStorage(AppColorPalette.storageKey) private var selectedColorPalette = AppColorPalette.original.rawValue
     @AppStorage(AppPreferences.notificationsEnabledKey) private var notificationsEnabled = true
@@ -63,7 +64,7 @@ struct SettingsV2OnlyView: View {
 
                 Section("Ajuda") {
                     NavigationLink {
-                        TutorialsV2View()
+                        TutorialsV2View(onSelect: onTutorial)
                     } label: {
                         Label("Tutoriais", systemImage: "graduationcap")
                     }

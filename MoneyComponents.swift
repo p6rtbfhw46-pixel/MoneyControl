@@ -1830,17 +1830,18 @@ private struct SubscriptionRecurrenceLabel: View {
 
 private struct RecurrenceMonthLabel: View {
     let monthName: String
+    var multiple = false
 
     var body: some View {
         HStack(spacing: 0) {
-            Text("\(AppStrings.text(.month)) ")
+            Text("\(AppStrings.text(multiple ? .months : .month)) ")
             Text(monthName)
                 .fontWeight(.bold)
         }
     }
 }
 
-private extension RecurringTransactionV2 {
+extension RecurringTransactionV2 {
     var recurrence: RecurrenceType? {
         switch frequency {
         case "yearly": .annual
@@ -1848,7 +1849,9 @@ private extension RecurringTransactionV2 {
         default: RecurrenceType(rawValue: frequency)
         }
     }
+}
 
+private extension RecurringTransactionV2 {
     var day: Int { recurrence == .weekly ? occurrenceWeekday ?? 1 : occurrenceDay ?? 0 }
     var recurrenceMonth: Int { startsAt.monthNumber }
     var isWholeMonthExpense: Bool { kind == "expense" && day <= 0 }
@@ -1894,7 +1897,7 @@ struct SettingsTransactionCard: View {
     }
 
     private var compactTitle: String {
-        freeTextTitle ?? transaction.displayName
+        freeTextTitle ?? compactTypeTitle
     }
 
     private var detailTextWithoutFreeText: String {
@@ -1944,7 +1947,7 @@ struct SettingsTransactionCard: View {
                         compactSubtitleView
                     }
 
-                    Spacer()
+                    Spacer(minLength: 0)
 
                     Text(transaction.displayAmount.currencyText)
                         .font(.subheadline.bold())
@@ -2030,37 +2033,34 @@ struct SettingsTransactionCard: View {
         return "\(AppStrings.text(.deleteConfirmation)) - \(type) \(transaction.displayAmount.currencyText)"
     }
 
-    @ViewBuilder
-    private var compactSubtitleView: some View {
-        if let subscriptionRecurrenceData {
-            SubscriptionRecurrenceLabel(
-                day: subscriptionRecurrenceData.day,
-                monthName: subscriptionRecurrenceData.monthName,
-                recurrenceTitle: subscriptionRecurrenceData.recurrenceTitle
-            )
-            .font(.caption)
-            .foregroundStyle(AppPalette.mutedText)
-            .lineLimit(1)
-        } else {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 0) {
-                    Text(settingsDayDescription)
-                        .fontWeight(transaction.isWholeMonthExpense ? .bold : .regular)
-                    Text(" - \(compactRecurrenceTitle)")
-                    if isExpense || freeTextTitle != nil {
-                        Text(" - \(transaction.displayName)")
-                    }
-                }
-                .lineLimit(1)
-
-                if let recurrenceMonthName {
-                    RecurrenceMonthLabel(monthName: recurrenceMonthName)
-                        .lineLimit(1)
-                }
-            }
-            .font(.caption)
-            .foregroundStyle(AppPalette.mutedText)
+    private var compactTypeTitle: String {
+        guard isExpense else { return transaction.displayName }
+        guard let type = transaction.expenseName?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !type.isEmpty else {
+            return transaction.isSubscriptionPlan ? AppStrings.text(.subscriptionsThisMonth) : transaction.displayName
         }
+        guard let category else { return type }
+        return AppStrings.expenseTypeTitle(type, category: category)
+    }
+
+    private var compactSubtitleView: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            let day = Text(settingsDayDescription).bold()
+            let type = isExpense || freeTextTitle != nil ? " - \(compactTypeTitle)" : ""
+            Text("\(day) - \(compactRecurrenceTitle)\(type)")
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if isExpense, let recurrence = transaction.recurrence, recurrence.intervalInMonths > 1 {
+                let months = stride(from: 0, to: 12, by: recurrence.intervalInMonths).map { offset in
+                    Date.monthName(forMonthNumber: (transaction.recurrenceMonth - 1 + offset) % 12 + 1)
+                }
+                RecurrenceMonthLabel(monthName: months.joined(separator: " · "), multiple: months.count > 1)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .font(.caption)
+        .foregroundStyle(AppPalette.mutedText)
     }
 
     private var compactRecurrenceTitle: String {
@@ -2080,46 +2080,6 @@ struct SettingsTransactionCard: View {
         }
 
         return transaction.recurringDayDescription
-    }
-
-    private var subscriptionRecurrenceData: (day: Int, monthName: String?, recurrenceTitle: String?)? {
-        guard isSubscriptionExpense else { return nil }
-        guard !transaction.isWholeMonthExpense else { return nil }
-        return subscriptionRecurrenceData(day: transaction.day, month: transaction.startsAt.monthStart)
-    }
-
-    private var isSubscriptionExpense: Bool {
-        isExpense && normalized("\(transaction.displayName) \(transaction.descriptionText)").contains("subscr")
-    }
-
-    private func subscriptionRecurrenceData(day: Int, month: Date) -> (day: Int, monthName: String?, recurrenceTitle: String?) {
-        switch transaction.recurrence {
-        case .weekly, .monthly:
-            return (day, nil, transaction.recurrence?.title)
-        case .quarterly, .semiannual, .annual:
-            return (day, Date.monthName(forMonthNumber: month.monthNumber), transaction.recurrence?.title)
-        case .yearlyMonth:
-            return (day, Date.monthName(forMonthNumber: transaction.recurrenceMonth), AppStrings.text(.annualRecurrence))
-        case nil:
-            return (day, nil, nil)
-        }
-    }
-
-    private func normalized(_ value: String) -> String {
-        value.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current).lowercased()
-    }
-
-    private var recurrenceMonthName: String? {
-        guard isExpense else { return nil }
-
-        switch transaction.recurrence {
-        case .weekly, .monthly, nil:
-            return nil
-        case .quarterly, .semiannual, .annual:
-            return transaction.startsAt.monthStart.monthTitle
-        case .yearlyMonth:
-            return Date.monthName(forMonthNumber: transaction.recurrenceMonth)
-        }
     }
 
     private var expandedDetailText: String {

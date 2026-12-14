@@ -98,12 +98,11 @@ struct AccountBalanceSummaryTile: View {
 
 struct CurrentAccountMonthRemainingCard: View {
     let usesSidebarNavigation: Bool
-    let calculation: MonthRemainingCalculation?
-    let isLoading: Bool
+    let calculation: MonthRemainingCalculation
     let onTap: (MonthRemainingCalculation) -> Void
 
     var body: some View {
-        let value = calculation?.result ?? 0
+        let value = calculation.result
         SummaryTile(
             title: value < 0
                 ? AppStrings.text(.monthBudgetExceeded)
@@ -113,14 +112,9 @@ struct CurrentAccountMonthRemainingCard: View {
             iconImageName: "PodeGastarIcon",
             boldHelpNote: AppStrings.text(.monthRemainingHelpNote),
             isCompact: !usesSidebarNavigation,
-            isLoading: isLoading,
             titleLineLimit: 1,
             fixedHeight: usesSidebarNavigation ? nil : 82,
-            onTap: {
-                if let calculation {
-                    onTap(calculation)
-                }
-            }
+            onTap: { onTap(calculation) }
         )
     }
 }

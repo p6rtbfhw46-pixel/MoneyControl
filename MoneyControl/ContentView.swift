@@ -245,6 +245,7 @@ private struct PhoneCurrentAccountActionsOverlay: View {
                             showsQuickActions.toggle()
                         }
                     }
+                    .tutorialTarget(.currentAccountAddButton)
 
                     bottomActionButton(
                         systemImage: "line.3.horizontal.decrease",
@@ -254,10 +255,10 @@ private struct PhoneCurrentAccountActionsOverlay: View {
                         showsQuickActions = false
                         onFilters()
                     }
-
+                    .tutorialTarget(.currentAccountFilters)
                 }
                 .padding(.trailing, 18)
-                .padding(.bottom, 44)
+                .padding(.bottom, 60)
                 .offset(y: scrollState.isHidden ? 180 : 0)
                 .opacity(scrollState.isHidden ? 0 : 1)
                 .allowsHitTesting(!scrollState.isHidden)
@@ -332,27 +333,19 @@ private struct PhoneCurrentAccountActionsOverlay: View {
     }
 
     private func planningButton(_ planning: ManagementV2PlanningRow) -> some View {
-        Button {
+        bottomActionButton(
+            systemImage: planning.type.iconName,
+            color: planning.type.color,
+            accessibilityLabel: planning.name
+        ) {
             showsQuickActions = false
             onPlanning(planning)
-        } label: {
-            Image(systemName: planning.type.iconName)
-                .font(.title3.weight(.bold))
-                .foregroundStyle(planning.type.color)
-                .frame(width: 58, height: 58)
-                .background(AppPalette.surface.opacity(0.96), in: Circle())
-                .overlay {
-                    Circle()
-                        .stroke(planning.type.color.opacity(0.35), lineWidth: 1)
-                }
-                .shadow(color: AppPalette.background.opacity(0.18), radius: 12, y: 7)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(planning.name)
     }
 
     private func bottomActionButton(
         systemImage: String,
+        color: Color = AppPalette.background,
         badge: String? = nil,
         accessibilityLabel: String,
         action: @escaping () -> Void
@@ -361,7 +354,7 @@ private struct PhoneCurrentAccountActionsOverlay: View {
             ZStack(alignment: .topTrailing) {
                 Image(systemName: systemImage)
                     .font(.title3.weight(.semibold))
-                    .foregroundStyle(AppPalette.background.opacity(0.82))
+                    .foregroundStyle(color.opacity(0.82))
                     .frame(width: 58, height: 58)
                     .background {
                         Circle()
@@ -568,7 +561,6 @@ struct ContentView: View {
     @State private var analyticsExpenseDetailRequest: AnalyticsExpenseDetailRequest?
     @State private var lightweightEvolutionTable: LightweightEvolutionTable = .empty
     @State private var chartRevision: Int?
-    @State private var isLightweightEvolutionLoading = false
     @State private var expandedLightweightEvolutionMarkerID: Date?
     @State private var selectedAdviceIndex = 0
     @State private var showsSavingsPotentialDetails = false
@@ -587,12 +579,17 @@ struct ContentView: View {
     @State private var calendarDayRequest: CalendarDayRequest?
     @State private var calendarDayExpandedTransactionID: UUID?
     @State private var showsSettings = false
+    @State private var requestedTutorial: SpendWiseTutorialID?
+    @State private var mainTutorial: TutorialSession?
+    @State private var showsRecurringInvitation = false
+    @State private var editorTutorial: TutorialSession?
+    @State private var tutorialSheet: SpendWiseTutorialID?
     @State private var settingsInitialTab: SettingsTab = .budget
     @State private var showsQuickActions = false
     @State private var showsRecurringQuickActions = false
     @State private var showsReceiptScanner = false
     @State private var showsFilters = false
-    @State private var showsUnpaidExpensesBreakdown = false
+    @State private var unpaidBreakdown: UnpaidExpensesBreakdownRequest?
     @State private var monthRemainingBreakdownRequest: MonthRemainingBreakdownRequest?
     @State private var paymentFilter: CurrentAccountPaymentFilter = .all
     @State private var incomeFilter: CurrentAccountIncomeFilter = .all
@@ -869,12 +866,6 @@ struct ContentView: View {
         calculator.monthSummary(in: month).unpaidExpenses
     }
 
-    @State private var unpaidExpenseLines: [UnpaidExpenseLine] = []
-
-    private var unpaidExpenseLinesTotal: Double {
-        unpaidExpenseLines.reduce(0) { $0 + $1.remainingAmount }
-    }
-
     private func openUnpaidExpensesBreakdown() {
         do {
             let repository = CurrentAccountV2Repository(context: modelContext)
@@ -894,7 +885,7 @@ struct ContentView: View {
                     let day = Calendar.current.component(.day, from: row.scheduledDate)
                     let weekly = row.recurrenceFrequency == "weekly"
                     let title = row.descriptionText.trimmingCharacters(in: .whitespacesAndNewlines)
-                    var parts = ["Dia \(day)"]
+                    var parts = [row.isFlexible ? AppStrings.text(.flexible) : "\(AppStrings.text(.day)) \(day)"]
                     if weekly { parts.append(AppStrings.text(.weeklyRecurrence)) }
                     if !name.isEmpty && name != title { parts.append(name) }
                     func amount(_ units: Int64) -> Double {
@@ -907,8 +898,11 @@ struct ContentView: View {
                 offset += page.transactions.count
                 if page.transactions.isEmpty || offset >= page.matchingTransactionCount { break }
             }
-            unpaidExpenseLines = lines.sorted { $0.day == $1.day ? $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending : $0.day < $1.day }
-            showsUnpaidExpensesBreakdown = true
+            lines.sort {
+                if $0.day != $1.day { return $0.day < $1.day }
+                return $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
+            }
+            unpaidBreakdown = UnpaidExpensesBreakdownRequest(lines: lines)
         } catch {
             saveNoticeCenter.show(.failure(error.localizedDescription))
         }
@@ -1352,6 +1346,7 @@ struct ContentView: View {
     @ViewBuilder
     private var navigationContent: some View {
         let _ = selectedColorPalette
+        let session = editorTutorial
 
         Group {
             if usesSidebarNavigation {
@@ -1361,11 +1356,28 @@ struct ContentView: View {
             }
         }
         .accessibilityIdentifier("app.main")
-        .sheet(item: $v2TransactionEditorRequest) { request in
-            TransactionEditorV2(request: request, onSaved: showSaveToast)
+        .guidedTutorial(mainTutorial) {
+            if mainTutorial?.tutorial == .firstSteps { showsRecurringInvitation = true }
+            mainTutorial = nil
         }
-        .sheet(item: $v2PaymentEditorRequest) { request in
+        .overlay {
+            if showsRecurringInvitation {
+                RecurringSetupInvitation {
+                    showsRecurringInvitation = false
+                    editorTutorial = TutorialSession(.automateMonth)
+                    tutorialSheet = .automateMonth
+                } onLater: {
+                    showsRecurringInvitation = false
+                }
+            }
+        }
+        .sheet(item: $v2TransactionEditorRequest, onDismiss: { editorTutorial = nil }) { request in
+            TransactionEditorV2(request: request, onSaved: showSaveToast)
+                .environment(\.tutorialSession, session)
+        }
+        .sheet(item: $v2PaymentEditorRequest, onDismiss: { editorTutorial = nil }) { request in
             PaymentEditorV2(request: request, onSaved: showSaveToast)
+                .environment(\.tutorialSession, session)
         }
         .sheet(item: $v2CalendarDetailRow) { row in
             CurrentAccountV2CalendarDetailView(
@@ -1388,8 +1400,15 @@ struct ContentView: View {
         .sheet(item: $currentAccountCreditMovementRequest) { request in
             CurrentAccountCreditMovementEditor(request: request)
         }
-        .sheet(isPresented: $showsSettings) {
-            SettingsEditor()
+        .sheet(isPresented: $showsSettings, onDismiss: replayRequestedTutorial) {
+            SettingsEditor(onTutorial: { requestedTutorial = $0 })
+        }
+        .sheet(item: $tutorialSheet, onDismiss: {
+            editorTutorial = nil
+            reloadV2Presentation()
+        }) { tutorial in
+            TutorialDestination(tutorial: tutorial)
+                .environment(\.tutorialSession, session)
         }
         .sheet(isPresented: $showsFilters) {
             CurrentAccountFilterView(
@@ -1404,12 +1423,8 @@ struct ContentView: View {
                 onClear: clearCurrentAccountFilters
             )
         }
-        .sheet(isPresented: $showsUnpaidExpensesBreakdown) {
-            UnpaidExpensesBreakdownSheet(
-                month: selectedMonth,
-                lines: unpaidExpenseLines,
-                total: unpaidExpenseLinesTotal
-            )
+        .sheet(item: $unpaidBreakdown) { request in
+            UnpaidExpensesBreakdownSheet(lines: request.lines, total: request.total)
         }
         .sheet(item: $monthRemainingBreakdownRequest) { request in
             MonthRemainingBreakdownSheet(
@@ -1454,6 +1469,15 @@ struct ContentView: View {
         }
         .task {
             await handleStartupMaintenance()
+            await waitUntilOverdueNoticeIsDismissed()
+            guard !Task.isCancelled else { return }
+            startAccountTutorialIfNeeded()
+        }
+        .onChange(of: selectedTab) { _, tab in
+            if tab == .currentAccount { startAccountTutorialIfNeeded() }
+        }
+        .onChange(of: hasMultipleSpendAccounts) { _, multiple in
+            if multiple { startAccountTutorialIfNeeded() }
         }
         .task(id: currentAccountV2ReloadSignature) {
             reloadCurrentAccountV2()
@@ -1474,9 +1498,6 @@ struct ContentView: View {
             managementSavingsV2ViewModel = savings
             managementPlanningV2ViewModel = planning
             managementRecurringV2ViewModel = recurring
-        }
-        .onChange(of: analyticsV2ViewModel?.revision) {
-            lightweightEvolutionTable = .empty
         }
         .task {
             await monitorCalendarDayChanges()
@@ -1832,6 +1853,7 @@ struct ContentView: View {
 
             Section {
                 sidebarSummaryTiles
+                    .tutorialTarget(.currentAccountSummary)
                     .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 8, trailing: 12))
                     .listRowBackground(Color.clear)
             }
@@ -1846,6 +1868,7 @@ struct ContentView: View {
 
             Section {
                 managementSidebarMenuButton(for: .accounts)
+                    .tutorialTarget(.sidebarAccounts)
                 managementSidebarMenuButton(for: .recurringExpenses)
                 managementSidebarMenuButton(for: .recurringIncome)
             } header: {
@@ -2018,6 +2041,7 @@ struct ContentView: View {
             currentAccountHero
             if !usesSidebarNavigation {
                 summaryBar
+                    .tutorialTarget(.currentAccountSummary)
             }
             monthHeader
             Spacer(minLength: 24)
@@ -2035,9 +2059,11 @@ struct ContentView: View {
 
             if !usesSidebarNavigation {
                 summaryBar
+                    .tutorialTarget(.currentAccountSummary)
             }
 
             monthHeader
+                .tutorialTarget(.currentAccountMonth)
 
             CurrentAccountV2ListView(
                 presentation: presentation,
@@ -2053,6 +2079,7 @@ struct ContentView: View {
                     currentAccountScrollState.isHidden = isScrollingDown
                 }
             )
+            .tutorialTarget(.currentAccountMovements)
             .id(currentAccountV2ReloadSignature)
             .transition(monthPageTransition)
             .animation(.snappy, value: selectedMonthOffset)
@@ -2076,6 +2103,7 @@ struct ContentView: View {
 
             if !usesSidebarNavigation {
                 summaryBar
+                    .tutorialTarget(.currentAccountSummary)
             }
 
             monthHeader
@@ -2194,6 +2222,7 @@ struct ContentView: View {
                     ? (AppStrings.currentLanguage == .portuguese ? "Ocultar cartões da conta corrente" : "Hide current account cards")
                     : (AppStrings.currentLanguage == .portuguese ? "Mostrar cartões da conta corrente" : "Show current account cards")
             )
+            .tutorialTarget(.currentAccountCardsVisibility)
             .padding(.top, usesSidebarNavigation ? 20 : 16)
             .padding(.trailing, usesSidebarNavigation ? 28 : 24)
         }
@@ -2313,8 +2342,10 @@ struct ContentView: View {
             analyticsOverviewContent
         case .monthYear:
             analyticsMonthYearCard
+                .onAppear { startAnalysisTutorialIfNeeded(.monthYear) }
         case .summaries:
             analyticsSummariesContent
+                .onAppear { startAnalysisTutorialIfNeeded(.financialInsights) }
         case .savingsCredits:
             analyticsSavingsCreditsContent
         case .history:
@@ -2366,6 +2397,9 @@ struct ContentView: View {
             }
 
             lightweightEvolutionSection
+                .task(id: analyticsV2ViewModel?.revision) {
+                    await refreshEvolutionIfNeeded()
+                }
         }
     }
 
@@ -2399,9 +2433,9 @@ struct ContentView: View {
     }
 
     private var lightweightEvolutionSection: some View {
-        let points = sanitizedLightweightEvolutionPoints(
-            lightweightEvolutionTable.points(for: selectedLightweightEvolutionKind)
-        )
+        let isLoading = chartRevision != analyticsV2ViewModel?.revision
+        let table = isLoading ? LightweightEvolutionTable.empty : lightweightEvolutionTable
+        let points = table.points(for: selectedLightweightEvolutionKind)
         let currentValue = currentLightweightEvolutionValue(
             for: selectedLightweightEvolutionKind
         )
@@ -2409,18 +2443,11 @@ struct ContentView: View {
         let monthEndValue = points.last(where: {
             Calendar.current.isDate($0.month, equalTo: Date(), toGranularity: .month)
         })?.value ?? currentValue
-        let savingsPoints = sanitizedLightweightEvolutionPoints(
-            lightweightEvolutionTable.points(for: .savings)
-        )
-        let creditPoints = sanitizedLightweightEvolutionPoints(
-            lightweightEvolutionTable.points(for: .credits)
-        )
-
         return AnalyticsEvolutionSection(
             selectedKind: $selectedLightweightEvolutionKind,
             expandedMarkerID: $expandedLightweightEvolutionMarkerID,
             points: points,
-            isLoading: isLightweightEvolutionLoading,
+            isLoading: isLoading,
             currentValue: displayedLightweightEvolutionValue(
                 currentValue,
                 for: selectedLightweightEvolutionKind
@@ -2433,17 +2460,16 @@ struct ContentView: View {
                 monthEndValue,
                 for: selectedLightweightEvolutionKind
             ),
-            savingsPoints: savingsPoints,
+            savingsPoints: table.savings,
             savingsValue: displayedLightweightEvolutionValue(
                 currentLightweightEvolutionValue(for: .savings),
                 for: .savings
             ),
-            creditPoints: creditPoints,
+            creditPoints: table.credits,
             creditValue: displayedLightweightEvolutionValue(
                 currentLightweightEvolutionValue(for: .credits),
                 for: .credits
-            ),
-            onLoad: scheduleLightweightEvolutionTableRefreshIfNeeded
+            )
         )
     }
 
@@ -2549,6 +2575,7 @@ struct ContentView: View {
     @ViewBuilder
     private var analyticsSummariesContent: some View {
         savingsPotentialCard
+            .tutorialTarget(.analyticsInsightsPotential)
         AnalyticsAdviceCarousel(selectedIndex: $selectedAdviceIndex)
         analyticsListsCard
     }
@@ -2930,29 +2957,18 @@ struct ContentView: View {
         return "Património atual: \(analyticsNetWorthTotal.currencyText)\nPatrimónio do mês anterior: \(previousTotal.currencyText)\nDiferença: \(difference.currencyText)\nPercentagem: \(difference.currencyText) ÷ \(abs(previousTotal).currencyText) = \(percentageText(abs(ratio), total: 1))"
     }
 
-    private func scheduleLightweightEvolutionTableRefreshIfNeeded() {
-        guard !isLightweightEvolutionLoading else { return }
-        guard let revision = analyticsV2ViewModel?.revision else { return }
-        if chartRevision != revision {
-            lightweightEvolutionTable = .empty
-            chartRevision = revision
-        }
-
-        let kind = selectedLightweightEvolutionKind
-        guard lightweightEvolutionTable.points(for: kind).isEmpty else { return }
-
-        isLightweightEvolutionLoading = true
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 80_000_000)
+    private func refreshEvolutionIfNeeded() async {
+        guard let revision = analyticsV2ViewModel?.revision, revision != chartRevision else { return }
+        var table = LightweightEvolutionTable.empty
+        for kind in LightweightEvolutionKind.allCases {
+            await Task.yield()
+            guard !Task.isCancelled, analyticsV2ViewModel?.revision == revision else { return }
             let points = await buildLightweightEvolutionPoints(for: kind)
-            isLightweightEvolutionLoading = false
-            if analyticsV2ViewModel?.revision == revision {
-                lightweightEvolutionTable = lightweightEvolutionTable.replacing(points, for: kind)
-            }
-            if selectedLightweightEvolutionKind != kind || analyticsV2ViewModel?.revision != revision {
-                scheduleLightweightEvolutionTableRefreshIfNeeded()
-            }
+            table = table.replacing(sanitizedLightweightEvolutionPoints(points), for: kind)
         }
+        guard !Task.isCancelled, analyticsV2ViewModel?.revision == revision else { return }
+        lightweightEvolutionTable = table
+        chartRevision = revision
     }
 
     private func buildLightweightEvolutionPoints(for kind: LightweightEvolutionKind) async -> [LightweightEvolutionPoint] {
@@ -3174,6 +3190,70 @@ struct ContentView: View {
     private func percentageText(_ amount: Double, total: Double) -> String {
         guard total > 0 else { return "0%" }
         return (amount / total).formatted(.percent.precision(.fractionLength(0)))
+    }
+
+    private func startAccountTutorialIfNeeded() {
+        guard didFinishStartupMaintenance, overdueExpenseNotice == nil, !showsSettings,
+              mainTutorial?.step == nil, !showsRecurringInvitation, tutorialSheet == nil,
+              selectedTab == .currentAccount, selectedCurrentAccountSidebarTab == .monthlyList,
+              usesSidebarNavigation || showsCurrentAccountBalanceCard else { return }
+        if let first = TutorialSession.automatic(.firstSteps) {
+            currentAccountScrollState.isHidden = false
+            mainTutorial = first
+        } else if hasMultipleSpendAccounts {
+            mainTutorial = TutorialSession.automatic(.multipleAccounts)
+        }
+    }
+
+    private func startAnalysisTutorialIfNeeded(_ tutorial: SpendWiseTutorialID) {
+        guard selectedTab == .credits, mainTutorial?.step == nil else { return }
+        mainTutorial = TutorialSession.automatic(tutorial)
+    }
+
+    private func replayRequestedTutorial() {
+        guard let tutorial = requestedTutorial else { return }
+        requestedTutorial = nil
+        let session = TutorialSession(tutorial)
+        switch tutorial {
+        case .firstSteps, .multipleAccounts:
+            selectedPhoneTab = .currentAccount
+            selectedCurrentAccountSidebarTab = .monthlyList
+            selectMainTab(.currentAccount)
+            currentAccountScrollState.isHidden = false
+            showsQuickActions = false
+            if !usesSidebarNavigation && !showsCurrentAccountBalanceCard {
+                let pt = AppStrings.currentLanguage == .portuguese
+                expenseNotice = ExpenseNotice(
+                    title: pt ? "Cartão de saldo oculto" : "Balance card hidden",
+                    message: pt ? "Use o ícone do olho na Conta Corrente para mostrar o saldo antes de abrir o tutorial."
+                                : "Use the eye icon in Current Account to show your balance before opening this guide.")
+                return
+            }
+            mainTutorial = session
+        case .monthYear, .financialInsights:
+            openAnalyticsTab(tutorial == .monthYear ? .monthYear : .summaries)
+            mainTutorial = session
+        case .newExpense:
+            editorTutorial = session
+            openV2NewTransaction(mode: .expense, date: selectedMonth)
+        case .firstPayment:
+            guard let row = currentAccountV2ViewModel?.snapshot?.transactions.first(where: {
+                $0.kind == "expense" && !$0.isCancelled && !$0.isExcluded &&
+                $0.scheduledAmountMinorUnits > $0.paidOrReceivedAmountMinorUnits
+            }) else {
+                let pt = AppStrings.currentLanguage == .portuguese
+                expenseNotice = ExpenseNotice(
+                    title: pt ? "Sem despesas por pagar" : "No unpaid expenses",
+                    message: pt ? "Selecione um mês com uma despesa por pagar e volte a abrir o tutorial."
+                                : "Select a month with an unpaid expense and reopen the tutorial.")
+                return
+            }
+            openV2PaymentEditor(row.id)
+            if v2PaymentEditorRequest != nil { editorTutorial = session }
+        default:
+            editorTutorial = session
+            tutorialSheet = tutorial
+        }
     }
 
     private var settingsToolbarButton: some View {
@@ -4229,10 +4309,15 @@ private struct UnpaidExpenseLine: Identifiable {
     let isWeekly: Bool
 }
 
+private struct UnpaidExpensesBreakdownRequest: Identifiable {
+    let id = UUID()
+    let lines: [UnpaidExpenseLine]
+    var total: Double { lines.reduce(0) { $0 + $1.remainingAmount } }
+}
+
 private struct UnpaidExpensesBreakdownSheet: View {
     @Environment(\.dismiss) private var dismiss
 
-    let month: Date
     let lines: [UnpaidExpenseLine]
     let total: Double
 
@@ -4241,7 +4326,7 @@ private struct UnpaidExpensesBreakdownSheet: View {
             Group {
                 if lines.isEmpty {
                     ContentUnavailableView(
-                        "Sem despesas por pagar",
+                        AppStrings.currentLanguage == .portuguese ? "Sem despesas por pagar" : "No unpaid expenses",
                         systemImage: "checkmark.circle",
                         description: Text(AppStrings.text(.noBreakdownRecords))
                     )

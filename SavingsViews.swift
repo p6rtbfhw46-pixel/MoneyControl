@@ -296,6 +296,7 @@ struct SavingEditor: View {
             Form {
                 Section {
                     savingPurposePicker
+                    .tutorialField(.newSavingPurpose)
 
                     if selectedPurpose == .other {
                         TextField(SavingsStrings.text(.savingName), text: $name)
@@ -320,8 +321,10 @@ struct SavingEditor: View {
                 Section {
                     if !isEditing {
                         MoneyAmountPicker(title: SavingsStrings.text(.currentSaved), amount: $currentSaved, maximumAmount: 1_000_000, onConfirm: save)
+                        .tutorialField(.newSavingBalance)
                     }
                     targetDisclosure
+                    .tutorialField(.newSavingTarget)
                 }
                 .listRowBackground(AppPalette.surface)
 
@@ -342,6 +345,7 @@ struct SavingEditor: View {
             }
             .scrollContentBackground(.hidden)
             .background(AppPalette.appBackground)
+            .tutorialForm(.growSavings, eligible: !isEditing)
             .navigationTitle(isEditing ? SavingsStrings.text(.editSaving) : SavingsStrings.text(.newSaving))
             .toolbarBackground(AppPalette.appBackground, for: .navigationBar)
             .toolbarColorScheme(.light, for: .navigationBar)

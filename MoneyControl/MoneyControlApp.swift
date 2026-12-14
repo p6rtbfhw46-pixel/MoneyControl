@@ -28,8 +28,8 @@ struct MoneyControlApp: App {
 #endif
 
     // Launch arguments override writes to UserDefaults. Give the first-run UI
-    // test a writable, isolated preferences domain for the two setup flags.
-    private static let setupPreferences: UserDefaults = {
+    // test a writable, isolated preferences domain for setup and tutorial flags.
+    static let setupPreferences: UserDefaults = {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-SpendWiseIsolatedStore"),
            let key = ProcessInfo.processInfo.environment["SPENDWISE_SETUP_SUITE"],

@@ -144,6 +144,21 @@ struct CurrentAccountV2ViewModelTests {
     }
 
     @Test
+    func spendingCardKeepsRealZeroOnlyWithinForecastWindow() throws {
+        let container = try SpendWiseV2PreviewContainer.makeInMemory()
+        let repository = CurrentAccountV2Repository(context: ModelContext(container))
+        let now = try #require(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 14)))
+        for key in [202611, 202612, 202701, 202702, 202703, 202912] {
+            let calculation = try repository.remainingCalculation(for: repository.load(periodKey: key), now: now)
+            if (202612...202702).contains(key) {
+                #expect(calculation?.result == 0)
+            } else {
+                #expect(calculation == nil)
+            }
+        }
+    }
+
+    @Test
     func spendingCardSeparatesReceivedIncomeReservedForNextMonth() throws {
         let container = try SpendWiseV2PreviewContainer.makeInMemory()
         let context = ModelContext(container)

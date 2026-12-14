@@ -1852,3 +1852,57 @@ A main transferia as referências das despesas para a conta principal. Na V2, o 
 ## Transferências e orçamento da receita — 13 de dezembro de 2026
 
 A transferência valida o saldo em unidades mínimas após verificar a repetição da operação. A gravação inclui dois efeitos bancários e um evento de auditoria. O extrato de cada conta identifica a outra conta e a direção, incluindo movimentos V2 anteriores com o tipo transfer. O histórico de Análises continua a contar uma transferência apenas uma vez. O mês de orçamento, que já era lido no repositório, passa para a linha apresentada na Conta Corrente.
+
+## Subscrições nos Insights e cartões das Recorrentes — 13 de dezembro de 2026
+
+Os Insights usam a data, a periodicidade e o dia no idioma da aplicação. Os cartões das Recorrentes partilham a apresentação do dia em negrito e mostram o tipo de despesa, incluindo nas subscrições. O subtítulo pode ocupar duas linhas para acomodar tipos mais longos. Alteração apenas de apresentação, sem alterações de persistência.
+
+Compilação e três testes de interface aprovados com xcodebuild no iPhone 17 Pro, iOS 26.5, com dados fictícios isolados. Passaram testCreditUsageAndUnpaidSubscriptionsInAnalytics e testAnnualExpenseChangesMonthAndReopensFlexible. Após repor a barra de navegação com um gesto no teste, passou também testPortugueseSubscriptionAndRecurringLabels. As capturas «Subscrições PT» e «Recorrentes PT» confirmam Mensal e Anual, dia em negrito nos cartões e tipos visíveis. Sem verificação visual em iPad ou dispositivo físico.
+
+## Continuidade das recorrências além dos anos visíveis — 13 de dezembro de 2026
+
+A Conta Corrente permite navegar de 12 meses antes a 12 meses depois do mês atual. A série ativa sem data final mantém a cadência a partir de startsAt. O serviço existente gera o mês atual e os 12 seguintes e recupera lacunas desde o último período concluído. A abertura, o regresso à aplicação e a mudança de dia acionam a atualização. Os cartões das despesas anuais, semestrais e trimestrais mostram os meses do ciclo sem o ano de início. Uma data final explícita continua disponível nos detalhes.
+
+No simulador de iPhone 17 Pro com iOS 26.5 passaram três testes de interface com dados isolados, incluindo a edição anual e semestral e as legendas em português. As capturas mostram dezembro no cartão anual e dezembro e junho no semestral. Sem verificação visual em iPad.
+
+Passaram os 16 testes de DatabaseV2RecurrenceServiceTests e DatabaseV2RecurringTransactionServiceTests após aguardar o arranque completo do simulador. O teste recurringExpensesContinueBeyondVisibleYears compara as datas semanais, mensais, trimestrais, semestrais e anuais desde dezembro de 2026 até dezembro de 2031. Inclui reabertura em dezembro de 2030 após três anos sem execução, dia 31 ajustado ao fim do mês, fevereiro bissexto e repetição sem duplicações.
+
+## Tutoriais interativos e atalhos da Conta Corrente — 14 de dezembro de 2026
+
+O menu de Configurações recupera as quatro secções e os 12 guias de c9eafe3 em português e inglês. A seleção fecha as configurações e apresenta as indicações sobre os controlos reais. Cada visita tem uma sessão própria. A conclusão usa as chaves de preferências existentes. O guia de pagamento precisa de uma despesa por pagar no mês selecionado e os guias de detalhe e movimento precisam de um planeamento ou item. A repetição pelo menu não cria dados financeiros nem ativa os guias automaticamente no arranque.
+
+Os atalhos de planeamento passaram a usar o mesmo botão circular de Adicionar e Filtros, com fundo a 58% e a cor do símbolo de cada planeamento. A margem inferior da coluna no iPhone passou de 44 para 60 pontos. No simulador iPhone 17e com iOS 26.5, a captura de 1170 × 2532 confirma a separação da barra inferior. O teste com planeamento ativo verificou a largura dos botões e uma folga mínima de 8 pontos.
+
+Os testes de interface com dados isolados percorreram os 12 tutoriais nos simuladores de iPhone 17e e 17 Pro. Primeiros passos, Agendar nova despesa e Automatizar o mês passaram também no simulador iPad Pro de 11 polegadas. As capturas incluem o menu, a máscara, os destaques dos controlos e os cartões de instruções. Sem comparação visual integral com o binário de c9eafe3 nem execução num iPhone 13 físico.
+
+## Ainda por Pagar — 14 de dezembro de 2026
+
+No fluxo V2, o primeiro toque podia apresentar «Sem despesas por pagar» quando o cartão tinha saldo pendente. O teste reproduziu a falha com 1 254,56 previstos e 20,00 pagos. A apresentação usa agora um único pedido com as linhas do mês selecionado e o total derivado dessas linhas. A consulta continua paginada por mês e respeita os filtros do resumo. Não há alterações aos pagamentos nem à persistência.
+
+O teste testUnpaidBreakdownOnFirstTap confirmou 1 234,56 por pagar na primeira abertura no iPhone 17e e iPad Pro de 11 polegadas. No iPhone, testUnpaidBreakdownFollowsSelectedMonth confirmou em português uma despesa flexível, o mês seguinte sem pendentes e o regresso ao primeiro mês. Testes no simulador com dados isolados.
+
+## Primeira utilização e entrada nos tutoriais — 14 de dezembro de 2026
+
+A Conta Corrente apresenta uma visita de cinco passos após a configuração inicial e os avisos pendentes. A visita explica o resumo, o mês, os movimentos, os filtros e os atalhos. Avança apenas com Seguinte e Concluir. Ao terminar, o convite «Comece pelas recorrências» explica como rendimentos e despesas regulares ajudam a prever a margem mensal. «Configurar agora» abre a área original de Recorrentes com o guia. «Mais tarde» mantém a Conta Corrente. Saltar a visita dispensa também o convite.
+
+O primeiro destaque apresentado fica registado nas preferências locais. Os guias já apresentados ou concluídos não voltam a abrir automaticamente. Podem ser repetidos em Configurações → Tutoriais. Os editores mostram os guias na criação, o pagamento requer valor pendente e Várias contas requer pelo menos duas contas. A navegação no iPad indica a barra lateral. Nenhuma destas ações cria movimentos.
+
+No iPhone 17e com iOS 26.5, testFreshSetupCreatesFirstAccountWithOpeningBalance verificou a primeira instalação, o convite, a entrada em Recorrentes e o reinício sem repetição. testAutomaticGuidesOnlyOnFirstVisit e testAutomaticManagementGuides percorreram as entradas automáticas dos 12 guias com dados fictícios isolados. A repetição em português e a opção «Mais tarde» foram testadas em iPhone e iPad Pro de 11 polegadas. Os testes de iPad verificaram também Várias contas, Planeamentos e Recorrentes. Os testes de interface que pressupõem uma instalação já conhecida usam uma opção de depuração para dispensar as ajudas automáticas.
+
+## Contas e gráficos automáticos — 14 de dezembro de 2026
+
+Removido o atalho flutuante de receita em Contas. Na Análise Mês/Ano, uma tarefa associada à secção prepara as três séries, até 151 pontos por série, e reutiliza a tabela por revisão das análises. A normalização dos pontos ocorre uma vez na preparação. Se o ecrã fechar ou a revisão mudar durante a preparação, os resultados incompletos são descartados.
+
+No simulador iPhone 17e, testEvolutionCurrentValueAndDaySelection verificou a ausência de «Carregar gráfico», os valores de 300, 85 e 42 euros, o regresso ao saldo e a seleção de dia. testAccountBrandPickerAndEditFromManagement verificou a ausência do atalho, a abertura de Adicionar conta e a edição. No simulador iPad Pro de 11 polegadas passaram testOpensAccountsFromManagement e os 10 testes de DatabaseV2AreaRepositoryTests. Dados fictícios. Sem medição de memória ou latência em dispositivo físico com histórico extenso.
+
+## Carga manual no iPhone 18 Pro — 14 de dezembro de 2026
+
+No simulador iOS 27, a instalação separada «SpendWise 49k» usa a base V2 persistente da própria cópia. O gerador e a navegação de −12 a +36 meses foram usados exclusivamente na cópia temporária de teste. A aplicação habitual mantém os seus limites.
+
+Após reabrir, a leitura da base sintética confirmou 49 000 despesas com descrições únicas, 1 000 em cada mês entre dezembro de 2025 e dezembro de 2029, 14 tipos, 12 424 pagas com movimentos e histórico, 36 576 previstas e os 49 totais mensais reconciliados. A verificação de integridade SQLite passou. Confirmada visualmente a Conta Corrente de dezembro de 2026. Não se mediram tempos de interação ou memória em dispositivo físico.
+
+## Previsão e tutoriais bilingues — 14 de dezembro de 2026
+
+O repositório devolve uma previsão opcional para a Conta Corrente. Os meses anteriores e os posteriores ao segundo mês seguinte deixam de apresentar um zero fictício. Os nove testes de CurrentAccountV2ViewModelTests passaram em iPhone 17e e iPad Pro de 11 polegadas. Incluem zero real, mudança de ano, filtros e rendimentos reservados. No iPhone, testRemainingCardFollowsForecastWindow confirmou a ocultação, o regresso do cartão e a permanência de «Ainda por Pagar». A instalação separada SpendWise 49k foi atualizada no iPhone 18 Pro e manteve os 49 000 registos e os totais dos 49 meses.
+
+A revisão do código confirmou as 12 entradas e 38 pares de título e mensagem em PT e EN, incluindo a variante de iPad. Foram inspecionadas as imagens dos cabeçalhos. No iPhone passaram a configuração inicial em inglês, o convite em português e inglês e o guia de Recorrentes em inglês. No iPad passaram Recorrentes e Primeiros passos em português e Várias contas em inglês. Não foram percorridos manualmente todos os passos nas duas línguas.

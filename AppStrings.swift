@@ -63,6 +63,7 @@ enum AppTextKey: String, CaseIterable {
     case recurrenceSettingsOnlyMessage
     case recurringIncomeSettingsOnlyMessage
     case month
+    case months
     case endDate
     case noEndDate
     case year
@@ -527,9 +528,7 @@ enum AppTextKey: String, CaseIterable {
     case temporalEvolutionUnavailable
     case temporalEvolutionNoData
     case temporalEvolutionLoading
-    case loadChart
     case updatingAnalysis
-    case temporalEvolutionLoadingNote
     case maximum
     case expectedEndOfMonth
     case history
@@ -571,6 +570,10 @@ enum AppTextKey: String, CaseIterable {
 }
 
 enum AppStrings {
+    static func localized(_ portuguese: String, _ english: String) -> String {
+        currentLanguage == .portuguese ? portuguese : english
+    }
+
     static var currentLanguage: AppLanguage {
         let preferredLanguage = Locale.preferredLanguages.first?.lowercased() ?? ""
         return preferredLanguage.hasPrefix("pt") ? .portuguese : .english
@@ -703,6 +706,7 @@ enum AppStrings {
             .recurrenceSettingsOnlyMessage: "Está a editar apenas o registo deste mês. Para alterar todos os meses desta despesa recorrente, utilize a opção Gestão.",
             .recurringIncomeSettingsOnlyMessage: "Está a editar apenas o registo deste mês. Para alterar todos os meses deste rendimento recorrente, utilize a opção Gestão.",
             .month: "Mês",
+            .months: "Meses",
             .endDate: "Data fim",
             .noEndDate: "Sem data fim",
             .year: "Ano",
@@ -1167,9 +1171,7 @@ enum AppStrings {
             .temporalEvolutionUnavailable: "Esta secção está temporariamente indisponível.",
             .temporalEvolutionNoData: "Ainda não existem dados suficientes para apresentar a evolução.",
             .temporalEvolutionLoading: "A preparar evolução temporal...",
-            .loadChart: "Carregar gráfico",
             .updatingAnalysis: "A atualizar análise…",
-            .temporalEvolutionLoadingNote: "A página continua disponível enquanto os dados são preparados.",
             .maximum: "Máximo",
             .expectedEndOfMonth: "Fim do mês",
             .history: "Histórico",
@@ -1253,6 +1255,7 @@ enum AppStrings {
             .recurrenceSettingsOnlyMessage: "You are editing only this month's record. To change every month of this recurring expense, use Management.",
             .recurringIncomeSettingsOnlyMessage: "You are editing only this month's record. To change every month of this recurring income, use Management.",
             .month: "Month",
+            .months: "Months",
             .endDate: "End date",
             .noEndDate: "No end date",
             .year: "Year",
@@ -1717,9 +1720,7 @@ enum AppStrings {
             .temporalEvolutionUnavailable: "This section is temporarily unavailable.",
             .temporalEvolutionNoData: "There is not enough data yet to show the evolution.",
             .temporalEvolutionLoading: "Preparing timeline evolution...",
-            .loadChart: "Load chart",
             .updatingAnalysis: "Updating analysis…",
-            .temporalEvolutionLoadingNote: "The page remains available while the data is being prepared.",
             .maximum: "Maximum",
             .expectedEndOfMonth: "Month-end",
             .history: "History",

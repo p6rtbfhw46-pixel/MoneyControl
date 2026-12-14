@@ -155,11 +155,13 @@ struct CurrentAccountSidebarHeader: View {
                     accessibilityLabel: AppStrings.text(.filters),
                     action: onFilters
                 )
+                .tutorialTarget(.currentAccountFilters)
                 SidebarHeaderActionButton(
                     systemImage: showsQuickActions ? "xmark" : "plus",
                     accessibilityLabel: AppStrings.text(.add),
                     action: onAdd
                 )
+                .tutorialTarget(.currentAccountAddButton)
             }
         }
     }

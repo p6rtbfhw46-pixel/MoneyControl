@@ -6,6 +6,53 @@ import Testing
 @MainActor
 struct DatabaseV2RecurrenceServiceTests {
     @Test
+    func recurringExpensesContinueBeyondVisibleYears() throws {
+        let container = try SpendWiseV2PreviewContainer.makeInMemory()
+        let context = ModelContext(container)
+        let calendar = Calendar.current
+        let start = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 1)))
+        let account = SpendAccountV2(name: "Main", currencyCode: "EUR", minorUnitScale: 2)
+        context.insert(account)
+        let intervals = ["monthly": 1, "quarterly": 3, "semiannual": 6, "annual": 12]
+        for frequency in intervals.keys {
+            context.insert(RecurringTransactionV2(stableIdentity: frequency, revisionID: "1",
+                startsAt: start, frequency: frequency, occurrenceDay: 31, descriptionText: frequency,
+                amountMinorUnits: 100, currencyCode: "EUR", minorUnitScale: 2, kind: "expense", accountID: account.id))
+        }
+        context.insert(RecurringTransactionV2(stableIdentity: "weekly", revisionID: "1",
+            startsAt: start, frequency: "weekly", occurrenceWeekday: calendar.component(.weekday, from: start),
+            descriptionText: "weekly", amountMinorUnits: 100, currencyCode: "EUR", minorUnitScale: 2,
+            kind: "expense", accountID: account.id))
+        try context.save()
+
+        // Advance normally into 2028, then reopen after the entire previous window has elapsed.
+        for offset in [0, 1, 12, 48] {
+            let now = try #require(calendar.date(byAdding: .month, value: offset, to: start))
+            let service = RecurrenceGenerationServiceV2(context: ModelContext(container), calendar: calendar)
+            #expect(try service.refreshAfterInactivity(now: now))
+            #expect(try !service.refreshAfterInactivity(now: now))
+            let reopened = ModelContext(container)
+            let rows = try reopened.fetch(FetchDescriptor<MonthlyTransactionV2>())
+            let end = try #require(calendar.date(byAdding: .month, value: offset + 13, to: start))
+            var weeklyDates: [Date] = []
+            var date = start
+            while date < end {
+                weeklyDates.append(date)
+                date = try #require(calendar.date(byAdding: .day, value: 7, to: date))
+            }
+            #expect(rows.filter { $0.descriptionText == "weekly" }.map(\.scheduledDate).sorted() == weeklyDates)
+            for (frequency, interval) in intervals {
+                let expected = try stride(from: 0, through: offset + 12, by: interval).map { index in
+                    let month = try #require(calendar.date(byAdding: .month, value: index, to: start))
+                    return try #require(calendar.date(byAdding: .day, value: -1, to: month.nextMonthStart))
+                }
+                let actual = rows.filter { $0.descriptionText == frequency }.map(\.scheduledDate).sorted()
+                #expect(actual == expected)
+            }
+        }
+    }
+
+    @Test
     func reopeningMaterializesOnlyMissingOccurrencesAndSettlesOnce() throws {
         let container = try SpendWiseV2PreviewContainer.makeInMemory()
         let context = ModelContext(container)

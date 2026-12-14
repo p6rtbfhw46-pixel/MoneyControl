@@ -941,6 +941,7 @@ struct TransactionEditor: View {
                     }
 
                     ExpenseCategorySegmentedPicker(selection: expenseCategoryBinding)
+                    .tutorialField(.newExpenseClassification)
 
                     if let expenseCategory {
                         ExpenseTypeHorizontalPicker(
@@ -1136,6 +1137,7 @@ struct TransactionEditor: View {
             incomeTypePicker
         } else {
             titleField
+            .tutorialField(.newExpenseName)
         }
 
         MoneyAmountPicker(
@@ -1145,6 +1147,7 @@ struct TransactionEditor: View {
             onConfirm: save
         )
         .id("amount.entry")
+        .tutorialField(.newExpenseAmount)
 
         if mode == .salary {
             recurrenceNavigationRow
@@ -1152,6 +1155,7 @@ struct TransactionEditor: View {
 
         if usesExpenseDayCardPicker {
             dayCardPicker
+            .tutorialField(.newExpenseDate)
         } else if mode != .monthlyExpense && mode != .salary {
             Button {
                 showsDayPicker = true
@@ -1172,6 +1176,7 @@ struct TransactionEditor: View {
         }
 
         linkedSpendAccountPicker
+        .tutorialField(.newExpenseAccount)
 
         if shouldShowBudgetAllocation {
             budgetAllocationCardPicker
@@ -1182,6 +1187,7 @@ struct TransactionEditor: View {
         }
 
         paymentStatusRow
+        .tutorialField(.newExpensePaymentStatus)
     }
 
     private var titleField: some View {
@@ -1247,6 +1253,7 @@ struct TransactionEditor: View {
                 .scrollContentBackground(.hidden)
                 .background(AppPalette.appBackground)
             }
+            .tutorialForm(.newExpense, eligible: mode == .expense && !request.isEditing && !isPresetSavingExpenseRequest)
             .validationToast($validationMessage)
             .foregroundStyle(AppPalette.background)
             .tint(AppPalette.background)

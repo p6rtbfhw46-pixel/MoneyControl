@@ -316,12 +316,12 @@ final class CurrentAccountV2Repository {
         )
     }
 
-    func remainingCalculation(for snapshot: CurrentAccountV2Snapshot, now: Date = .now, filter: CurrentAccountV2Filter? = nil, filteredUnpaid: Int64? = nil) throws -> MonthRemainingCalculation {
+    func remainingCalculation(for snapshot: CurrentAccountV2Snapshot, now: Date = .now, filter: CurrentAccountV2Filter? = nil, filteredUnpaid: Int64? = nil) throws -> MonthRemainingCalculation? {
         let current = V2PeriodKey(date: now, calendar: .current)
         let key = current.rawValue
         let selected = snapshot.periodKey
         guard selected >= key && selected <= current.addingMonths(2).rawValue else {
-            return MonthRemainingCalculation(base: 0, income: 0, unpaidExpenses: 0)
+            return nil
         }
 
         let reserved = try context.fetch(FetchDescriptor<MonthlyTransactionV2>(predicate: #Predicate {
@@ -352,7 +352,7 @@ final class CurrentAccountV2Repository {
             }
             base += income - unpaid
         }
-        return MonthRemainingCalculation(base: 0, income: 0, unpaidExpenses: 0)
+        return nil
     }
 
     func unpaidExpenses(periodKey: Int, filter: CurrentAccountV2Filter) throws -> Int64 {

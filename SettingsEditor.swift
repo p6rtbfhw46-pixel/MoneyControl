@@ -37,7 +37,10 @@ struct SettingsEditor: View {
     @State private var showsAppLockSetup = false
     @State private var showsDisableAppLockConfirmation = false
 
-    init(openingTab: SettingsTab = .budget) {
+    private var onTutorial: (SpendWiseTutorialID) -> Void = { _ in }
+
+    init(openingTab: SettingsTab = .budget, onTutorial: @escaping (SpendWiseTutorialID) -> Void = { _ in }) {
+        self.onTutorial = onTutorial
         _selectedTab = State(initialValue: openingTab)
     }
 
@@ -118,20 +121,26 @@ struct SettingsEditor: View {
                     Divider().padding(.leading, 74)
 
                     appSettingsNavigationRow(
+                        title: AppStrings.currentLanguage == .portuguese ? "Tutoriais" : "Tutorials",
+                        subtitle: AppStrings.currentLanguage == .portuguese
+                            ? "Consulte ou repita as ajudas interativas da aplicação."
+                            : "View or replay the app's interactive guides.",
+                        systemImage: "graduationcap",
+                        destination: TutorialsV2View { tutorial in
+                            onTutorial(tutorial)
+                            dismiss()
+                        }
+                    )
+
+                    Divider().padding(.leading, 74)
+
+                    appSettingsNavigationRow(
                         title: AppStrings.text(.aboutSpendWise),
                         subtitle: AppStrings.text(.aboutSpendWiseSubtitle),
                         systemImage: "info.circle",
                         destination: appAboutView
                     )
 
-                    Divider().padding(.leading, 74)
-
-                    appSettingsNavigationRow(
-                        title: "Tutoriais",
-                        subtitle: "Aprenda a usar as principais funcionalidades",
-                        systemImage: "graduationcap",
-                        destination: TutorialsV2View()
-                    )
                 }
                 .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 22))
                 .shadow(color: AppPalette.background.opacity(0.06), radius: 14, y: 8)
@@ -858,9 +867,11 @@ struct BudgetSettingsView: View {
                         recurringHeroImage
 
                         recurringBudgetSummaryCard
+                        .tutorialField(.recurringSummary)
 
                         if showsListControls {
                             settingsListHeader
+                            .tutorialField(.recurringListSwitcher)
                         }
 
                         VStack(alignment: .leading, spacing: 12) {
@@ -902,6 +913,7 @@ struct BudgetSettingsView: View {
                     }
 
                     recurringAddButton
+                    .tutorialField(.recurringAddButton)
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 8)
@@ -912,6 +924,8 @@ struct BudgetSettingsView: View {
         .foregroundStyle(AppPalette.background)
         .tint(AppPalette.background)
         .background(AppPalette.appBackground)
+        .tutorialForm(.automateMonth, eligible: showsListControls,
+                      activated: showsRecurringActions ? .recurringAddButton : nil)
         .navigationTitle(AppStrings.text(.budgetSettings))
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $v2EditorRequest) { request in
@@ -1015,11 +1029,11 @@ struct BudgetSettingsView: View {
         VStack(spacing: 10) {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Total mensal de despesas recorrentes")
+                    Text(AppStrings.localized("Total mensal de despesas recorrentes", "Monthly recurring expenses"))
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(AppPalette.mutedText)
 
-                    Text("Soma das despesas recorrentes mensais")
+                    Text(AppStrings.localized("Soma das despesas recorrentes mensais", "Total expenses that repeat every month"))
                         .font(.caption)
                         .foregroundStyle(AppPalette.secondaryText)
                 }
@@ -1034,7 +1048,7 @@ struct BudgetSettingsView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Detalhe do orçamento por mês")
+                .accessibilityLabel(AppStrings.localized("Detalhe do orçamento por mês", "Monthly budget details"))
 
                 Spacer(minLength: 6)
 
@@ -1046,13 +1060,13 @@ struct BudgetSettingsView: View {
             }
 
             recurringSummaryRow(
-                title: "Rendimentos recorrentes mensais",
+                title: AppStrings.localized("Rendimentos recorrentes mensais", "Monthly recurring income"),
                 value: recurringIncomeTotal.currencyText,
                 color: AppPalette.income
             )
 
             recurringSummaryRow(
-                title: "Margem mensal disponível",
+                title: AppStrings.localized("Margem mensal disponível", "Available each month"),
                 value: recurringRemainingAvailable.currencyText,
                 color: recurringRemainingAvailable >= 0 ? AppPalette.background : AppPalette.primary
             )
@@ -1266,7 +1280,9 @@ struct BudgetSettingsView: View {
     private var recurringActionsBar: some View {
         VStack(alignment: .trailing, spacing: 10) {
             recurringExpenseActionButton
+            .tutorialField(.recurringExpenseAction)
             recurringIncomeActionButton
+            .tutorialField(.recurringIncomeAction)
         }
     }
 
@@ -1386,7 +1402,7 @@ private struct RecurringBudgetBreakdownView: View {
                 .padding()
             }
             .background(AppPalette.appBackground)
-            .navigationTitle("Orçamento por mês")
+            .navigationTitle(AppStrings.localized("Orçamento por mês", "Monthly budget"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -1401,11 +1417,11 @@ private struct RecurringBudgetBreakdownView: View {
 
     private var budgetBreakdownIntroCard: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Valores calculados com base nos recorrentes registados.")
+            Text(AppStrings.localized("Valores calculados com base nos recorrentes registados.", "Based on your recurring transactions."))
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(AppPalette.background)
 
-            Text("A lista abaixo mostra a previsão por mês considerando apenas despesas e rendimentos recorrentes configurados na Gestão. Movimentos adicionados diretamente na Conta Corrente não estão refletidos nestes valores.")
+            Text(AppStrings.localized("A lista abaixo mostra a previsão por mês considerando apenas despesas e rendimentos recorrentes configurados na Gestão. Movimentos adicionados diretamente na Conta Corrente não estão refletidos nestes valores.", "The monthly forecast includes only recurring expenses and income set up in Management. Transactions added directly to the Current Account are excluded."))
                 .font(.footnote)
                 .foregroundStyle(AppPalette.mutedText)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1432,17 +1448,17 @@ private struct RecurringBudgetBreakdownView: View {
 
             Divider()
 
-            recurringBudgetRow("Rendimentos", value: month.income, color: AppPalette.income)
-            recurringBudgetRow("Despesas semanais", value: month.weeklyExpenses, color: AppPalette.primary)
-            recurringBudgetRow("Despesas mensais", value: month.monthlyExpenses, color: AppPalette.primary)
-            recurringBudgetRow("Despesas trimestrais", value: month.quarterlyExpenses, color: AppPalette.primary)
-            recurringBudgetRow("Despesas semestrais", value: month.semiannualExpenses, color: AppPalette.primary)
-            recurringBudgetRow("Despesas anuais", value: month.annualExpenses, color: AppPalette.primary)
+            recurringBudgetRow(AppStrings.localized("Rendimentos", "Income"), value: month.income, color: AppPalette.income)
+            recurringBudgetRow(AppStrings.localized("Despesas semanais", "Weekly expenses"), value: month.weeklyExpenses, color: AppPalette.primary)
+            recurringBudgetRow(AppStrings.localized("Despesas mensais", "Monthly expenses"), value: month.monthlyExpenses, color: AppPalette.primary)
+            recurringBudgetRow(AppStrings.localized("Despesas trimestrais", "Quarterly expenses"), value: month.quarterlyExpenses, color: AppPalette.primary)
+            recurringBudgetRow(AppStrings.localized("Despesas semestrais", "Half-yearly expenses"), value: month.semiannualExpenses, color: AppPalette.primary)
+            recurringBudgetRow(AppStrings.localized("Despesas anuais", "Annual expenses"), value: month.annualExpenses, color: AppPalette.primary)
 
             Divider()
 
             recurringBudgetRow(
-                "Disponível",
+                AppStrings.localized("Disponível", "Available"),
                 value: month.balance,
                 color: month.balance >= 0 ? AppPalette.background : AppPalette.primary,
                 isStrong: true

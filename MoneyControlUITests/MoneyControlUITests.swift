@@ -15,7 +15,7 @@ final class MoneyControlUITests: XCTestCase {
 
         app = XCUIApplication()
         app.launchArguments = [
-            "-SpendWiseIsolatedStore",
+            "-SpendWiseIsolatedStore", "-DisableAutomaticTutorials",
             "-hasSeenOnboarding", "YES",
             "-hasCompletedInitialSetup", "YES",
             "-appLockEnabled", "NO",
@@ -27,6 +27,168 @@ final class MoneyControlUITests: XCTestCase {
     override func tearDownWithError() throws {
         app.terminate()
         app = nil
+    }
+
+    @MainActor
+    private func openTutorial(_ id: String, portuguese: Bool = false) throws {
+        if portuguese {
+            let language = try XCTUnwrap(app.launchArguments.firstIndex(of: "-AppleLanguages"))
+            let locale = try XCTUnwrap(app.launchArguments.firstIndex(of: "-AppleLocale"))
+            app.launchArguments[language + 1] = "(pt-PT)"
+            app.launchArguments[locale + 1] = "pt_PT"
+        }
+        app.launchArguments += ["-launchPaymentReminderEnabled", "NO"]
+        if id.hasPrefix("planning") {
+            try launchPlanningFixture()
+        } else {
+            try launchPaymentFixture()
+        }
+        let settings = app.buttons[portuguese ? "Configurações" : "Settings"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        settings.tap()
+        let menu = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", portuguese ? "Tutoriais" : "Tutorials")).firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        menu.tap()
+        let row = app.buttons["tutorial." + id].firstMatch
+        XCTAssertTrue(app.navigationBars[portuguese ? "Tutoriais" : "Tutorials"].waitForExistence(timeout: 5))
+        for _ in 0..<4 where !row.exists || !row.isHittable { app.swipeUp() }
+        XCTAssertTrue(row.isHittable, id)
+        if portuguese { captureGuide("Tutoriais") }
+        row.tap()
+    }
+
+    @MainActor
+    private func captureGuide(_ title: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = title
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    @MainActor
+    private func checkStep(_ index: Int, of count: Int, portuguese: Bool = false) {
+        let step = element(identifier: "tutorial.step")
+        if !step.exists { XCTAssertTrue(step.waitForExistence(timeout: 6)) }
+        let label = portuguese ? "Passo \(index) de \(count)" : "Step \(index) of \(count)"
+        if step.label != label { XCTAssertTrue(step.wait(for: \.label, toEqual: label, timeout: 4), step.label) }
+    }
+
+    @MainActor
+    func testTutorialFirstSteps() throws {
+        try openTutorial("firstSteps", portuguese: true)
+        try finishAccountIntroduction(portuguese: true)
+        XCTAssertTrue(app.staticTexts["Comece pelas recorrências"].firstMatch.exists)
+        captureGuide("Configurar recorrências")
+        app.buttons["tutorial.later"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["tutorial.later"].firstMatch.waitForNonExistence(timeout: 4))
+        XCTAssertFalse(app.buttons["recurring.add"].exists)
+    }
+
+    @MainActor
+    private func finishAccountIntroduction(portuguese: Bool) throws {
+        for index in 1...5 {
+            checkStep(index, of: 5, portuguese: portuguese)
+            if portuguese { captureGuide("Visita \(index)") }
+            element(identifier: "tutorial.next").tap()
+        }
+        XCTAssertTrue(app.buttons["tutorial.configureRecurring"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Save"].exists)
+    }
+
+    @MainActor
+    func testTutorialExpense() throws {
+        try openTutorial("newExpense")
+        for index in 1...6 {
+            checkStep(index, of: 6)
+            if index == 1 || index == 6 { captureGuide("Expense \(index)") }
+            element(identifier: "tutorial.next").tap()
+        }
+        XCTAssertTrue(element(identifier: "tutorial.step").waitForNonExistence(timeout: 4))
+    }
+
+    @MainActor
+    func testPortugueseRecurringGuide() throws {
+        try openTutorial("automateMonth", portuguese: true)
+        checkStep(1, of: 5, portuguese: true)
+        XCTAssertTrue(app.staticTexts["Total mensal de despesas recorrentes"].firstMatch.exists)
+        XCTAssertTrue(app.staticTexts["Automatize o seu mês"].firstMatch.exists)
+        captureGuide("Recurring summary PT")
+    }
+
+    @MainActor
+    func testTutorialRecurring() throws {
+        try openTutorial("automateMonth")
+        checkStep(1, of: 5)
+        XCTAssertTrue(app.staticTexts["Monthly recurring expenses"].firstMatch.exists)
+        XCTAssertTrue(app.staticTexts["Automate your month"].firstMatch.exists)
+        captureGuide("Recurring summary EN")
+        for index in 1...5 {
+            checkStep(index, of: 5)
+            if index == 4 { captureGuide("Recurring") }
+            if index == 3 { app.buttons["recurring.add"].firstMatch.tap() }
+            else { element(identifier: "tutorial.next").tap() }
+        }
+        XCTAssertTrue(element(identifier: "tutorial.step").waitForNonExistence(timeout: 4))
+    }
+
+    @MainActor
+    private func completeTutorial(_ id: String, steps: Int) throws {
+        try openTutorial(id)
+        for index in 1...steps {
+            checkStep(index, of: steps)
+            if index == 1 { captureGuide(id) }
+            if id == "firstPayment" && index == 1 {
+                app.buttons["Quick actions"].firstMatch.tap()
+            } else {
+                element(identifier: "tutorial.next").tap()
+            }
+        }
+        XCTAssertTrue(element(identifier: "tutorial.step").waitForNonExistence(timeout: 4))
+    }
+
+    @MainActor
+    func testTutorialInsights() throws {
+        try completeTutorial("financialInsights", steps: 2)
+    }
+
+    @MainActor
+    func testTutorialMonthYear() throws {
+        try completeTutorial("monthYear", steps: 2)
+    }
+
+    @MainActor
+    func testTutorialPayment() throws {
+        try completeTutorial("firstPayment", steps: 2)
+    }
+
+    @MainActor
+    func testTutorialAccounts() throws {
+        try completeTutorial("multipleAccounts", steps: 2)
+    }
+
+    @MainActor
+    func testTutorialSaving() throws {
+        try completeTutorial("growSavings", steps: 3)
+    }
+
+    @MainActor
+    func testTutorialCredit() throws {
+        try completeTutorial("manageDebt", steps: 3)
+    }
+
+    @MainActor
+    func testTutorialPlanning() throws {
+        try completeTutorial("planFuture", steps: 1)
+    }
+
+    @MainActor
+    func testTutorialPlanningItems() throws {
+        try completeTutorial("planningDetail", steps: 2)
+    }
+
+    @MainActor
+    func testTutorialPlanningMovement() throws {
+        try completeTutorial("planningMovement", steps: 3)
     }
 
     @MainActor
@@ -42,22 +204,22 @@ final class MoneyControlUITests: XCTestCase {
 
     @MainActor
     func testFreshSetupCreatesFirstAccountWithOpeningBalance() throws {
-        app.launchArguments = ["-SpendWiseIsolatedStore", "-appLockEnabled", "NO",
+        app.launchArguments = ["-SpendWiseIsolatedStore", "-appLockEnabled", "NO", "-notificationsEnabled", "NO",
             "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launchEnvironment["SPENDWISE_SETUP_SUITE"] = UUID().uuidString
         app.launch()
-        let start = app.buttons["Começar"]
+        let start = app.buttons["Get started"]
         XCTAssertTrue(start.waitForExistence(timeout: 10))
         start.tap()
-        let next = app.buttons["Continuar"]
+        let next = app.buttons["Continue"]
         XCTAssertTrue(next.waitForExistence(timeout: 5))
         next.tap()
-        let field = app.textFields["0,00"].firstMatch
+        let field = app.textFields["0.00"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.tap()
         field.typeText("125")
         app.buttons["OK"].firstMatch.tap()
-        app.buttons["Entrar na SpendWise"].tap()
+        app.buttons["Open SpendWise"].tap()
         let result = XCTAttachment(screenshot: app.screenshot())
         result.name = "First installation"
         result.lifetime = .keepAlways
@@ -65,6 +227,101 @@ final class MoneyControlUITests: XCTestCase {
         XCTAssertTrue(element(identifier: "app.main").waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", "125.00"))
             .firstMatch.waitForExistence(timeout: 5))
+        try finishAccountIntroduction(portuguese: false)
+        XCTAssertTrue(app.staticTexts["Start with recurring transactions"].firstMatch.exists)
+        captureGuide("Recurring invitation EN")
+        app.buttons["tutorial.configureRecurring"].firstMatch.tap()
+        checkStep(1, of: 5)
+        XCTAssertTrue(app.buttons["recurring.add"].firstMatch.exists)
+        app.buttons["Skip tutorial"].firstMatch.tap()
+        app.buttons["OK"].firstMatch.tap()
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(element(identifier: "app.main").waitForExistence(timeout: 10))
+        XCTAssertFalse(element(identifier: "tutorial.step").waitForExistence(timeout: 2))
+    }
+
+    @MainActor
+    private func enableFreshGuides() {
+        app.launchArguments.removeAll { $0 == "-DisableAutomaticTutorials" }
+        app.launchArguments += ["-notificationsEnabled", "NO", "-launchPaymentReminderEnabled", "NO"]
+        app.launchEnvironment["SPENDWISE_SETUP_SUITE"] = UUID().uuidString
+    }
+
+    @MainActor
+    private func skipGuide(_ count: Int) {
+        checkStep(1, of: count)
+        app.buttons["Skip tutorial"].firstMatch.tap()
+        XCTAssertTrue(element(identifier: "tutorial.step").waitForNonExistence(timeout: 4))
+    }
+
+    @MainActor
+    func testAutomaticGuidesOnlyOnFirstVisit() throws {
+        enableFreshGuides()
+        try launchPaymentFixture()
+        let step = element(identifier: "tutorial.step")
+        skipGuide(5)
+        XCTAssertFalse(app.buttons["tutorial.configureRecurring"].exists)
+        for visit in 1...2 {
+            app.buttons["Add"].firstMatch.tap()
+            app.buttons["Expense"].firstMatch.tap()
+            if visit == 1 { skipGuide(6) }
+            else { XCTAssertFalse(step.waitForExistence(timeout: 2)) }
+            app.buttons["Cancel"].firstMatch.tap()
+        }
+        app.buttons["current.flexible"].firstMatch.tap()
+        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Flexible insurance")).firstMatch.tap()
+        app.buttons["Pay"].firstMatch.tap()
+        skipGuide(2)
+        app.buttons["Cancel"].firstMatch.tap()
+        app.tabBars.firstMatch.buttons.element(boundBy: 1).tap()
+        app.buttons["Month and Year Analysis"].firstMatch.tap()
+        skipGuide(2)
+        app.buttons["Insights"].firstMatch.tap()
+        skipGuide(2)
+        app.tabBars.firstMatch.buttons.element(boundBy: 0).tap()
+        skipGuide(2)
+        app.tabBars.firstMatch.buttons.element(boundBy: 2).tap()
+        app.buttons.containing(.staticText, identifier: "Recurring").firstMatch.tap()
+        skipGuide(5)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(element(identifier: "app.main").waitForExistence(timeout: 10))
+        XCTAssertFalse(step.waitForExistence(timeout: 2))
+    }
+
+    @MainActor
+    func testAutomaticManagementGuides() throws {
+        enableFreshGuides()
+        try launchPlanningFixture()
+        skipGuide(5)
+        app.tabBars.firstMatch.buttons.element(boundBy: 2).tap()
+        func open(_ name: String) {
+            let card = app.buttons.containing(.staticText, identifier: name).firstMatch
+            for _ in 0..<4 where !card.exists || !card.isHittable { app.swipeUp() }
+            card.tap()
+        }
+        for (area, action) in [("Savings", "Add Saving"), ("Credits", "Add Credit")] {
+            open(area)
+            app.buttons[action].firstMatch.tap()
+            skipGuide(3)
+            app.buttons["Cancel"].firstMatch.tap()
+            app.navigationBars.firstMatch.buttons.element(boundBy: 0).tap()
+        }
+        open("Planning")
+        skipGuide(1)
+        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Test trip")).firstMatch.tap()
+        skipGuide(2)
+        let hotel = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Test hotel")).firstMatch
+        if !hotel.isHittable { app.swipeUp() }
+        hotel.tap()
+        let details = app.buttons["Budget / Movements"].firstMatch
+        if !details.isHittable { app.swipeUp() }
+        details.tap()
+        let add = app.buttons["Add movement"].firstMatch
+        if !add.isHittable { app.swipeUp() }
+        add.tap()
+        skipGuide(3)
     }
 
     @MainActor
@@ -278,7 +535,7 @@ final class MoneyControlUITests: XCTestCase {
     }
 
     @MainActor
-    func testRestoredPlanningOpensOriginalEditorAndDeletesFromManagement() throws {
+    private func launchPlanningFixture() throws {
         let date = ISO8601DateFormatter().string(from: Date())
         let plan = ["id": UUID().uuidString, "name": "Test trip", "type": "travel", "budget": "20000",
                     "status": "active", "createdAt": date, "updatedAt": date]
@@ -295,6 +552,17 @@ final class MoneyControlUITests: XCTestCase {
         app.launchEnvironment["SPENDWISE_UI_BACKUP"] = String(decoding: data, as: UTF8.self)
         app.launch()
         XCTAssertTrue(element(identifier: "app.main").waitForExistence(timeout: 10))
+    }
+
+    @MainActor
+    func testRestoredPlanningOpensOriginalEditorAndDeletesFromManagement() throws {
+        try launchPlanningFixture()
+        let shortcut = app.buttons["Test trip"].firstMatch
+        XCTAssertTrue(shortcut.waitForExistence(timeout: 5))
+        let filter = app.buttons["Filters"].firstMatch
+        XCTAssertLessThanOrEqual(filter.frame.maxY + 8, app.tabBars.firstMatch.frame.minY)
+        XCTAssertEqual(shortcut.frame.width, filter.frame.width, accuracy: 1)
+        captureGuide("Planning shortcuts")
         app.tabBars.firstMatch.buttons.element(boundBy: 2).tap()
         let card = app.buttons.containing(.staticText, identifier: "Planning").firstMatch
         for _ in 0..<4 where !card.exists || !card.isHittable { app.swipeUp() }
@@ -340,7 +608,7 @@ final class MoneyControlUITests: XCTestCase {
     }
 
     @MainActor
-    private func launchPaymentFixture(scheduleOnFirst: Bool = false) throws {
+    private func launchPaymentFixture(scheduleOnFirst: Bool = false, includeAssets: Bool = false) throws {
         let time = Date()
         let calendar = Calendar.current
         let date = ISO8601DateFormatter().string(from: time)
@@ -349,7 +617,7 @@ final class MoneyControlUITests: XCTestCase {
         let key = String(year * 100 + month)
         let period = UUID().uuidString
         let account = UUID().uuidString
-        let records: [[String: Any]] = [
+        var records: [[String: Any]] = [
             ["type": "period", "fields": ["id": period, "periodKey": key, "year": String(year), "month": String(month)]],
             ["type": "spendAccount", "fields": ["id": account, "name": "First bank", "currency": "EUR",
                 "scale": "2", "initial": "30000", "current": "30000", "primary": "true"]],
@@ -361,6 +629,15 @@ final class MoneyControlUITests: XCTestCase {
                 "kind": "expense", "status": "projected", "description": "Flexible insurance", "currency": "EUR",
                 "scheduledAmount": "10000", "wholeMonthExpense": "true"]]
         ]
+        if includeAssets {
+            for (type, amount) in [("saving", "8500"), ("credit", "4200")] {
+                let id = UUID().uuidString
+                records.append(["type": type + "Account", "fields": ["id": id, "name": type, "status": "active",
+                    "currency": "EUR", "current": amount, "updatedAt": date]])
+                records.append(["type": type + "Movement", "fields": ["accountID": id, "effectID": type,
+                    "operationID": type, "kind": "openingBalance", "currency": "EUR", "amount": amount, "date": date]])
+            }
+        }
         let data = try JSONSerialization.data(withJSONObject: [
             "format": "spendwise-v2-backup", "version": 1, "createdAt": date, "records": records
         ])
@@ -483,7 +760,7 @@ final class MoneyControlUITests: XCTestCase {
     }
 
     @MainActor
-    func testCreditUsageAndUnpaidSubscriptionsInAnalytics() throws {
+    private func launchWithSubscriptions() throws {
         let date = ISO8601DateFormatter().string(from: Date())
         let credit = UUID().uuidString
         let bank = UUID().uuidString
@@ -511,6 +788,48 @@ final class MoneyControlUITests: XCTestCase {
         app.launchEnvironment["SPENDWISE_UI_BACKUP"] = String(decoding: data, as: UTF8.self)
         app.launchArguments += ["-launchPaymentReminderEnabled", "NO"]
         app.launch()
+    }
+
+    @MainActor
+    func testPortugueseSubscriptionAndRecurringLabels() throws {
+        let language = try XCTUnwrap(app.launchArguments.firstIndex(of: "-AppleLanguages"))
+        let locale = try XCTUnwrap(app.launchArguments.firstIndex(of: "-AppleLocale"))
+        app.launchArguments[language + 1] = "(pt-PT)"
+        app.launchArguments[locale + 1] = "pt_PT"
+        try launchWithSubscriptions()
+        XCTAssertTrue(element(identifier: "app.main").waitForExistence(timeout: 10))
+        app.tabBars.firstMatch.buttons.element(boundBy: 1).tap()
+        app.buttons["Insights"].firstMatch.tap()
+        let all = app.segmentedControls.buttons["Todos"].firstMatch
+        for _ in 0..<4 where !all.exists || !all.isHittable { app.swipeUp() }
+        all.tap()
+        for frequency in ["Mensal", "Anual"] {
+            let subtitle = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "\(frequency) - Dia ")).firstMatch
+            XCTAssertTrue(subtitle.waitForExistence(timeout: 5), frequency)
+        }
+        app.swipeUp()
+        let insights = XCTAttachment(screenshot: app.screenshot())
+        insights.name = "Subscrições PT"
+        insights.lifetime = .keepAlways
+        add(insights)
+        app.swipeDown()
+        app.tabBars.firstMatch.buttons.element(boundBy: 2).tap()
+        app.buttons.containing(.staticText, identifier: "Recorrentes").firstMatch.tap()
+        for (name, type) in [("Streaming", "Subscrições"), ("Music", "Subscrições"),
+                             ("Other subscription", "Refeições fora de casa")] {
+            let card = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
+            XCTAssertTrue(card.waitForExistence(timeout: 5), name)
+            XCTAssertTrue(card.label.contains("Dia ") && card.label.contains(type), card.label)
+        }
+        let recurring = XCTAttachment(screenshot: app.screenshot())
+        recurring.name = "Recorrentes PT"
+        recurring.lifetime = .keepAlways
+        add(recurring)
+    }
+
+    @MainActor
+    func testCreditUsageAndUnpaidSubscriptionsInAnalytics() throws {
+        try launchWithSubscriptions()
         XCTAssertTrue(element(identifier: "app.main").waitForExistence(timeout: 10))
         app.tabBars.firstMatch.buttons.element(boundBy: 1).tap()
         let analysisTab = app.buttons["Month and Year Analysis"].firstMatch
@@ -526,6 +845,7 @@ final class MoneyControlUITests: XCTestCase {
         let all = app.segmentedControls.buttons["All"].firstMatch
         for _ in 0..<4 where !all.exists || !all.isHittable { app.swipeUp() }
         XCTAssertTrue(app.staticTexts["Streaming"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Monthly - Day ")).firstMatch.exists)
         XCTAssertFalse(app.staticTexts["Music"].exists)
         all.tap()
         XCTAssertTrue(app.staticTexts["Music"].firstMatch.waitForExistence(timeout: 4))
@@ -712,6 +1032,74 @@ final class MoneyControlUITests: XCTestCase {
     }
 
     @MainActor
+    func testUnpaidBreakdownOnFirstTap() throws {
+        app.launchArguments += ["-notificationsEnabled", "NO"]
+        try launchAnnualFixture()
+        let card = app.staticTexts["Left to pay this month"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        card.tap()
+        XCTAssertTrue(app.navigationBars["Payable"].waitForExistence(timeout: 5))
+        let paid = app.staticTexts["Paid: $20.00"].firstMatch
+        let populated = paid.waitForExistence(timeout: 4)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "Unpaid breakdown"
+        shot.lifetime = .keepAlways
+        add(shot)
+        XCTAssertTrue(populated)
+        XCTAssertTrue(app.staticTexts["Expected: $1,254.56"].firstMatch.exists)
+        XCTAssertTrue(app.staticTexts["Detailed total: $1,234.56"].firstMatch.exists)
+    }
+
+    @MainActor
+    func testRemainingCardFollowsForecastWindow() throws {
+        app.launchArguments += ["-notificationsEnabled", "NO", "-launchPaymentReminderEnabled", "NO"]
+        try launchPaymentFixture()
+        let card = app.staticTexts["Still available this month"].firstMatch
+        let unpaid = app.staticTexts["Left to pay this month"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        for (direction, offset) in [("left", -1), ("right", 0), ("right", 1), ("right", 2), ("right", 3), ("left", 2)] {
+            app.buttons["chevron." + direction].firstMatch.tap()
+            if (0...2).contains(offset) {
+                XCTAssertTrue(card.waitForExistence(timeout: 4))
+            } else {
+                XCTAssertTrue(card.waitForNonExistence(timeout: 4))
+                XCTAssertTrue(unpaid.exists)
+                if offset == 3 { captureGuide("Outside forecast") }
+            }
+        }
+    }
+
+    @MainActor
+    func testUnpaidBreakdownFollowsSelectedMonth() throws {
+        app.launchArguments = app.launchArguments.map { $0 == "(en)" ? "(pt-PT)" : ($0 == "en_US" ? "pt_PT" : $0) }
+        app.launchArguments += ["-notificationsEnabled", "NO", "-launchPaymentReminderEnabled", "NO"]
+        try launchPaymentFixture()
+        let card = app.staticTexts["Ainda por Pagar"].firstMatch
+        let sheet = app.navigationBars["Por pagar"].firstMatch
+        for (index, offset) in [0, 1, 0].enumerated() {
+            XCTAssertTrue(card.waitForExistence(timeout: 5))
+            card.tap()
+            XCTAssertTrue(sheet.waitForExistence(timeout: 5))
+            if offset == 0 {
+                if index == 0 {
+                    let shot = XCTAttachment(screenshot: app.screenshot())
+                    shot.name = "Ainda por Pagar"
+                    shot.lifetime = .keepAlways
+                    add(shot)
+                }
+                XCTAssertTrue(app.staticTexts["Flexible insurance"].firstMatch.waitForExistence(timeout: 4))
+                XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Total detalhado' AND label CONTAINS '100,00'")).firstMatch.exists)
+            } else {
+                XCTAssertTrue(app.staticTexts["Sem despesas por pagar"].firstMatch.waitForExistence(timeout: 4))
+            }
+            sheet.buttons["OK"].tap()
+            XCTAssertTrue(sheet.waitForNonExistence(timeout: 4))
+            if index == 2 { break }
+            app.buttons[offset == 0 ? "chevron.right" : "chevron.left"].firstMatch.tap()
+        }
+    }
+
+    @MainActor
     func testQuickMenuPaymentAndMovementHistory() throws {
         try launchPaymentFixture()
         let add = app.buttons["Add"].firstMatch
@@ -751,17 +1139,22 @@ final class MoneyControlUITests: XCTestCase {
 
     @MainActor
     func testEvolutionCurrentValueAndDaySelection() throws {
-        try launchPaymentFixture()
+        try launchPaymentFixture(includeAssets: true)
         app.tabBars.firstMatch.buttons.element(boundBy: 1).tap()
         let analysisTab = app.buttons["Month and Year Analysis"].firstMatch
         XCTAssertTrue(analysisTab.waitForExistence(timeout: 6))
         analysisTab.tap()
-        let load = app.buttons["Load chart"].firstMatch
-        for _ in 0..<4 where !load.isHittable { app.swipeUp() }
-        load.tap()
+        let balance = app.buttons["evolution.kind.balance"].firstMatch
+        for _ in 0..<4 where !balance.isHittable { app.swipeUp() }
+        XCTAssertFalse(app.buttons["Load chart"].firstMatch.exists)
         let amount = app.staticTexts["evolution.amount"].firstMatch
         XCTAssertTrue(amount.waitForExistence(timeout: 6))
         XCTAssertTrue(amount.label.contains("300.00"), amount.label)
+        for (kind, expected) in [("savings", "85.00"), ("credits", "42.00"), ("balance", "300.00")] {
+            app.buttons["evolution.kind.\(kind)"].firstMatch.tap()
+            XCTAssertTrue(amount.waitForExistence(timeout: 3))
+            XCTAssertTrue(amount.label.contains(expected), amount.label)
+        }
         XCTAssertTrue(app.staticTexts["Forecast"].firstMatch.exists)
         let date = app.staticTexts["evolution.date"].firstMatch
         for _ in 0..<2 where amount.frame.maxY > app.frame.maxY - 240 { app.swipeUp() }
@@ -1023,6 +1416,15 @@ final class MoneyControlUITests: XCTestCase {
             button("Edit").tap()
             if app.alerts.firstMatch.waitForExistence(timeout: 1) { app.alerts.buttons["Continue"].tap() }
         }
+        let card = button("Annual insurance")
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        XCTAssertTrue(card.label.contains("December"), card.label)
+        XCTAssertEqual(card.label.contains("June"), frequency == "semiannual", card.label)
+        XCTAssertFalse(card.label.contains(String(calendar.component(.year, from: december))), card.label)
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = title
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
         edit()
         let original = button(title + " - December - 1")
         XCTAssertTrue(original.waitForExistence(timeout: 5))
@@ -1099,6 +1501,8 @@ final class MoneyControlUITests: XCTestCase {
         for _ in 0..<4 where !card.exists || !card.isHittable { app.swipeUp() }
         card.tap()
         let add = app.buttons["Add Account"].firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Add"].firstMatch.exists)
         for _ in 0..<3 where !add.isHittable { app.swipeUp() }
         add.tap()
         XCTAssertTrue(app.navigationBars["New Account"].waitForExistence(timeout: 5))

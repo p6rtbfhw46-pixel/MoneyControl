@@ -12,8 +12,12 @@ func planningText(_ portuguese: String, _ english: String) -> String {
 }
 
 struct PlanningManagementView: View {
+    @Environment(\.tutorialSession) private var replay
+    @State private var automatic: TutorialSession?
+    private var tutorial: TutorialSession? { replay?.tutorial == .planFuture ? replay : automatic }
     @Environment(\.modelContext) private var modelContext
 
+    @State private var addButtonFrame = CGRect.zero
     @State private var editorRequest: PlanningEditorRequest?
     @State private var planningToDelete: ManagementV2PlanningRow?
     @State private var showsDeleteConfirmation = false
@@ -79,8 +83,16 @@ struct PlanningManagementView: View {
                         .font(.headline)
                 }
                 .accessibilityLabel(planningText("Novo planeamento", "New planning"))
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { addButtonFrame = $0 }
             }
         }
+        .onAppear {
+            if tutorial == nil { automatic = TutorialSession.automatic(.planFuture) }
+        }
+        .tutorialOverlay(step: tutorial?.step?.target == .planningAddButton ? tutorial?.step : nil,
+                         stepNumber: 1, totalSteps: 1, globalTargetFrame: addButtonFrame,
+                         onPresent: { tutorial?.presented() },
+                         onNext: { tutorial?.advance() }, onSkip: { tutorial?.skip() })
         .sheet(item: $editorRequest) { request in
             PlanningEditorView(request: request) { draft in
                 savePlanning(draft, id: request.row?.id)
@@ -388,10 +400,12 @@ struct PlanningDetailView: View {
                         }
                     }
                 )
+                .tutorialField(.planningItems)
             }
             .padding(16)
         }
         .background(AppPalette.appBackground)
+        .tutorialForm(.planningDetail)
         .navigationTitle(planning.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -986,6 +1000,7 @@ private struct PlanningItemTypeRow: View {
 }
 
 struct PlanningItemDetailView: View {
+    @Environment(\.tutorialSession) private var tutorial
     @Environment(\.modelContext) private var modelContext
     let item: PlanningItemDisplay
     @State private var spendAccounts: [PlanningSourceDisplay] = []
@@ -1116,7 +1131,12 @@ struct PlanningItemDetailView: View {
         .background(AppPalette.appBackground)
         .navigationTitle(item.name)
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { reload() }
+        .onAppear {
+            reload()
+            if tutorial?.step?.target == .planningMovementDetails, movementEditorRequest == nil {
+                movementEditorRequest = request(nil)
+            }
+        }
         .sheet(item: $movementEditorRequest) { request in
             PlanningMovementEditorView(request: request) { draft in
                 let existingAlreadyAffectsSpendWise = draft.movement != nil && draft.movement?.affectMode != .planningOnly
@@ -1829,6 +1849,7 @@ struct PlanningMovementEditorView: View {
                         amount: $amount,
                         maximumAmount: 999_999, canConfirm: canContinue, onConfirm: save
                     )
+                    .tutorialField(.planningMovementDetails)
 
                     VStack(alignment: .leading, spacing: 12) {
                         DatePicker(planningText("Data", "Date"), selection: $date, displayedComponents: .date)
@@ -1887,10 +1908,12 @@ struct PlanningMovementEditorView: View {
                     }
                     .padding(16)
                     .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 22))
+                    .tutorialField(.planningMovementAffectMode)
                 }
                 .padding(16)
             }
             .background(AppPalette.appBackground)
+            .tutorialForm(.planningMovement, eligible: request.movement == nil)
             .navigationTitle(request.movement == nil ? planningText("Novo movimento", "New movement") : planningText("Editar movimento", "Edit movement"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

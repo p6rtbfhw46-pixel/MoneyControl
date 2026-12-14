@@ -35,10 +35,14 @@ struct AnalyticsSubscriptionList: View {
     }
 
     private func subtitle(for transaction: RecurringTransactionV2) -> String {
-        var parts = [transaction.startsAt.formatted(date: .abbreviated, time: .omitted)]
-        parts.append(transaction.frequency.capitalized)
+        let dateStyle = Date.FormatStyle(date: .abbreviated, time: .omitted)
+            .locale(Locale(identifier: AppStrings.currentLocaleIdentifier))
+        var parts = [transaction.startsAt.formatted(dateStyle)]
+        if let recurrence = transaction.recurrence {
+            parts.append(recurrence.title)
+        }
         if let day = transaction.occurrenceDay {
-            parts.append("Dia \(day)")
+            parts.append("\(AppStrings.text(.day)) \(day)")
         }
         return parts.joined(separator: " - ")
     }

@@ -86,12 +86,13 @@ struct CurrentAccountV2SummaryBar: View {
                         onTap: onOpenUnpaidExpenses
                     )
 
-                    CurrentAccountMonthRemainingCard(
-                        usesSidebarNavigation: usesSidebarNavigation,
-                        calculation: monthRemaining,
-                        isLoading: presentation == nil,
-                        onTap: onOpenMonthRemaining
-                    )
+                    if let monthRemaining {
+                        CurrentAccountMonthRemainingCard(
+                            usesSidebarNavigation: usesSidebarNavigation,
+                            calculation: monthRemaining,
+                            onTap: onOpenMonthRemaining
+                        )
+                    }
                 }
             }
         }

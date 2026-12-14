@@ -11,8 +11,6 @@ struct AccountsSettingsView: View {
 
     @State private var showsAccountEditor = false
     @State private var showsTransferEditor = false
-    @State private var showsQuickActions = false
-    @State private var showsIncomeEditor = false
     @State private var v2ViewModel: AccountsV2ViewModel?
 
     private var displayedTotalBalance: Double {
@@ -86,12 +84,6 @@ struct AccountsSettingsView: View {
                 }
             }
             .padding()
-            .padding(.bottom, 96)
-        }
-        .overlay(alignment: .bottomTrailing) {
-            accountsFloatingAddButton
-                .padding(.trailing, 16)
-                .padding(.bottom, 18)
         }
         .background(AppPalette.appBackground)
         .task {
@@ -107,72 +99,6 @@ struct AccountsSettingsView: View {
         }
         .sheet(isPresented: $showsTransferEditor, onDismiss: { v2ViewModel?.reload() }) {
             AccountTransferV2EditorView()
-        }
-        .sheet(isPresented: $showsIncomeEditor, onDismiss: { v2ViewModel?.reload() }) {
-            let primary = v2ViewModel?.rows.first(where: \.isPrimary) ?? v2ViewModel?.rows.first
-            TransactionEditorV2(request: V2TransactionEditorRequest(mode: .income,
-                periodKey: V2PeriodKey(date: .now, calendar: .current).rawValue, title: "", amountMinorUnits: 0,
-                currencyCode: primary?.currencyCode ?? AppPreferences.selectedCurrencyCode,
-                minorUnitScale: primary?.minorUnitScale ?? 2, kind: "income", scheduledDate: .now, accountID: primary?.id),
-                onSaved: presentSaveNoticeAfterEditorCloses)
-        }
-    }
-
-    private func presentSaveNoticeAfterEditorCloses(_ notice: SaveResultNotice) {
-        SaveResultNoticeCenter.shared.show(notice)
-        showsIncomeEditor = false
-    }
-
-    private var accountsFloatingAddButton: some View {
-        VStack(alignment: .trailing, spacing: 10) {
-            if showsQuickActions {
-                Button {
-                    showsIncomeEditor = true
-                    withAnimation(.snappy) {
-                        showsQuickActions = false
-                    }
-                } label: {
-                    HStack(spacing: 8) {
-                        Text(AppStrings.text(.income))
-                            .font(.subheadline.weight(.bold))
-                            .foregroundStyle(AppPalette.background)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
-                            .frame(width: 124, height: 34)
-                            .background(AppPalette.surface.opacity(0.98), in: Capsule())
-                            .shadow(color: AppPalette.background.opacity(0.12), radius: 8, y: 4)
-
-                        Image("QuickActionReceita")
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: 58, height: 58)
-                            .shadow(color: AppPalette.background.opacity(0.18), radius: 12, y: 7)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(AppStrings.text(.income))
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-
-            Button {
-                withAnimation(.snappy) {
-                    showsQuickActions.toggle()
-                }
-            } label: {
-                Image(systemName: showsQuickActions ? "xmark" : "plus")
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(AppPalette.background)
-                    .frame(width: 50, height: 50)
-                    .background(AppPalette.surface.opacity(0.98), in: Circle())
-                    .overlay {
-                        Circle()
-                            .strokeBorder(AppPalette.separator.opacity(0.85), lineWidth: 1)
-                    }
-                    .shadow(color: AppPalette.background.opacity(0.14), radius: 12, y: 6)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(AppStrings.text(.add))
         }
     }
 

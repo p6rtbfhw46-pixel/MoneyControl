@@ -229,6 +229,7 @@ struct CreditEditor: View {
             Form {
                 Section {
                     creditTypePicker
+                    .tutorialField(.newCreditType)
 
                     if type == .other {
                         TextField(CreditStrings.text(.creditName), text: $name)
@@ -253,7 +254,9 @@ struct CreditEditor: View {
                 Section {
                     if !isEditing {
                         MoneyAmountPicker(title: CreditStrings.text(.currentDebt), amount: $currentDebt, maximumAmount: 1_000_000, onConfirm: save)
+                        .tutorialField(.newCreditDebt)
                         MoneyAmountPicker(title: "\(CreditStrings.text(.creditLimit)) · \(CreditStrings.text(.optionalLimit))", amount: $creditLimit, maximumAmount: 1_000_000, onConfirm: save)
+                        .tutorialField(.newCreditLimit)
                     } else {
                         creditLimitDisclosure
                     }
@@ -277,6 +280,7 @@ struct CreditEditor: View {
             }
             .scrollContentBackground(.hidden)
             .background(AppPalette.appBackground)
+            .tutorialForm(.manageDebt, eligible: !isEditing)
             .navigationTitle(isEditing ? CreditStrings.text(.editCredit) : CreditStrings.text(.newCredit))
             .toolbarBackground(AppPalette.appBackground, for: .navigationBar)
             .toolbarColorScheme(.light, for: .navigationBar)

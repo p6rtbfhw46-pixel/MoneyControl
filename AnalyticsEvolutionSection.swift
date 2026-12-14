@@ -13,12 +13,6 @@ struct AnalyticsEvolutionSection: View {
     let savingsValue: String
     let creditPoints: [LightweightEvolutionPoint]
     let creditValue: String
-    let onLoad: () -> Void
-
-    private var shouldShowLoading: Bool {
-        isLoading || points.isEmpty
-    }
-
     private var hasChartData: Bool {
         points.contains { abs($0.value) > 0.009 }
     }
@@ -32,12 +26,14 @@ struct AnalyticsEvolutionSection: View {
             header
             kindSelector
 
-            if shouldShowLoading {
-                AnalyticsEvolutionLoadingView(
-                    isLoading: isLoading,
-                    tint: selectedKind.tint,
-                    onLoad: onLoad
-                )
+            if isLoading {
+                ProgressView(AppStrings.text(.temporalEvolutionLoading))
+                    .tint(selectedKind.tint)
+                    .frame(maxWidth: .infinity, minHeight: 180)
+            } else if points.isEmpty {
+                Text(AppStrings.text(.temporalEvolutionUnavailable))
+                    .foregroundStyle(AppPalette.mutedText)
+                    .frame(maxWidth: .infinity, minHeight: 120)
             } else {
                 metrics
                 chartContent

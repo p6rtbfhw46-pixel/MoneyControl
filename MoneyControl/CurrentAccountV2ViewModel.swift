@@ -67,7 +67,7 @@ final class CurrentAccountV2ViewModel {
                 NSDecimalNumber(decimal: MoneyV2Value(minorUnits: $0, currencyCode: account?.currencyCode ?? "EUR",
                     minorUnitScale: account?.minorUnitScale ?? 2).decimalValue).doubleValue
             }
-            remainingCalculation = try snapshot.map {
+            remainingCalculation = try snapshot.flatMap {
                 try repository.remainingCalculation(for: $0, filter: summaryFilter, filteredUnpaid: unpaid)
             }
             pageSize = max(1, transactionLimit)

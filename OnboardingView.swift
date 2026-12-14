@@ -49,13 +49,13 @@ struct OnboardingView: View {
         }
         .preferredColorScheme(.light)
         .id(currencyCode)
-        .alert("Continuar com saldo zero?", isPresented: $showsZeroBalanceConfirmation) {
-            Button("Cancelar", role: .cancel) {}
-            Button("OK") { complete(with: 0) }
+        .alert(AppStrings.localized("Continuar com saldo zero?", "Continue with a zero balance?"), isPresented: $showsZeroBalanceConfirmation) {
+            Button(AppStrings.text(.cancel), role: .cancel) {}
+            Button(AppStrings.text(.ok)) { complete(with: 0) }
         } message: {
-            Text("Não foi introduzido um saldo inicial. Pretende entrar na SpendWise com saldo zero?")
+            Text(AppStrings.localized("Não foi introduzido um saldo inicial. Pretende entrar na SpendWise com saldo zero?", "You haven’t entered an initial balance. Would you like to start with a zero balance?"))
         }
-        .alert("Não foi possível concluir", isPresented: Binding(
+        .alert(AppStrings.localized("Não foi possível concluir", "Couldn’t complete setup"), isPresented: Binding(
             get: { errorMessage != nil },
             set: { if !$0 { errorMessage = nil } }
         )) {
@@ -103,7 +103,7 @@ struct OnboardingView: View {
             onFinish()
         } catch {
             isSaving = false
-            errorMessage = "Tente novamente. Os seus dados não foram alterados."
+            errorMessage = AppStrings.localized("Tente novamente. Os seus dados não foram alterados.", "Try again. Your data hasn’t changed.")
         }
     }
 }
@@ -119,25 +119,25 @@ private struct WelcomePage: View {
                 .font(.system(size: 24, weight: .semibold))
                 .foregroundStyle(AppPalette.background)
                 .padding(.top, 20)
-            Text("O seu dinheiro, mais simples.")
+            Text(AppStrings.localized("O seu dinheiro, mais simples.", "Your money, made simple."))
                 .font(.system(size: 27, weight: .bold))
                 .foregroundStyle(AppPalette.background)
                 .multilineTextAlignment(.center)
                 .padding(.top, 42)
-            Text("Organize as suas despesas, acompanhe as suas\npoupanças e planeie o seu futuro.")
+            Text(AppStrings.localized("Organize as suas despesas, acompanhe as suas\npoupanças e planeie o seu futuro.", "Organise your expenses, track your savings and plan your future."))
                 .font(.system(size: 18))
                 .foregroundStyle(AppPalette.bodyText)
                 .multilineTextAlignment(.center)
                 .lineSpacing(4)
                 .padding(.top, 22)
             VStack(alignment: .leading, spacing: 22) {
-                BenefitRow("Controle o seu orçamento", image: "checkmark.circle")
-                BenefitRow("Crie objetivos financeiros", image: "checkmark.circle")
-                BenefitRow("Os seus dados são privados", image: "lock")
+                BenefitRow(AppStrings.localized("Controle o seu orçamento", "Manage your budget"), image: "checkmark.circle")
+                BenefitRow(AppStrings.localized("Crie objetivos financeiros", "Set financial goals"), image: "checkmark.circle")
+                BenefitRow(AppStrings.localized("Os seus dados são privados", "Your data stays private"), image: "lock")
             }
             .padding(.top, 38)
             Spacer(minLength: 24)
-            PrimaryButton(title: "Começar", action: onContinue)
+            PrimaryButton(title: AppStrings.localized("Começar", "Get started"), action: onContinue)
         }
         .padding(.horizontal, 24)
     }
@@ -169,13 +169,13 @@ private struct EssentialsPage: View {
             }
             .frame(height: 92)
 
-            Text("Comece pelo essencial")
+            Text(AppStrings.localized("Comece pelo essencial", "Start with the essentials"))
                 .font(.system(size: 27, weight: .bold))
                 .foregroundStyle(AppPalette.background)
                 .multilineTextAlignment(.center)
                 .padding(.top, 20)
 
-            Text("A SpendWise ajuda-o a organizar o presente e a preparar o futuro.")
+            Text(AppStrings.localized("A SpendWise ajuda-o a organizar o presente e a preparar o futuro.", "SpendWise helps you manage your money today and plan for the future."))
                 .font(.system(size: 17))
                 .foregroundStyle(AppPalette.bodyText)
                 .multilineTextAlignment(.center)
@@ -183,13 +183,13 @@ private struct EssentialsPage: View {
                 .padding(.top, 14)
 
             VStack(spacing: 12) {
-                essentialsRow("Organize o mês", "Registe despesas, rendimentos e pagamentos.", "calendar")
-                essentialsRow("Automatize as rotinas", "Configure o ordenado, subscrições e recorrências.", "arrow.triangle.2.circlepath")
-                essentialsRow("Acompanhe os seus objetivos", "Controle poupanças, créditos e planeamentos.", "target")
+                essentialsRow(AppStrings.localized("Organize o mês", "Plan your month"), AppStrings.localized("Registe despesas, rendimentos e pagamentos.", "Record expenses, income and payments."), "calendar")
+                essentialsRow(AppStrings.localized("Automatize as rotinas", "Automate regular transactions"), AppStrings.localized("Configure o ordenado, subscrições e recorrências.", "Set up your salary, subscriptions and other recurring transactions."), "arrow.triangle.2.circlepath")
+                essentialsRow(AppStrings.localized("Acompanhe os seus objetivos", "Track your goals"), AppStrings.localized("Controle poupanças, créditos e planeamentos.", "Track savings, credit and plans."), "target")
             }
             .padding(.top, 22)
 
-            Text("Não precisa de configurar tudo agora. Pode voltar a cada área quando precisar.")
+            Text(AppStrings.localized("Não precisa de configurar tudo agora. Pode voltar a cada área quando precisar.", "You can set things up as you go. Return to any section whenever you need it."))
                 .font(.system(size: 14))
                 .foregroundStyle(AppPalette.mutedText)
                 .multilineTextAlignment(.center)
@@ -197,7 +197,7 @@ private struct EssentialsPage: View {
                 .padding(.top, 18)
 
             Spacer(minLength: 18)
-            PrimaryButton(title: "Continuar", action: onContinue)
+            PrimaryButton(title: AppStrings.text(.continueAction), action: onContinue)
         }
         .padding(.horizontal, 24)
     }
@@ -240,23 +240,23 @@ private struct BalancePage: View {
         VStack(spacing: 0) {
             Spacer(minLength: 20)
             WalletMark().frame(height: 108)
-            Text("Qual é o seu saldo inicial?")
+            Text(AppStrings.localized("Qual é o seu saldo inicial?", "What’s your initial balance?"))
                 .font(.system(size: 27, weight: .bold))
                 .foregroundStyle(AppPalette.background)
                 .multilineTextAlignment(.center)
                 .padding(.top, 24)
-            Text("Introduza o valor que tem atualmente disponível na\nsua conta principal.")
+            Text(AppStrings.localized("Introduza o valor que tem atualmente disponível na\nsua conta principal.", "Enter the amount currently available in your main account."))
                 .font(.system(size: 18))
                 .foregroundStyle(AppPalette.bodyText)
                 .multilineTextAlignment(.center)
                 .lineSpacing(4)
                 .padding(.top, 18)
             VStack(spacing: 18) {
-                Text("Saldo inicial")
+                Text(AppStrings.text(.initialBalance))
                     .font(.system(size: 18))
                     .foregroundStyle(AppPalette.bodyText)
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    TextField("0,00", text: $amountText)
+                    TextField(AppStrings.localized("0,00", "0.00"), text: $amountText)
                         .font(.system(size: 34, weight: .bold))
                         .foregroundStyle(AppPalette.background)
                         .multilineTextAlignment(.trailing)
@@ -273,7 +273,7 @@ private struct BalancePage: View {
             .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 20))
             .padding(.top, 24)
             Label {
-                Text("Poderá adicionar outras contas e movimentos mais tarde.")
+                Text(AppStrings.localized("Poderá adicionar outras contas e movimentos mais tarde.", "You can add other accounts and transactions later."))
                     .font(.system(size: 16))
                     .foregroundStyle(AppPalette.bodyText)
             } icon: {
@@ -282,9 +282,9 @@ private struct BalancePage: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 20)
             Spacer(minLength: 20)
-            PrimaryButton(title: "Entrar na SpendWise", isLoading: isSaving, action: onFinish)
+            PrimaryButton(title: AppStrings.localized("Entrar na SpendWise", "Open SpendWise"), isLoading: isSaving, action: onFinish)
                 .disabled(isSaving || isAmountFocused)
-            Button("Começar com saldo zero", action: onZero)
+            Button(AppStrings.localized("Começar com saldo zero", "Start with a zero balance"), action: onZero)
                 .font(.system(size: 16))
                 .foregroundStyle(AppPalette.bodyText)
                 .disabled(isSaving)
@@ -377,7 +377,7 @@ private struct PageIndicator: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Página \(page + 1) de 3")
+        .accessibilityLabel(AppStrings.localized("Página \(page + 1) de 3", "Page \(page + 1) of 3"))
     }
 }
 

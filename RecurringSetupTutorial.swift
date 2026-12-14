@@ -14,8 +14,8 @@ extension SpendWiseTutorials {
                 target: .recurringSummary,
                 title: isPortuguese ? "Automatize o seu mês" : "Automate your month",
                 message: isPortuguese
-                    ? "Pode chegar a esta área através de Gestão > Recorrentes. Os movimentos recorrentes ajudam a prever o dinheiro que entra, os compromissos fixos e a margem que fica disponível todos os meses."
-                    : "You can reach this area through Management > Recurring. Recurring movements help you forecast incoming money, fixed commitments, and the amount left available every month.",
+                    ? "Ao indicar o valor e a frequência de cada receita e despesa, consegue prever quanto vai receber, quanto vai pagar e quanto lhe sobra por mês."
+                    : "Enter the amount and frequency of each income and expense to see how much you expect to receive, pay and have left each month.",
                 advanceMode: .nextButton
             ),
             TutorialStep(
