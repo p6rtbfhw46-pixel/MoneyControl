@@ -993,7 +993,39 @@ struct TransactionEditor: View {
                     message: AppStrings.text(.linkedTrackingOptionalHelpMessage)
                 )
             }
+            if let credit = activeCreditAccounts.first(where: { $0.id == selectedCreditID }) {
+                repaymentPreview(credit)
+            }
         }
+    }
+
+    private func repaymentPreview(_ credit: CreditAccountV2) -> some View {
+        let debt = max(0, credit.currentBalanceMinorUnits)
+        let scheduled = MoneyV2Value(legacyDouble: amountValue, currencyCode: credit.currencyCode, minorUnitScale: 2).minorUnits
+        let pending = max(0, scheduled - request.paidAmountMinorUnits)
+        let remaining = max(0, debt - pending)
+        func money(_ units: Int64) -> String {
+            let value = MoneyV2Value(minorUnits: units, currencyCode: credit.currencyCode, minorUnitScale: 2)
+            return NSDecimalNumber(decimal: value.decimalValue).doubleValue.currencyText
+        }
+        return VStack(alignment: .leading, spacing: 8) {
+            LabeledContent(AppStrings.localized("Dívida atual", "Current debt"), value: money(debt))
+            LabeledContent(request.paidAmountMinorUnits > 0
+                ? AppStrings.localized("Por pagar neste movimento", "Still due on this payment")
+                : AppStrings.localized("Pagamento agendado", "Scheduled payment"), value: money(pending))
+            Divider()
+            LabeledContent(AppStrings.localized("Dívida após o pagamento", "Debt after payment"), value: money(remaining))
+                .font(.subheadline.bold()).foregroundStyle(AppPalette.mediumBlue)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("transaction.remainingDebt")
+            if pending > debt {
+                Text(AppStrings.localized("O pagamento excede a dívida em ", "Payment exceeds the debt by ") + money(pending))
+                    .foregroundStyle(AppPalette.primary).bold()
+            }
+        }
+        .font(.caption.monospacedDigit())
+        .padding(12)
+        .background(AppPalette.mediumBlue.opacity(0.09), in: RoundedRectangle(cornerRadius: 12))
     }
 
     @ViewBuilder

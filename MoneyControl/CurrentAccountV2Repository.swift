@@ -6,6 +6,7 @@ struct CurrentAccountV2TransactionSnapshot: Sendable, Identifiable {
     let occurrenceIdentity: String
     let scheduledDate: Date
     let descriptionText: String
+    let currencyCode: String
     let scheduledAmountMinorUnits: Int64
     let paidOrReceivedAmountMinorUnits: Int64
     let kind: String
@@ -43,6 +44,7 @@ struct CurrentAccountV2TransactionSnapshot: Sendable, Identifiable {
         occurrenceIdentity = transaction.occurrenceIdentity
         scheduledDate = transaction.scheduledDate
         descriptionText = transaction.descriptionText
+        currencyCode = transaction.currencyCode
         scheduledAmountMinorUnits = transaction.scheduledAmountMinorUnits
         paidOrReceivedAmountMinorUnits = transaction.paidOrReceivedAmountMinorUnits
         kind = transaction.kind
@@ -111,6 +113,13 @@ struct CurrentAccountV2Snapshot: Sendable {
     let matchingTransactionCount: Int
     let summary: CurrentAccountV2SummarySnapshot?
     let accountBalances: [CurrentAccountV2BalanceSnapshot]
+
+    // Forecasts use the primary account currency when bank balances cannot be combined.
+    var currencyScope: String? {
+        guard let code = accountBalances.first?.currencyCode,
+              accountBalances.contains(where: { $0.currencyCode != code }) else { return nil }
+        return code
+    }
 }
 
 struct CurrentAccountV2Filter: Hashable {
@@ -123,10 +132,8 @@ struct CurrentAccountV2Filter: Hashable {
     func matches(isIncome: Bool, paid: Bool, category: String?, name: String?, title: String, description: String?) -> Bool {
         if isIncome {
             guard categories.isEmpty, expenseType.isEmpty else { return false }
-            if income == .all && payment != .all { return false }
             if income != .all && (income == .received) != paid { return false }
         } else {
-            if payment == .all && income != .all { return false }
             if payment != .all && (payment == .paid) != paid { return false }
             if !categories.isEmpty && !categories.contains(where: { $0.rawValue == category }) { return false }
             if !expenseType.isEmpty && (name ?? title) != expenseType { return false }
@@ -324,15 +331,17 @@ final class CurrentAccountV2Repository {
             return nil
         }
 
+        let scope = snapshot.currencyScope
         let reserved = try context.fetch(FetchDescriptor<MonthlyTransactionV2>(predicate: #Predicate {
             $0.kind == "income" && $0.periodKey <= key && ($0.budgetPeriodKey ?? 0) > key
                 && $0.paidOrReceivedAmountMinorUnits > 0 && !$0.isExcluded && !$0.isCancelled
-        })).reduce(Int64.zero) { $0 + $1.paidOrReceivedAmountMinorUnits }
+        })).filter { scope == nil || $0.currencyCode == scope }.reduce(Int64.zero) { $0 + $1.paidOrReceivedAmountMinorUnits }
         let pending = try context.fetch(FetchDescriptor<MonthlyTransactionV2>(predicate: #Predicate {
             $0.periodKey == key && $0.kind == "income" && ($0.budgetPeriodKey ?? key) == key
                 && $0.status != "paid" && !$0.isExcluded && !$0.isCancelled
         })).filter { row in
-            filter?.matches(isIncome: true, paid: false, category: nil, name: nil,
+            if let scope, row.currencyCode != scope { return false }
+            return filter?.matches(isIncome: true, paid: false, category: nil, name: nil,
                             title: row.descriptionText, description: row.incomeDescription) ?? true
         }.reduce(Int64.zero) { $0 + max(0, $1.scheduledAmountMinorUnits - $1.paidOrReceivedAmountMinorUnits) }
         let account = snapshot.accountBalances.first
@@ -341,26 +350,48 @@ final class CurrentAccountV2Repository {
                                                   minorUnitScale: account?.minorUnitScale ?? 2).decimalValue).doubleValue
         }
 
-        var base = snapshot.accountBalances.reduce(Int64.zero) { $0 + $1.currentBalanceMinorUnits } - reserved
+        var base = snapshot.accountBalances.filter { scope == nil || $0.currencyCode == scope }.reduce(Int64.zero) { $0 + $1.currentBalanceMinorUnits } - reserved
         for offset in 0...2 {
             let period = current.addingMonths(offset).rawValue
-            let summary = try fetchSummary(periodKey: period)
-            let income = offset == 0 ? pending : summary?.projectedIncomeMinorUnits ?? 0
-            let unpaid = (period == selected ? filteredUnpaid : nil) ?? summary?.unpaidExpensesMinorUnits ?? 0
+            let income: Int64
+            let unpaid: Int64
+            if let scope {
+                if offset == 0 {
+                    income = pending
+                } else {
+                    let query = FetchDescriptor<MonthlyTransactionV2>(predicate: #Predicate {
+                        $0.currencyCode == scope && $0.kind == "income" && ($0.budgetPeriodKey ?? $0.periodKey) == period
+                            && !$0.isCancelled && !$0.isExcluded
+                    })
+                    income = try context.fetch(query).reduce(0) { $0 + $1.scheduledAmountMinorUnits }
+                }
+                if period == selected, let filteredUnpaid {
+                    unpaid = filteredUnpaid
+                } else {
+                    let expenseFilter = period == selected ? (filter ?? .init()) : .init()
+                    unpaid = try unpaidExpenses(periodKey: period, filter: expenseFilter, currency: scope)
+                }
+            } else {
+                let summary = try fetchSummary(periodKey: period)
+                income = offset == 0 ? pending : summary?.projectedIncomeMinorUnits ?? 0
+                unpaid = (period == selected ? filteredUnpaid : nil) ?? summary?.unpaidExpensesMinorUnits ?? 0
+            }
             if period == selected {
-                return MonthRemainingCalculation(base: amount(base), income: amount(income), unpaidExpenses: amount(unpaid))
+                return MonthRemainingCalculation(base: amount(base), income: amount(income), unpaidExpenses: amount(unpaid), currencyCode: scope)
             }
             base += income - unpaid
         }
         return nil
     }
 
-    func unpaidExpenses(periodKey: Int, filter: CurrentAccountV2Filter) throws -> Int64 {
+    func unpaidExpenses(periodKey: Int, filter: CurrentAccountV2Filter, currency: String? = nil) throws -> Int64 {
         var descriptor = FetchDescriptor<MonthlyTransactionV2>(
             predicate: transactionPredicate(periodKey: periodKey, kind: "expense", status: "unpaid"))
         descriptor.propertiesToFetch = [\.descriptionText, \.expenseName, \.category, \.scheduledAmountMinorUnits, \.paidOrReceivedAmountMinorUnits]
+        if currency != nil { descriptor.propertiesToFetch.append(\.currencyCode) }
         var total: Int64 = 0
         try context.enumerate(descriptor, batchSize: 200) { row in
+            if let currency, row.currencyCode != currency { return }
             if filter.matches(isIncome: false, paid: false, category: row.category, name: row.expenseName,
                               title: row.descriptionText, description: nil) {
                 total += max(0, row.scheduledAmountMinorUnits - row.paidOrReceivedAmountMinorUnits)

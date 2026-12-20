@@ -51,6 +51,8 @@ final class AnalyticsV2ViewModel {
     private var categoryTotals: [Int: [ExpenseCategory: Int64]] = [:]
     private let repositoryContext: DatabaseV2RepositoryContext
     private(set) var snapshot: AnalyticsV2Snapshot?
+    private(set) var balancesByCurrency: [AnalyticsV2Snapshot] = []
+    var currencyScope: String? { balancesByCurrency.count > 1 ? snapshot?.currencyCode : nil }
     private(set) var periodClosingBalances: [Int: Int64] = [:]
     private(set) var savingHistory: [(date: Date, balanceMinorUnits: Int64)] = []
     private(set) var creditHistory: [(date: Date, balanceMinorUnits: Int64)] = []
@@ -91,23 +93,31 @@ final class AnalyticsV2ViewModel {
         }
 
         do {
-            let accounts = try repositoryContext.spendAccounts.allAccounts()
-            let savings = try repositoryContext.savingAccounts.allAccounts()
-            let credits = try repositoryContext.creditAccounts.allAccounts()
-
-            let currencyCode = accounts.first?.currencyCode
-                ?? savings.first?.currencyCode
-                ?? credits.first?.currencyCode
-                ?? AppPreferences.selectedCurrencyCode
-            let scale = accounts.first?.minorUnitScale ?? 2
-
-            snapshot = AnalyticsV2Snapshot(
-                currentAccountMinorUnits: accounts.reduce(0) { $0 + $1.currentBalanceMinorUnits },
-                savingsMinorUnits: savings.reduce(0) { $0 + $1.currentBalanceMinorUnits },
-                creditDebtMinorUnits: credits.reduce(0) { $0 + $1.currentBalanceMinorUnits },
-                currencyCode: currencyCode.isEmpty ? "EUR" : currencyCode,
-                minorUnitScale: scale
-            )
+            let banks = try repositoryContext.spendAccounts.allAccounts()
+            let activeSavings = try repositoryContext.savingAccounts.allAccounts().filter { $0.status == "active" }
+            let allCredits = try repositoryContext.creditAccounts.allAccounts()
+            let codes = Set(banks.map(\.currencyCode) + activeSavings.map(\.currencyCode) + allCredits.map(\.currencyCode))
+            let preferred = AppPreferences.selectedCurrencyCode
+            let currencyCode = codes.contains(preferred) ? preferred :
+                (banks.first(where: \.isPrimary)?.currencyCode ?? codes.sorted().first ?? preferred)
+            let savings = activeSavings.filter { $0.currencyCode == currencyCode }
+            let credits = allCredits.filter { $0.currencyCode == currencyCode }
+            // Never combine nominal values across currencies. Most stores have one group.
+            balancesByCurrency = (codes.isEmpty ? [currencyCode] : codes.sorted()).map { code in
+                let accounts = banks.filter { $0.currencyCode == code }
+                let scale = accounts.first?.minorUnitScale ?? 2
+                func units(_ amount: Int64, _ fromScale: Int = 2) -> Int64 {
+                    if scale == fromScale { return amount }
+                    let money = MoneyV2Value(minorUnits: amount, currencyCode: code, minorUnitScale: fromScale)
+                    return MoneyV2Value(decimalValue: money.decimalValue, currencyCode: code, minorUnitScale: scale).minorUnits
+                }
+                return AnalyticsV2Snapshot(
+                    currentAccountMinorUnits: accounts.reduce(0) { $0 + units($1.currentBalanceMinorUnits, $1.minorUnitScale) },
+                    savingsMinorUnits: activeSavings.filter { $0.currencyCode == code }.reduce(0) { $0 + units($1.currentBalanceMinorUnits) },
+                    creditDebtMinorUnits: allCredits.filter { $0.currencyCode == code }.reduce(0) { $0 + units($1.currentBalanceMinorUnits) },
+                    currencyCode: code, minorUnitScale: scale)
+            }
+            snapshot = balancesByCurrency.first { $0.currencyCode == currencyCode }
             transactionYears = try recordedYears()
             let summaries = try repositoryContext.summaries.allSummaries()
             periodClosingBalances = summaries.reduce(into: [:]) { result, summary in
@@ -119,6 +129,10 @@ final class AnalyticsV2ViewModel {
                                      .savingsAndDebt: summary.savingsAndDebtMinorUnits,
                                      .needs: summary.projectedExpensesMinorUnits - summary.wantsMinorUnits - summary.savingsAndDebtMinorUnits])
             })
+            if let currencyScope {
+                // Stored monthly summaries have no currency dimension.
+                try scopeMonthlyTotals(to: currencyScope, banks: banks)
+            }
             let savingIDs = Set(savings.map(\.id))
             creditNames = Dictionary(uniqueKeysWithValues: credits.map { ($0.id, $0.name) })
             let calendar = Calendar.current
@@ -136,6 +150,7 @@ final class AnalyticsV2ViewModel {
             lastError = nil
         } catch {
             snapshot = nil
+            balancesByCurrency = []
             transactionYears = []
             creditSpending = [:]
             coveredRepayments = [:]
@@ -146,6 +161,20 @@ final class AnalyticsV2ViewModel {
             savingHistory = []
             creditHistory = []
             lastError = error
+        }
+    }
+
+    private func scopeMonthlyTotals(to code: String, banks: [SpendAccountV2]) throws {
+        var running = banks.filter { $0.currencyCode == code }.reduce(Int64.zero) { $0 + $1.initialBalanceMinorUnits }
+        var changes: [Int: Int64] = [:]
+        var query = FetchDescriptor<AccountMovementV2>(predicate: #Predicate { $0.currencyCode == code })
+        query.propertiesToFetch = [\.occurredAt, \.amountMinorUnits]
+        try context.enumerate(query, batchSize: 200) { row in
+            changes[V2PeriodKey(date: row.occurredAt, calendar: .current).rawValue, default: 0] += row.amountMinorUnits
+        }
+        for key in Set(periodClosingBalances.keys).union(changes.keys).sorted() {
+            running += changes[key, default: 0]
+            periodClosingBalances[key] = running
         }
     }
 
@@ -178,7 +207,7 @@ final class AnalyticsV2ViewModel {
         var changes: [Date: DailyCashChange] = [:]
         let accounts = try repositoryContext.spendAccounts.allAccounts()
         let scaleByAccount = Dictionary(uniqueKeysWithValues: accounts.map { ($0.id, $0.minorUnitScale) })
-        for account in accounts {
+        for account in accounts where currencyScope == nil || account.currencyCode == currencyScope {
             let id = account.id
             let cutoff = min(tomorrow, endExclusive)
             let movements = try context.fetch(FetchDescriptor<AccountMovementV2>(
@@ -219,6 +248,7 @@ final class AnalyticsV2ViewModel {
                 && $0.scheduledAmountMinorUnits > $0.paidOrReceivedAmountMinorUnits
         }, sortBy: [SortDescriptor(\.scheduledDate), SortDescriptor(\.id)]))
         return rows.compactMap { row -> (Date, MonthlyTransactionV2)? in
+            if let currencyScope, row.currencyCode != currencyScope { return nil }
             var day = calendar.startOfDay(for: row.scheduledDate)
             if day < tomorrow || row.wholeMonthExpense == true {
                 guard let next = calendar.dateInterval(of: .month, for: day)?.end,
@@ -235,7 +265,7 @@ final class AnalyticsV2ViewModel {
         let history = savings ? savingHistory : creditHistory
         let today = calendar.startOfDay(for: today)
         var debts = Dictionary(uniqueKeysWithValues: try repositoryContext.creditAccounts.allAccounts().map { ($0.id, $0.currentBalanceMinorUnits) })
-        let savingIDs = Set(try repositoryContext.savingAccounts.allAccounts().map(\.id))
+        let savingIDs = Set(try repositoryContext.savingAccounts.allAccounts().filter { $0.status == "active" && $0.currencyCode == snapshot.currencyCode }.map(\.id))
         var changes: [Date: Int64] = [:]
         for (day, row) in try forecastRows(today: today, endExclusive: endExclusive, calendar: calendar) where row.kind == "expense" {
             let units = row.scheduledAmountMinorUnits - row.paidOrReceivedAmountMinorUnits
@@ -317,6 +347,15 @@ final class AnalyticsV2ViewModel {
         var totals: [ExpenseCategory: Int64] = [:]
         for month in months {
             let key = V2PeriodKey(date: month, calendar: calendar).rawValue
+            if let code = currencyScope {
+                let query = FetchDescriptor<MonthlyTransactionV2>(predicate: #Predicate {
+                    $0.periodKey == key && $0.currencyCode == code && $0.kind == "expense" && !$0.isCancelled && !$0.isExcluded
+                })
+                for row in (try? context.fetch(query)) ?? [] {
+                    totals[expenseCategory(row.category), default: 0] += row.scheduledAmountMinorUnits
+                }
+                continue
+            }
             for (category, amount) in categoryTotals[key] ?? [:] {
                 totals[category, default: 0] += amount
             }
@@ -445,6 +484,7 @@ final class AnalyticsV2ViewModel {
             }
             do {
                 try context.enumerate(query, batchSize: 200) { row in
+                    if let code = self.currencyScope, row.currencyCode != code { return }
                     let type = self.expenseType(for: row)
                     let (scheduled, paid) = self.spendingAmounts(row)
                     guard scheduled > 0 else { return }
@@ -482,7 +522,7 @@ final class AnalyticsV2ViewModel {
                 let query = FetchDescriptor<CreditMovementV2>(predicate: #Predicate {
                     $0.occurredAt >= start && $0.occurredAt < end && $0.amountMinorUnits > 0
                 })
-                for movement in (try? context.fetch(query)) ?? [] where purchaseType(movement) == type {
+                for movement in (try? context.fetch(query)) ?? [] where creditNames[movement.creditAccountID] != nil && purchaseType(movement) == type {
                     let credit = creditNames[movement.creditAccountID] ?? CreditStrings.text(.credit)
                     let note = movement.note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                     let value = amount(movement.amountMinorUnits)
@@ -494,6 +534,7 @@ final class AnalyticsV2ViewModel {
             }
             guard let transactions = try? repositoryContext.transactions.allTransactions(periodKey: key) else { continue }
             for transaction in transactions where transaction.kind.lowercased() != "income" && !transaction.isExcluded && !transaction.isCancelled {
+                if let currencyScope, transaction.currencyCode != currencyScope { continue }
                 guard expenseType(for: transaction) == type else { continue }
                 let (scheduled, paid) = spendingAmounts(transaction)
                 lines.append(AnalyticsExpenseDetailLine(

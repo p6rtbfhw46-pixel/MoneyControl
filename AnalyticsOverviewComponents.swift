@@ -104,7 +104,7 @@ private struct AnalyticsOverviewMetrics: View {
                 icon: "creditcard",
                 title: CreditStrings.text(.settingsTitle),
                 subtitle: AppStrings.text(.annualSimulationCreditTitle),
-                value: (-creditDebtTotal).currencyText,
+                value: (creditDebtTotal == 0 ? 0 : -creditDebtTotal).currencyText,
                 tint: AppPalette.primary,
                 usesWideLayout: usesWideLayout,
                 action: onCredits
@@ -358,5 +358,26 @@ struct AnalyticsHistoryAccessCard: View {
         }
         .buttonStyle(.plain)
         .frame(maxWidth: .infinity)
+    }
+}
+
+struct AnalyticsCurrencySummary: View {
+    let group: AnalyticsV2Snapshot
+
+    private func amount(_ value: Double) -> String {
+        value.formatted(.currency(code: group.currencyCode))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(group.currencyCode).font(.headline)
+            FinancialFormulaLine(label: AppStrings.text(.currentAccount), value: amount(group.currentAccount))
+            FinancialFormulaLine(label: SavingsStrings.text(.settingsTitle), value: amount(group.savings))
+            FinancialFormulaLine(label: CreditStrings.text(.settingsTitle), value: amount(group.creditDebt))
+            Divider()
+            FinancialFormulaLine(label: AppStrings.text(.netWorthTitle), value: amount(group.netWorth), emphasized: true)
+        }
+        .padding()
+        .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 16))
     }
 }

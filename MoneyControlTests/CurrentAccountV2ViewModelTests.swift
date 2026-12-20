@@ -5,6 +5,33 @@ import Testing
 
 @MainActor
 struct CurrentAccountV2ViewModelTests {
+    @Test func paymentAndIncomeStatusesAreIndependentBeforePaging() throws {
+        let container = try SpendWiseV2PreviewContainer.makeInMemory()
+        let context = ModelContext(container)
+        let now = Date()
+        let key = V2PeriodKey(date: now, calendar: .current)
+        let period = MonthlyPeriodV2(periodKey: key.rawValue, year: key.year, month: key.month)
+        context.insert(period)
+        for (kind, status) in [("expense","paid"), ("expense","partiallyPaid"), ("income","received"), ("income","projected")] {
+            context.insert(MonthlyTransactionV2(occurrenceIdentity: status, periodID: period.id,
+                periodKey: key.rawValue, occurrenceKey: status, scheduledDate: now, descriptionText: status,
+                scheduledAmountMinorUnits: 1000, paidOrReceivedAmountMinorUnits: status == "partiallyPaid" ? 300 : 0,
+                currencyCode: "EUR", kind: kind, status: status))
+        }
+        try context.save()
+        let repo = CurrentAccountV2Repository(context: context)
+        for payment in CurrentAccountPaymentFilter.allCases {
+            for income in CurrentAccountIncomeFilter.allCases {
+                let filter = CurrentAccountV2Filter(payment: payment, income: income)
+                let index = try repo.listIndex(periodKey: key.rawValue, kind: nil, status: nil,
+                                               order: .nameAscending, filter: filter)
+                let expected = (payment == .all ? 2 : 1) + (income == .all ? 2 : 1)
+                #expect(index.ids.count == expected)
+                #expect(try repo.unpaidExpenses(periodKey: key.rawValue, filter: filter) == (payment == .paid ? 0 : 700))
+            }
+        }
+    }
+
     @Test
     func allSevenOrdersApplyBeforePagingAndKeepStableTies() throws {
         let container = try SpendWiseV2PreviewContainer.makeInMemory()

@@ -66,7 +66,7 @@ struct MovementHistoryV2Repository {
     let context: ModelContext
 
     struct Cursor {
-        var offsets = [0, 0, 0]
+        var offsets = [0, 0, 0, 0]
     }
 
     struct Page {
@@ -76,7 +76,7 @@ struct MovementHistoryV2Repository {
     }
 
     func page(from start: Date, until end: Date, scale: Int, after cursor: Cursor? = nil,
-              limit: Int = 100) throws -> Page {
+              limit: Int = 100, currency: String? = nil) throws -> Page {
         let size = max(limit, 1)
         let banks = Dictionary(uniqueKeysWithValues: try context.fetch(FetchDescriptor<SpendAccountV2>()).map { ($0.id, $0.name) })
         let savings = Dictionary(uniqueKeysWithValues: try context.fetch(FetchDescriptor<SavingAccountV2>()).map { ($0.id, $0.name) })
@@ -132,7 +132,7 @@ struct MovementHistoryV2Repository {
         try collect(0, FetchDescriptor<AccountMovementV2>(predicate: #Predicate {
             $0.occurredAt >= start && $0.occurredAt < end && $0.effectRole != "transferCredit" && $0.effectRole != "creditAdvance"
         }, sortBy: [SortDescriptor(\.occurredAt, order: .reverse), SortDescriptor(\.effectID)]),
-        units: { $0.amountMinorUnits }) { row in
+        units: { currency == nil || $0.currencyCode == currency ? $0.amountMinorUnits : nil }) { row in
             transactionByLine["bank-" + row.effectID] = row.transactionID
             let action: AuditLogAction
             switch row.effectRole {
@@ -146,19 +146,52 @@ struct MovementHistoryV2Repository {
                         row.note, row.amountMinorUnits, action)
         }
         try collect(1, FetchDescriptor<SavingMovementV2>(predicate: #Predicate {
-            $0.occurredAt >= start && $0.occurredAt < end && $0.kind != "openingBalance"
+            $0.occurredAt >= start && $0.occurredAt < end && $0.kind != "openingBalance" && $0.kind != "transferIn"
         }, sortBy: [SortDescriptor(\.occurredAt, order: .reverse), SortDescriptor(\.effectID)]),
-        units: { $0.effectID.hasPrefix("linked::") || received.contains("saving-income::" + $0.effectID) ? nil : $0.amountMinorUnits }) { row in
-            line("saving-" + row.effectID, row.occurredAt, savings[row.savingAccountID] ?? SavingsStrings.text(.saving),
+        units: { (currency != nil && $0.currencyCode != currency) || $0.effectID.hasPrefix("linked::") || received.contains("saving-income::" + $0.effectID) ? nil : $0.amountMinorUnits }) { row in
+            if row.kind == "transferOut" {
+                return line("saving-" + row.effectID, row.occurredAt, savings[row.savingAccountID] ?? SavingsStrings.text(.saving),
+                            AuditLogAction.accountTransfer.title, row.note, row.amountMinorUnits, .accountTransfer)
+            }
+            return line("saving-" + row.effectID, row.occurredAt, savings[row.savingAccountID] ?? SavingsStrings.text(.saving),
                  SavingMovementKind(rawValue: row.kind)?.title ?? SavingsStrings.text(.saving), row.note, row.amountMinorUnits, .savingMovementCreated)
         }
         try collect(2, FetchDescriptor<CreditMovementV2>(predicate: #Predicate {
             $0.occurredAt >= start && $0.occurredAt < end && $0.kind != "openingBalance"
         }, sortBy: [SortDescriptor(\.occurredAt, order: .reverse), SortDescriptor(\.effectID)]),
-        units: { $0.effectID.hasPrefix("linked::") ? nil : $0.amountMinorUnits }) { row in
+        units: { (currency != nil && $0.currencyCode != currency) || $0.effectID.hasPrefix("linked::") ? nil : $0.amountMinorUnits }) { row in
             line("credit-" + row.effectID, row.occurredAt, credits[row.creditAccountID] ?? CreditStrings.text(.credit),
                  CreditMovementKind(rawValue: row.kind)?.title ?? CreditStrings.text(.credit), row.note ?? row.expenseName,
                  -row.amountMinorUnits, .creditMovementCreated)
+        }
+        // The source posting is removed with a deleted account. Its original
+        // transfer audit event remains, including the route and operation ID.
+        let transfer = AuditLogAction.accountTransfer.rawValue
+        var incoming = Set<String>()
+        if let currency {
+            var bankCredits = FetchDescriptor<AccountMovementV2>(predicate: #Predicate {
+                $0.occurredAt >= start && $0.occurredAt < end && $0.currencyCode == currency && $0.effectRole == "transferCredit"
+            })
+            bankCredits.propertiesToFetch = [\.operationID]
+            var savingCredits = FetchDescriptor<SavingMovementV2>(predicate: #Predicate {
+                $0.occurredAt >= start && $0.occurredAt < end && $0.currencyCode == currency && $0.kind == "transferIn"
+            })
+            savingCredits.propertiesToFetch = [\.operationID]
+            incoming.formUnion(try context.fetch(bankCredits).map(\.operationID))
+            incoming.formUnion(try context.fetch(savingCredits).map(\.operationID))
+        }
+        try collect(3, FetchDescriptor<AuditLogEntryV2>(predicate: #Predicate {
+            $0.date >= start && $0.date < end && $0.action == transfer && $0.savingID != nil
+        }, sortBy: [SortDescriptor(\.date, order: .reverse), SortDescriptor(\.eventIdentity)]),
+        units: { event in
+            guard event.eventIdentity.hasPrefix("transfer::"), let saving = event.savingID,
+                  let amount = event.amountMinorUnits, amount > 0 else { return nil }
+            if currency != nil && !incoming.contains(event.operationID ?? "") { return nil }
+            let missing = event.accountID.map { banks[$0] == nil } ?? (savings[saving] == nil)
+            return missing ? -amount : nil
+        }) { event in
+            line("archived-" + event.eventIdentity, event.date, event.details ?? event.title,
+                 AuditLogAction.accountTransfer.title, event.note, -(event.amountMinorUnits ?? 0), .accountTransfer)
         }
         candidates.sort {
             if $0.line.date != $1.line.date { return $0.line.date > $1.line.date }

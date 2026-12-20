@@ -5,6 +5,21 @@ import Testing
 
 @MainActor
 struct DatabaseV2AreaRepositoryTests {
+    @Test @MainActor
+    func savingsScenarioRoundsEachMonthAndSkipsExcludedOrNegativeMonths() {
+        let details = [800.0, 800, -50, 800, 1.03].enumerated().map { index, amount in
+            SavingsPotentialMonthDetail(month: Date.monthStart(month: index + 1, year: 2026),
+                                        recurringIncome: 950, recurringExpenses: 950 - amount)
+        }
+        let plan = SavingsReinforcement(details: details, percent: 25, excluded: [2])
+        #expect(plan.months.map(\.extra) == [200, 0, 0, 200, Decimal(26) / 100])
+        #expect(plan.total == Decimal(40026) / 100)
+        #expect(plan.firstMonth(reaching: 400) == details[3].month)
+        #expect(plan.firstMonth(reaching: 401) == nil)
+        #expect(plan.firstMonth(reaching: 0) == nil)
+        #expect(SavingsReinforcement(details: details, percent: 100, excluded: Set(1...12)).total == 0)
+    }
+
     @Test
     func analyticsHistoryCountsLivePostingsOnceAcrossTiedPages() throws {
         let container = try SpendWiseV2PreviewContainer.makeInMemory()

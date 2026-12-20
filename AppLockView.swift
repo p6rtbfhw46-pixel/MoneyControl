@@ -37,7 +37,7 @@ enum AppLockService {
         case .opticID:
             return "Optic ID"
         default:
-            return "biometria"
+            return AppStrings.localized("biometria", "biometrics")
         }
     }
 
@@ -127,20 +127,20 @@ struct AppLockView: View {
     private var title: String {
         switch mode {
         case .setup:
-            isConfirmingPIN ? "Confirmar código" : "Criar código"
+            isConfirmingPIN ? AppStrings.localized("Confirmar código", "Confirm passcode") : AppStrings.localized("Criar código", "Create passcode")
         case .unlock:
-            showsPINEntry ? "SpendWise bloqueada" : "A desbloquear"
+            showsPINEntry ? AppStrings.localized("SpendWise bloqueada", "SpendWise locked") : AppStrings.localized("A desbloquear", "Unlocking")
         }
     }
 
     private var subtitle: String {
         switch mode {
         case .setup:
-            isConfirmingPIN ? "Volte a introduzir o código para confirmar." : "Escolha um código de 4 dígitos para proteger a app."
+            isConfirmingPIN ? AppStrings.localized("Volte a introduzir o código para confirmar.", "Enter your passcode again to confirm.") : AppStrings.localized("Escolha um código de 4 dígitos para proteger a app.", "Choose a 4-digit passcode to protect the app.")
         case .unlock:
             showsPINEntry
-                ? "Introduza o código ou use \(AppLockService.biometricTypeName)."
-                : "A tentar usar \(AppLockService.biometricTypeName)."
+                ? AppStrings.localized("Introduza o código ou use \(AppLockService.biometricTypeName).", "Enter your passcode or use \(AppLockService.biometricTypeName).")
+                : AppStrings.localized("A tentar usar \(AppLockService.biometricTypeName).", "Trying \(AppLockService.biometricTypeName).")
         }
     }
 
@@ -162,12 +162,12 @@ struct AppLockView: View {
                     .shadow(color: AppPalette.background.opacity(0.14), radius: 18, y: 10)
 
                 VStack(spacing: 8) {
-                    Text(isCompletingUnlock ? "A abrir" : title)
+                    Text(isCompletingUnlock ? AppStrings.localized("A abrir", "Opening") : title)
                         .font(.largeTitle.bold())
                         .foregroundStyle(AppPalette.background)
                         .multilineTextAlignment(.center)
 
-                    Text(isCompletingUnlock ? "A preparar a Conta Corrente." : subtitle)
+                    Text(isCompletingUnlock ? AppStrings.localized("A preparar a Conta Corrente.", "Preparing the current account.") : subtitle)
                         .font(.body)
                         .foregroundStyle(AppPalette.bodyText)
                         .multilineTextAlignment(.center)
@@ -310,7 +310,7 @@ struct AppLockView: View {
 
     private func completeSetupIfPossible() {
         guard confirmationPIN == pin else {
-            message = "Os códigos não coincidem. Tente novamente."
+            message = AppStrings.localized("Os códigos não coincidem. Tente novamente.", "The passcodes do not match. Try again.")
             pin = ""
             confirmationPIN = ""
             isConfirmingPIN = false
@@ -318,7 +318,7 @@ struct AppLockView: View {
         }
 
         guard AppLockService.save(pin: pin) else {
-            message = "Não foi possível guardar o código. Tente novamente."
+            message = AppStrings.localized("Não foi possível guardar o código. Tente novamente.", "Could not save your passcode. Try again.")
             pin = ""
             confirmationPIN = ""
             isConfirmingPIN = false
@@ -332,7 +332,7 @@ struct AppLockView: View {
         if AppLockService.validate(pin: pin) {
             completeUnlock()
         } else {
-            message = "Código incorreto."
+            message = AppStrings.localized("Código incorreto.", "Incorrect passcode.")
             pin = ""
         }
     }
@@ -341,14 +341,14 @@ struct AppLockView: View {
         guard !isAuthenticating else { return }
         isAuthenticating = true
         Task {
-            let success = await AppLockService.authenticateWithBiometrics(reason: "Desbloquear a SpendWise")
+            let success = await AppLockService.authenticateWithBiometrics(reason: AppStrings.localized("Desbloquear a SpendWise", "Unlock SpendWise"))
             await MainActor.run {
                 isAuthenticating = false
                 if success {
                     completeUnlock()
                 } else {
                     didFinishInitialBiometricAttempt = true
-                    message = "Não foi possível usar \(AppLockService.biometricTypeName). Introduza o código."
+                    message = AppStrings.localized("Não foi possível usar \(AppLockService.biometricTypeName). Introduza o código.", "Could not use \(AppLockService.biometricTypeName). Enter your passcode.")
                 }
             }
         }

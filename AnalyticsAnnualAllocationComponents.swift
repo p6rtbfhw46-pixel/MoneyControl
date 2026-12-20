@@ -1,205 +1,171 @@
 import SwiftUI
+import Charts
 
-struct AnnualAllocationSimulationRowView: View {
-    let row: AnnualAllocationSimulationRow
-    let kind: AnnualAllocationSimulationKind
-    let tint: Color
-    let payoffEstimate: String?
-    var emphasized = false
-
-    private var currentLabel: String {
-        kind == .savings
-            ? AppStrings.text(.annualSimulationCurrentSaved)
-            : AppStrings.text(.annualSimulationCurrentDebt)
+struct SavingsReinforcement {
+    struct Month: Identifiable {
+        let detail: SavingsPotentialMonthDetail
+        let excluded: Bool
+        let extra: Decimal
+        let cumulative: Decimal
+        var id: Date { detail.month }
     }
 
-    private var projectedLabel: String {
-        kind == .savings
-            ? AppStrings.text(.annualSimulationProjectedSaved)
-            : AppStrings.text(.annualSimulationProjectedDebt)
-    }
+    let months: [Month]
+    var total: Decimal { months.last?.cumulative ?? 0 }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(row.name)
-                    .font(emphasized ? .headline : .subheadline.bold())
-                    .foregroundStyle(AppPalette.background)
-                    .lineLimit(2)
-
-                Spacer(minLength: 8)
-
-                Text(row.projectedValue.currencyText)
-                    .font(.subheadline.bold().monospacedDigit())
-                    .foregroundStyle(tint)
-            }
-
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
-                    Text("\(currentLabel): \(row.startingValue.currencyText)")
-                    Text("→")
-                    Text("\(projectedLabel): \(row.projectedValue.currencyText)")
-                }
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("\(currentLabel): \(row.startingValue.currencyText)")
-                    Text("\(projectedLabel): \(row.projectedValue.currencyText)")
-                }
-            }
-            .font(.caption)
-            .foregroundStyle(AppPalette.mutedText)
-
-            if kind == .credits {
-                Text(
-                    "\(AppStrings.text(.annualSimulationPlannedCreditPayments)): "
-                        + row.plannedRecurringPaymentValue.currencyText
-                )
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(AppPalette.background)
-
-                Text(
-                    "\(AppStrings.text(.annualSimulationAdditionalCreditPayment)): "
-                        + row.allocatedValue.currencyText
-                )
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(AppPalette.background)
-
-                if let payoffEstimate {
-                    Label(payoffEstimate, systemImage: "calendar.badge.clock")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(tint)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            } else {
-                Text(
-                    "\(AppStrings.text(.annualSimulationAnnualAllocation)): "
-                        + row.allocatedValue.currencyText
-                )
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(AppPalette.background)
-            }
+    init(details: [SavingsPotentialMonthDetail], percent: Int, excluded: Set<Int>) {
+        var sum = Decimal.zero
+        months = details.map { detail in
+            let skip = excluded.contains(detail.month.monthNumber)
+            let remaining = max(0, Decimal(detail.income) - Decimal(detail.expenses))
+            var value = skip ? 0 : remaining * Decimal(percent) / 100
+            var extra = Decimal.zero
+            NSDecimalRound(&extra, &value, 2, .bankers)
+            sum += extra
+            return Month(detail: detail, excluded: skip, extra: extra, cumulative: sum)
         }
-        .padding(12)
-        .background(
-            emphasized ? tint.opacity(0.12) : AppPalette.appBackground,
-            in: RoundedRectangle(cornerRadius: 12)
-        )
+    }
+
+    func firstMonth(reaching gap: Decimal) -> Date? {
+        guard gap > 0 else { return nil }
+        return months.first { $0.cumulative >= gap }?.id
     }
 }
 
-struct AnnualAllocationRowPresentation: Identifiable {
-    let row: AnnualAllocationSimulationRow
-    let payoffEstimate: String?
-
-    var id: String { row.id }
+private func savingCash(_ amount: Decimal) -> String {
+    NSDecimalNumber(decimal: amount).doubleValue.currencyText
 }
 
 struct AnnualAllocationSimulationCard: View {
-    @Binding var allocationPercentage: Int
-    @Binding var showsMonths: Bool
-    @Binding var excludedMonths: Set<Int>
-
-    let kind: AnnualAllocationSimulationKind
-    let tint: Color
-    let title: String
-    let subtitle: String
-    let months: [Date]
-    let recurringAllocation: Double
-    let rows: [AnnualAllocationRowPresentation]
-    let total: AnnualAllocationRowPresentation
-    let onShowDetails: () -> Void
+    let details: [SavingsPotentialMonthDetail]
+    let accounts: [ManagementV2AssetRow]
+    let total: Double
+    @AppStorage("savingsForecast.percent", store: MoneyControlApp.setupPreferences) private var percent = 25
+    @AppStorage("savingsForecast.excluded", store: MoneyControlApp.setupPreferences) private var mask = 0
+    @AppStorage("savingsForecast.destination", store: MoneyControlApp.setupPreferences) private var destination = ""
+    @State private var showsMonths = false
+    @State private var showDetails = false
+    private let tint = AppPalette.savings
+    private var excluded: Set<Int> {
+        get { Set((1...12).filter { mask & (1 << $0) != 0 }) }
+        nonmutating set { mask = newValue.reduce(0) { $0 | (1 << $1) } }
+    }
+    private var selected: ManagementV2AssetRow? {
+        accounts.first { $0.id.uuidString == destination }
+    }
+    private func title(_ account: ManagementV2AssetRow) -> String {
+        let detail = account.details?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return detail.isEmpty || detail == account.name ? account.name : account.name + " · " + detail
+    }
 
     var body: some View {
+        let plan = SavingsReinforcement(details: details, percent: percent, excluded: excluded)
+        let opening = selected?.balance.decimalValue ?? Decimal(total)
+        let name = selected.map(title) ?? AppStrings.text(.annualSimulationTotal)
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
-                Image(systemName: kind == .savings ? "banknote.fill" : "creditcard.fill")
-                    .font(.title2)
-                    .foregroundStyle(tint)
-                    .accessibilityHidden(true)
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title)
-                        .font(.headline)
-                        .foregroundStyle(AppPalette.background)
-
-                    Text(subtitle)
-                        .font(.caption)
-                        .foregroundStyle(AppPalette.mutedText)
-                        .fixedSize(horizontal: false, vertical: true)
+                Image(systemName: "banknote.fill").font(.title2).foregroundStyle(tint)
+                    .frame(width: 44, height: 44)
+                    .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(AppStrings.text(.annualSimulationSavingsTitle)).font(.headline)
+                    Text(AppStrings.localized("Escolha quanto do remanescente mensal quer poupar num ano simulado.",
+                                              "Choose how much of your monthly surplus to save in a sample year."))
+                        .font(.subheadline).foregroundStyle(AppPalette.mutedText)
                 }
-
-                Spacer(minLength: 8)
-
-                Button(action: onShowDetails) {
-                    Image(systemName: "info.circle")
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(AppPalette.mediumBlue)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
+            }
+            Picker(AppStrings.localized("Percentagem", "Percentage"), selection: $percent) {
+                ForEach([25, 50, 75, 100], id: \.self) { Text("\($0)%").tag($0) }
+            }.pickerStyle(.segmented)
+            if !accounts.isEmpty {
+                Menu {
+                    Picker(AppStrings.localized("Poupança", "Savings account"), selection: Binding(
+                        get: { selected?.id.uuidString ?? "" }, set: { destination = $0 }
+                    )) {
+                        Text(AppStrings.text(.annualSimulationTotal)).tag("")
+                        ForEach(accounts) { account in Text(title(account)).tag(account.id.uuidString) }
+                    }
+                } label: {
+                    HStack {
+                        Image(systemName: "wallet.bifold")
+                        Text(name).multilineTextAlignment(.leading)
+                        Spacer()
+                        Image(systemName: "chevron.up.chevron.down")
+                    }
+                    .font(.subheadline.bold()).padding(.horizontal, 12).frame(minHeight: 44)
+                    .background(AppPalette.appBackground, in: RoundedRectangle(cornerRadius: 12))
+                }.accessibilityIdentifier("savings.destination")
+            }
+            AnnualAllocationMonthSelector(isExpanded: $showsMonths,
+                excludedMonths: Binding(get: { excluded }, set: { excluded = $0 }),
+                months: details.map(\.month), tint: tint)
+            VStack(alignment: .leading, spacing: 7) {
+                Text("\(AppStrings.text(.annualSimulationAnnualAllocation)): \(savingCash(plan.total))")
+                    .font(.subheadline.bold())
+                FinancialFormulaLine(label: AppStrings.text(.annualSimulationCurrentSaved), value: savingCash(opening))
+                FinancialFormulaLine(label: AppStrings.text(.annualSimulationProjectedSaved),
+                                     value: savingCash(opening + plan.total), emphasized: true)
+                if let account = selected, let target = account.limitOrTargetMinorUnits, target > 0 {
+                    let goal = MoneyV2Value(minorUnits: target, currencyCode: account.currencyCode, minorUnitScale: 2).decimalValue
+                    goalView(plan, goal: goal, opening: opening)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(AppStrings.text(.annualSimulationDetailsAccessibility))
+            }.padding(12).background(tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+            Button { showDetails = true } label: {
+                HStack {
+                    Label(AppStrings.text(.annualSimulationDetailsAccessibility), systemImage: "calendar.badge.clock")
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                }.font(.subheadline.bold()).foregroundStyle(.white)
+                    .padding(.horizontal, 14).frame(minHeight: 46)
+                    .background(AppPalette.darkBlue, in: RoundedRectangle(cornerRadius: 12))
+            }.buttonStyle(.plain)
+            if plan.total > 0 {
+                Text(AppStrings.localized("Reforço acumulado", "Cumulative contributions")).font(.subheadline.bold())
+                Chart(plan.months) { month in
+                    BarMark(x: .value("Month", month.id.monthNumber),
+                            y: .value("Total", NSDecimalNumber(decimal: month.cumulative).doubleValue))
+                        .foregroundStyle(tint.gradient).cornerRadius(4)
+                        .accessibilityLabel(Date.monthName(forMonthNumber: month.id.monthNumber))
+                        .accessibilityValue(savingCash(month.cumulative))
+                }
+                .chartXAxis {
+                    AxisMarks(values: Array(1...12)) { value in
+                        if let n = value.as(Int.self) {
+                            AxisValueLabel { Text(String(Date.monthName(forMonthNumber: n).prefix(1))) }
+                        }
+                    }
+                }.frame(height: 155)
+            } else {
+                Text(excluded.count == 12 ? AppStrings.localized("Inclua pelo menos um mês.", "Include at least one month.")
+                     : AppStrings.text(.annualSimulationNoPositiveRemaining)).font(.subheadline)
             }
-
-            Picker("", selection: $allocationPercentage) {
-                Text("25%").tag(25)
-                Text("50%").tag(50)
-                Text("75%").tag(75)
-            }
-            .pickerStyle(.segmented)
-            .tint(tint)
-
-            AnnualAllocationMonthSelector(
-                isExpanded: $showsMonths,
-                excludedMonths: $excludedMonths,
-                months: months,
-                tint: tint
-            )
-
-            if recurringAllocation <= 0 {
-                Label(
-                    AppStrings.text(.annualSimulationNoPositiveRemaining),
-                    systemImage: "exclamationmark.circle"
-                )
-                .font(.subheadline)
-                .foregroundStyle(AppPalette.mutedText)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-
-            ForEach(rows) { item in
-                AnnualAllocationSimulationRowView(
-                    row: item.row,
-                    kind: kind,
-                    tint: tint,
-                    payoffEstimate: item.payoffEstimate
-                )
-            }
-
-            if !rows.isEmpty {
-                Divider()
-            }
-
-            AnnualAllocationSimulationRowView(
-                row: total.row,
-                kind: kind,
-                tint: tint,
-                payoffEstimate: total.payoffEstimate,
-                emphasized: true
-            )
-
-            Text(AppStrings.text(.annualSimulationInterestNote))
-                .font(.caption2)
-                .foregroundStyle(AppPalette.mutedText)
-                .fixedSize(horizontal: false, vertical: true)
+            Text(AppStrings.localized("De janeiro a dezembro, apenas com receitas e despesas recorrentes. Sem juros nem transferências reais.",
+                                      "January to December, using recurring income and expenses only. No interest or actual transfers."))
+                .font(.caption).foregroundStyle(AppPalette.mutedText)
         }
+        .foregroundStyle(AppPalette.background)
         .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
         .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 18))
-        .overlay {
-            RoundedRectangle(cornerRadius: 18)
-                .stroke(tint.opacity(0.35), lineWidth: 1)
+        .overlay { RoundedRectangle(cornerRadius: 18).stroke(tint.opacity(0.35)) }
+        .sheet(isPresented: $showDetails) {
+            AnnualAllocationDetailsView(name: name, plan: plan, percent: percent) { showDetails = false }
         }
-        .shadow(color: AppPalette.background.opacity(0.06), radius: 14, y: 7)
+    }
+
+    private func goalView(_ plan: SavingsReinforcement, goal: Decimal, opening: Decimal) -> some View {
+        let gap = goal - opening
+        return VStack(alignment: .leading, spacing: 6) {
+            Divider()
+            FinancialFormulaLine(label: AppStrings.localized("Objetivo", "Goal"), value: savingCash(goal))
+            ProgressView(value: min(1, max(0, NSDecimalNumber(decimal: (opening + plan.total) / goal).doubleValue))).tint(tint)
+            if gap <= 0 {
+                Label(AppStrings.localized("Objetivo já atingido", "Goal already reached"), systemImage: "checkmark.seal.fill")
+            } else if let date = plan.firstMonth(reaching: gap) {
+                Label(AppStrings.localized("Objetivo atingido em ", "Goal reached in ") + Date.monthName(forMonthNumber: date.monthNumber), systemImage: "flag.fill")
+            } else {
+                Text(AppStrings.localized("Faltariam ", "Still needed ") + savingCash(gap - plan.total))
+            }
+        }.font(.subheadline.bold())
     }
 }
 
@@ -240,28 +206,7 @@ struct AnnualAllocationMonthSelector: View {
 
     var body: some View {
         DisclosureGroup(isExpanded: $isExpanded) {
-            HStack {
-                Spacer()
-
-                if !excludedMonths.isEmpty {
-                    Button(AppStrings.text(.annualSimulationRestoreMonths)) {
-                        excludedMonths.removeAll()
-                    }
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(tint)
-                    .buttonStyle(.plain)
-                }
-            }
-
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 70), spacing: 8)],
-                spacing: 8
-            ) {
-                ForEach(months, id: \.self) { month in
-                    monthButton(month)
-                }
-            }
-            .padding(.top, 8)
+            AllocationMonthGrid(excludedMonths: $excludedMonths, months: months, tint: tint)
         } label: {
             Text(AppStrings.text(.annualSimulationMonthsTitle))
                 .font(.caption.bold())
@@ -269,6 +214,38 @@ struct AnnualAllocationMonthSelector: View {
         }
         .disclosureGroupStyle(MonthSelectorDisclosureStyle(tint: tint))
         .tint(tint)
+    }
+
+}
+
+struct AllocationMonthGrid: View {
+    @Binding var excludedMonths: Set<Int>
+    let months: [Date]
+    let tint: Color
+    var showsRestore = true
+
+    var body: some View {
+        if showsRestore && !excludedMonths.isEmpty {
+            HStack {
+                Spacer()
+                Button(AppStrings.text(.annualSimulationRestoreMonths)) {
+                    excludedMonths.removeAll()
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(tint)
+                .buttonStyle(.plain)
+            }
+        }
+
+        LazyVGrid(
+            columns: [GridItem(.adaptive(minimum: 70), spacing: 8)],
+            spacing: 8
+        ) {
+            ForEach(months, id: \.self) { month in
+                monthButton(month)
+            }
+        }
+        .padding(.top, 8)
     }
 
     private func monthButton(_ month: Date) -> some View {
@@ -366,10 +343,11 @@ struct AnnualAllocationMonthDetailCard: View {
             Divider()
 
             FinancialFormulaLine(
-                label: "\(AppStrings.text(.annualSimulationMonthlyAvailable)) (\(allocationPercentage)%)",
-                value: appliedValue.currencyText,
-                emphasized: true
+                label: AppStrings.localized("Reforço mensal", "Monthly contribution") + " (\(allocationPercentage)%)",
+                value: appliedValue.currencyText, emphasized: true
             )
+            .padding(10)
+            .background(AppPalette.savings.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
         }
         .padding(14)
         .background(
@@ -423,24 +401,10 @@ struct FinancialFormulaLine: View {
     }
 }
 
-struct AnnualAllocationMonthPresentation: Identifiable {
-    let month: Date
-    let isExcluded: Bool
-    let income: Double
-    let expenses: Double
-    let remaining: Double
-    let allocationPercentage: Int
-    let appliedValue: Double
-
-    var id: Date { month }
-}
-
-struct AnnualAllocationDetailsView: View {
-    let kind: AnnualAllocationSimulationKind
-    let title: String
-    let tint: Color
-    let months: [AnnualAllocationMonthPresentation]
-    let annualAllocation: Double
+private struct AnnualAllocationDetailsView: View {
+    let name: String
+    let plan: SavingsReinforcement
+    let percent: Int
     let onDone: () -> Void
 
     var body: some View {
@@ -448,50 +412,23 @@ struct AnnualAllocationDetailsView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     Text(AppStrings.text(.annualSimulationExplanation))
-                        .font(.subheadline)
-                        .foregroundStyle(AppPalette.mutedText)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    if kind == .credits {
-                        Text(AppStrings.text(.annualSimulationCreditPaymentsExplanation))
-                            .font(.subheadline)
-                            .foregroundStyle(AppPalette.mutedText)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-
-                    ForEach(months) { month in
+                        .font(.subheadline).foregroundStyle(AppPalette.mutedText)
+                    ForEach(plan.months) { item in
                         AnnualAllocationMonthDetailCard(
-                            month: month.month,
-                            isExcluded: month.isExcluded,
-                            income: month.income,
-                            expenses: month.expenses,
-                            remaining: month.remaining,
-                            allocationPercentage: month.allocationPercentage,
-                            appliedValue: month.appliedValue
+                            month: item.id, isExcluded: item.excluded,
+                            income: item.detail.income, expenses: item.detail.expenses,
+                            remaining: max(0, item.detail.remaining),
+                            allocationPercentage: percent,
+                            appliedValue: NSDecimalNumber(decimal: item.extra).doubleValue
                         )
                     }
-
-                    FinancialFormulaLine(
-                        label: AppStrings.text(.annualSimulationAnnualAllocation),
-                        value: annualAllocation.currencyText,
-                        emphasized: true
-                    )
-                    .padding(16)
-                    .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
-
-                    Label(
-                        AppStrings.text(.annualSimulationInterestNote),
-                        systemImage: "info.circle"
-                    )
-                    .font(.caption)
-                    .foregroundStyle(AppPalette.mutedText)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 4)
-                }
-                .padding(16)
+                    FinancialFormulaLine(label: AppStrings.text(.annualSimulationAnnualAllocation),
+                                         value: savingCash(plan.total), emphasized: true)
+                        .padding(16).background(AppPalette.savings.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
+                }.padding(16)
             }
             .background(AppPalette.appBackground)
-            .navigationTitle(title)
+            .navigationTitle(name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -499,7 +436,6 @@ struct AnnualAllocationDetailsView: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
     }
 }

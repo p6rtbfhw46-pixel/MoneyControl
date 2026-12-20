@@ -100,7 +100,7 @@ struct SidebarSubmenuButton: View {
             )
         }
         .buttonStyle(.plain)
-        .listRowInsets(EdgeInsets(top: 4, leading: 18, bottom: 4, trailing: 10))
+        .listRowInsets(EdgeInsets(top: 2, leading: 18, bottom: 2, trailing: 10))
         .listRowBackground(Color.clear)
     }
 }
@@ -132,59 +132,59 @@ struct SidebarHeaderActionButton: View {
     }
 }
 
-struct CurrentAccountSidebarHeader: View {
-    let systemImage: String
-    let activeFilterCount: Int
-    let showsQuickActions: Bool
-    let onFilters: () -> Void
-    let onAdd: () -> Void
+struct SidebarAddMenu<Actions: View>: View {
+    let identifier: String
+    @ViewBuilder let actions: Actions
 
     var body: some View {
-        HStack(spacing: 8) {
-            SidebarSectionHeaderLabel(
-                title: AppStrings.text(.currentAccount),
-                systemImage: systemImage
-            )
+        Menu {
+            actions
+        } label: {
+            SidebarHeaderIcon(systemImage: "plus")
+        }
+        .menuOrder(.fixed)
+        .buttonStyle(.plain)
+        .accessibilityLabel(AppStrings.text(.add))
+        .accessibilityIdentifier(identifier)
+    }
+}
 
+struct CurrentAccountSidebarHeader<Actions: View>: View {
+    let systemImage: String
+    let activeFilterCount: Int
+    let onFilters: () -> Void
+    @ViewBuilder let actions: Actions
+
+    var body: some View {
+        HStack(spacing: 6) {
+            SidebarSectionHeaderLabel(title: AppStrings.text(.currentAccount), systemImage: systemImage)
             Spacer(minLength: 8)
-
-            HStack(spacing: 6) {
-                SidebarHeaderActionButton(
-                    systemImage: "line.3.horizontal.decrease",
-                    badge: activeFilterCount > 0 ? "\(activeFilterCount)" : nil,
-                    accessibilityLabel: AppStrings.text(.filters),
-                    action: onFilters
-                )
-                .tutorialTarget(.currentAccountFilters)
-                SidebarHeaderActionButton(
-                    systemImage: showsQuickActions ? "xmark" : "plus",
-                    accessibilityLabel: AppStrings.text(.add),
-                    action: onAdd
-                )
+            SidebarHeaderActionButton(
+                systemImage: "line.3.horizontal.decrease",
+                badge: activeFilterCount > 0 ? "\(activeFilterCount)" : nil,
+                accessibilityLabel: AppStrings.text(.filters),
+                action: onFilters
+            )
+            .tutorialTarget(.currentAccountFilters)
+            SidebarAddMenu(identifier: "sidebar.current.add") { actions }
                 .tutorialTarget(.currentAccountAddButton)
-            }
         }
     }
 }
 
 struct RecurringSidebarHeader: View {
-    let showsQuickActions: Bool
-    let onAdd: () -> Void
+    let onExpense: () -> Void
+    let onIncome: () -> Void
 
     var body: some View {
         HStack(spacing: 8) {
-            SidebarSectionHeaderLabel(
-                title: AppStrings.text(.budgetSettings),
-                systemImage: "arrow.triangle.2.circlepath"
-            )
-
+            SidebarSectionHeaderLabel(title: AppStrings.text(.budgetSettings), systemImage: "arrow.triangle.2.circlepath")
             Spacer(minLength: 8)
-
-            SidebarHeaderActionButton(
-                systemImage: showsQuickActions ? "xmark" : "plus",
-                accessibilityLabel: AppStrings.text(.add),
-                action: onAdd
-            )
+            SidebarAddMenu(identifier: "sidebar.recurring.add") {
+                Button(AppStrings.text(.recurringExpenses), systemImage: "minus.circle", action: onExpense)
+                Button(AppStrings.text(.recurringIncome), systemImage: "plus.circle", action: onIncome)
+                    .accessibilityIdentifier("sidebar.recurring.income")
+            }
         }
     }
 }

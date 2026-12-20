@@ -28,7 +28,6 @@ private extension ManagementV2AssetRow {
 struct SavingsSettingsView: View {
     var initialAccountID: UUID? = nil
     @State private var openedInitialAccount = false
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.modelContext) private var modelContext
     @State private var model: SavingAccountsV2ViewModel?
     private var savingAccounts: [ManagementV2AssetRow] { model?.rows ?? [] }
@@ -45,9 +44,8 @@ struct SavingsSettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                if horizontalSizeClass == .compact {
-                    savingsHeroImage
-                }
+                AreaHeroImage(area: .savings)
+                MoveMoneyButton(fromSavings: true)
 
                 if savingAccounts.contains(where: { $0.savingStatus == .closed }) {
                     Toggle(SavingsStrings.text(.showClosed), isOn: $showsClosed)
@@ -89,7 +87,7 @@ struct SavingsSettingsView: View {
                 }
                 .buttonStyle(.plain)
             }
-            .padding()
+            .padding(16)
         }
         .background(AppPalette.appBackground)
         .task {
@@ -112,14 +110,6 @@ struct SavingsSettingsView: View {
         }
     }
 
-    private var savingsHeroImage: some View {
-        Image(AppStrings.currentLanguage == .portuguese ? "SavingsHero" : "SavingsHeroEnglish")
-            .resizable()
-            .scaledToFit()
-            .frame(maxWidth: .infinity)
-            .clipShape(RoundedRectangle(cornerRadius: 22))
-            .shadow(color: AppPalette.background.opacity(0.10), radius: 12, y: 6)
-    }
 }
 
 private struct SavingSummaryCard: View {
@@ -843,15 +833,23 @@ private struct SavingMovementRow: View {
     let onEdit: () -> Void
     let onDelete: () -> Void
 
+    private var transfer: AccountMovementKind? {
+        switch movement.kind {
+        case "transferIn": .transferIn
+        case "transferOut": .transferOut
+        default: nil
+        }
+    }
+
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: movement.movementKind.iconName)
+            Image(systemName: transfer?.iconName ?? movement.movementKind.iconName)
                 .foregroundStyle(movement.movementKind.tint)
                 .frame(width: 34, height: 34)
                 .background(movement.movementKind.tint.opacity(0.12), in: Circle())
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(movement.movementKind.title)
+                Text(transfer?.title ?? movement.movementKind.title)
                     .font(.subheadline.bold())
                     .foregroundStyle(AppPalette.background)
                 Text(movement.occurredAt.formatted(date: .abbreviated, time: .shortened))
@@ -870,17 +868,19 @@ private struct SavingMovementRow: View {
                 .font(.subheadline.bold())
                 .foregroundStyle(movement.balanceEffect >= 0 ? AppPalette.positive : AppPalette.primary)
 
-            Menu {
-                Button(AppStrings.text(.editPrefix), systemImage: "pencil", action: onEdit)
-                Button(AppStrings.text(.delete), systemImage: "trash", role: .destructive, action: onDelete)
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.headline.weight(.semibold))
-                    .foregroundStyle(AppPalette.mutedText)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+            if transfer == nil {
+                Menu {
+                    Button(AppStrings.text(.editPrefix), systemImage: "pencil", action: onEdit)
+                    Button(AppStrings.text(.delete), systemImage: "trash", role: .destructive, action: onDelete)
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.headline.weight(.semibold))
+                        .foregroundStyle(AppPalette.mutedText)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
         }
         .padding(12)
         .background(AppPalette.appBackground, in: RoundedRectangle(cornerRadius: 14))

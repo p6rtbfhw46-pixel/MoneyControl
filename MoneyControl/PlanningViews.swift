@@ -12,6 +12,7 @@ func planningText(_ portuguese: String, _ english: String) -> String {
 }
 
 struct PlanningManagementView: View {
+    var sidebarCreation: Binding<Bool>? = nil
     @Environment(\.tutorialSession) private var replay
     @State private var automatic: TutorialSession?
     private var tutorial: TutorialSession? { replay?.tutorial == .planFuture ? replay : automatic }
@@ -38,13 +39,7 @@ struct PlanningManagementView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Image(AppStrings.currentLanguage == .portuguese ? "ManagementPlaneamentosHero" : "ManagementPlaneamentosHeroEnglish")
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxWidth: .infinity)
-                    .clipShape(RoundedRectangle(cornerRadius: 22))
-                    .shadow(color: AppPalette.background.opacity(0.10), radius: 12, y: 6)
-                    .accessibilityLabel(AppStrings.text(.planningBannerTitle))
+                AreaHeroImage(area: .planning)
 
                 if orderedPlannings.isEmpty {
                     PlanningEmptyState()
@@ -75,19 +70,26 @@ struct PlanningManagementView: View {
         .navigationTitle(AppStrings.text(.planning))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    editorRequest = PlanningEditorRequest()
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.headline)
+            if sidebarCreation == nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        editorRequest = PlanningEditorRequest()
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.headline)
+                    }
+                    .accessibilityLabel(planningText("Novo planeamento", "New planning"))
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { addButtonFrame = $0 }
                 }
-                .accessibilityLabel(planningText("Novo planeamento", "New planning"))
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { addButtonFrame = $0 }
             }
         }
+        .onChange(of: sidebarCreation?.wrappedValue, initial: true) { _, requested in
+            guard requested == true else { return }
+            sidebarCreation?.wrappedValue = false
+            editorRequest = PlanningEditorRequest()
+        }
         .onAppear {
-            if tutorial == nil { automatic = TutorialSession.automatic(.planFuture) }
+            if sidebarCreation == nil && tutorial == nil { automatic = TutorialSession.automatic(.planFuture) }
         }
         .tutorialOverlay(step: tutorial?.step?.target == .planningAddButton ? tutorial?.step : nil,
                          stepNumber: 1, totalSteps: 1, globalTargetFrame: addButtonFrame,

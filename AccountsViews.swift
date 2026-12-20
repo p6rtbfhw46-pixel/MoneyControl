@@ -10,39 +10,17 @@ struct AccountsSettingsView: View {
     @Environment(\.modelContext) private var modelContext
 
     @State private var showsAccountEditor = false
-    @State private var showsTransferEditor = false
     @State private var v2ViewModel: AccountsV2ViewModel?
-
-    private var displayedTotalBalance: Double {
-        guard let rows = v2ViewModel?.rows, !rows.isEmpty else { return 0 }
-        return NSDecimalNumber(decimal: MoneyV2Value(
-            minorUnits: v2ViewModel?.totalBalanceMinorUnits ?? 0,
-            currencyCode: rows[0].currencyCode,
-            minorUnitScale: rows[0].minorUnitScale
-        ).decimalValue).doubleValue
-    }
 
     private var displayedAccountCount: Int { v2ViewModel?.rows.count ?? 0 }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                accountsHeroImage
+                AreaHeroImage(area: .accounts)
                 summaryCard
 
-                Button {
-                    showsTransferEditor = true
-                } label: {
-                    Label(AppStrings.text(.moveMoney), systemImage: "arrow.left.arrow.right")
-                        .font(.headline)
-                        .foregroundStyle(AppPalette.surface)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 14)
-                        .background(AppPalette.background, in: RoundedRectangle(cornerRadius: 16))
-                }
-                .buttonStyle(.plain)
-                .disabled(displayedAccountCount < 2)
-                .opacity(displayedAccountCount < 2 ? 0.45 : 1)
+                MoveMoneyButton(fromSavings: false)
 
                 VStack(alignment: .leading, spacing: 10) {
                     Text(AppStrings.text(.accounts))
@@ -83,7 +61,7 @@ struct AccountsSettingsView: View {
                         .padding(.horizontal, 4)
                 }
             }
-            .padding()
+            .padding(16)
         }
         .background(AppPalette.appBackground)
         .task {
@@ -97,20 +75,8 @@ struct AccountsSettingsView: View {
         .sheet(isPresented: $showsAccountEditor, onDismiss: { v2ViewModel?.reload() }) {
             AccountEditorV2View()
         }
-        .sheet(isPresented: $showsTransferEditor, onDismiss: { v2ViewModel?.reload() }) {
-            AccountTransferV2EditorView()
-        }
     }
 
-    private var accountsHeroImage: some View {
-        Image(AppStrings.currentLanguage == .portuguese ? "AccountsHero" : "AccountsHeroEnglish")
-            .resizable()
-            .scaledToFill()
-            .aspectRatio(1334.0 / 360.0, contentMode: .fill)
-            .frame(maxWidth: .infinity)
-            .clipShape(RoundedRectangle(cornerRadius: 22))
-            .shadow(color: AppPalette.background.opacity(0.10), radius: 12, y: 6)
-    }
 
     private var summaryCard: some View {
         HStack(spacing: 14) {
@@ -121,10 +87,10 @@ struct AccountsSettingsView: View {
                     .font(.subheadline)
                     .foregroundStyle(AppPalette.mutedText)
 
-                Text(displayedTotalBalance.currencyText)
+                Text(v2ViewModel?.balances.text ?? Double.zero.currencyText)
                     .font(.title.bold())
                     .foregroundStyle(AppPalette.background)
-                    .lineLimit(1)
+                    .lineLimit((v2ViewModel?.balances.totals.count ?? 0) > 1 ? nil : 1)
                     .minimumScaleFactor(0.7)
 
                 Text(AppStrings.text(.totalInAccountsDescription))

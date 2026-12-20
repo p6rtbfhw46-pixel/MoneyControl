@@ -132,24 +132,15 @@ struct CurrentAccountV2DisplayRow: Identifiable, Sendable, Equatable {
 /// materializada, por isso o calendário não precisa de conhecer recorrências,
 /// exclusões ou entidades SwiftData V1.
 struct CurrentAccountV2CalendarRow: Identifiable, Sendable, Equatable {
-    let id: UUID
+    let row: CurrentAccountV2DisplayRow
     let day: Int
-    let title: String
-    let displayAmount: Decimal
-    let kind: String
-    let status: String
-    let isExcluded: Bool
-    let isCancelled: Bool
+    var id: UUID { row.id }
+    var title: String { row.title }
+    var displayAmount: Decimal { row.displayAmount }
 
     init(row: CurrentAccountV2DisplayRow, calendar: Calendar = .current) {
-        id = row.id
+        self.row = row
         day = calendar.component(.day, from: row.date)
-        title = row.title
-        displayAmount = row.displayAmount
-        kind = row.kind
-        status = row.status
-        isExcluded = row.isExcluded
-        isCancelled = row.isCancelled
     }
 }
 
@@ -167,11 +158,11 @@ enum CurrentAccountV2CalendarData {
 
         for day in result.keys {
             result[day]?.sort { first, second in
-                if first.kind != second.kind {
-                    return first.kind == "income"
+                if first.row.isIncome != second.row.isIncome {
+                    return first.row.isIncome
                 }
-                if first.displayAmount != second.displayAmount {
-                    return first.displayAmount > second.displayAmount
+                if first.row.amount != second.row.amount {
+                    return first.row.amount > second.row.amount
                 }
                 return first.title.localizedCaseInsensitiveCompare(second.title) == .orderedAscending
             }
@@ -195,6 +186,7 @@ struct CurrentAccountV2DisplayAccount: Identifiable, Sendable, Equatable {
     let id: UUID
     let name: String
     let balance: Decimal
+    let currencyCode: String
 }
 
 struct CurrentAccountV2DisplayState: Sendable, Equatable {
@@ -253,7 +245,8 @@ struct CurrentAccountV2DisplayState: Sendable, Equatable {
             CurrentAccountV2DisplayAccount(
                 id: $0.id,
                 name: $0.name,
-                balance: Self.decimal($0.currentBalanceMinorUnits, scale: $0.minorUnitScale)
+                balance: Self.decimal($0.currentBalanceMinorUnits, scale: $0.minorUnitScale),
+                currencyCode: $0.currencyCode
             )
         }
         matchingRowCount = snapshot.matchingTransactionCount

@@ -402,8 +402,8 @@ final class SavingAccountV2Repository {
             }
             changes[month, default: 0] += amount
             if month == current {
-                if movement.kind == "deposit" { result.deposits += abs(amount) }
-                if movement.kind == "withdrawal" { result.withdrawals += abs(amount) }
+                if movement.kind == "deposit" || movement.kind == "transferIn" { result.deposits += abs(amount) }
+                if movement.kind == "withdrawal" || movement.kind == "transferOut" { result.withdrawals += abs(amount) }
             }
         }
         result.variation = changes[current] ?? 0

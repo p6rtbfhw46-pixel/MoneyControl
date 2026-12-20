@@ -45,44 +45,20 @@ enum ManagementSidebarTab: CaseIterable, Identifiable, Hashable {
     }
 }
 
-struct ManagementSidebarScreen<Content: View>: View {
-    let heroName: String
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        VStack(spacing: 0) {
-            AreaHeroImage(
-                name: heroName,
-                aspectRatio: 1334.0 / 295.0,
-                horizontalPadding: 12,
-                usesSidebarNavigation: true
-            )
-            content
-        }
-    }
-}
-
 struct ManagementOverviewScreen: View {
-    let heroName: String
     let recurringMonthlyBalance: Double
     let accountCount: Int
-    let accountsBalance: Double
-    let totalSaved: Double
-    let totalDebt: Double
+    let accountsBalance: String
+    let totalSaved: String
+    let totalDebt: String
     let activePlanningSummary: String
     let activePlanningCount: Int
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                AreaHeroImage(
-                    name: heroName,
-                    aspectRatio: 1334.0 / 295.0,
-                    horizontalPadding: 0,
-                    usesSidebarNavigation: false
-                )
-                .padding(.top, -10)
-                .padding(.bottom, -8)
+                AreaHeroImage(area: .management)
+                    .padding(.horizontal, 2)
 
                 ManagementOverviewCards(
                     recurringMonthlyBalance: recurringMonthlyBalance,
@@ -104,9 +80,9 @@ struct ManagementOverviewScreen: View {
 struct ManagementOverviewCards: View {
     let recurringMonthlyBalance: Double
     let accountCount: Int
-    let accountsBalance: Double
-    let totalSaved: Double
-    let totalDebt: Double
+    let accountsBalance: String
+    let totalSaved: String
+    let totalDebt: String
     let activePlanningSummary: String
     let activePlanningCount: Int
 
@@ -128,7 +104,7 @@ struct ManagementOverviewCards: View {
                 title: AppStrings.text(.budgetSettings),
                 subtitle: AppStrings.text(.managementBudgetDescription),
                 imageName: "ManagementRecorrentesIcon",
-                summaryTitle: "Saldo recorrente",
+                summaryTitle: AppStrings.localized("Saldo recorrente", "Recurring balance"),
                 summaryValue: recurringMonthlyBalance,
                 summaryValueText: nil,
                 summaryTint: recurringMonthlyBalance < 0 ? AppPalette.primary : AppPalette.positive
@@ -139,8 +115,8 @@ struct ManagementOverviewCards: View {
                 subtitle: AppStrings.text(.accountsSubtitle),
                 imageName: "ManagementContasIcon",
                 summaryTitle: "\(accountCount) \(accountCount == 1 ? AppStrings.text(.accountSingular) : AppStrings.text(.accountPlural)) · \(AppStrings.text(.totalSummaryLabel))",
-                summaryValue: accountsBalance,
-                summaryValueText: nil,
+                summaryValue: nil,
+                summaryValueText: accountsBalance,
                 summaryTint: AppPalette.mediumBlue
             ),
             ManagementOverviewCard(
@@ -148,9 +124,9 @@ struct ManagementOverviewCards: View {
                 title: SavingsStrings.text(.settingsTitle),
                 subtitle: AppStrings.text(.managementSavingsDescription),
                 imageName: "QuickActionPoupanca",
-                summaryTitle: "Total poupado",
-                summaryValue: totalSaved,
-                summaryValueText: nil,
+                summaryTitle: AppStrings.localized("Total poupado", "Total saved"),
+                summaryValue: nil,
+                summaryValueText: totalSaved,
                 summaryTint: AppPalette.savings
             ),
             ManagementOverviewCard(
@@ -158,9 +134,9 @@ struct ManagementOverviewCards: View {
                 title: CreditStrings.text(.settingsTitle),
                 subtitle: AppStrings.text(.managementCreditsDescription),
                 imageName: "QuickActionCredito",
-                summaryTitle: "Total em dívida",
-                summaryValue: -totalDebt,
-                summaryValueText: nil,
+                summaryTitle: AppStrings.localized("Total em dívida", "Total debt"),
+                summaryValue: nil,
+                summaryValueText: totalDebt,
                 summaryTint: AppPalette.primary
             ),
             ManagementOverviewCard(
@@ -257,7 +233,7 @@ private struct ManagementOverviewSummary: View {
             Text(value)
                 .font(.subheadline.bold())
                 .foregroundStyle(tint)
-                .lineLimit(1)
+                .lineLimit(value.contains(" · ") ? nil : 1)
                 .minimumScaleFactor(0.78)
         }
     }

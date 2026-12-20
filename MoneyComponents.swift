@@ -1843,10 +1843,10 @@ private struct RecurrenceMonthLabel: View {
 
 extension RecurringTransactionV2 {
     var recurrence: RecurrenceType? {
-        switch frequency {
-        case "yearly": .annual
-        case "semi-annually": .semiannual
-        default: RecurrenceType(rawValue: frequency)
+        switch frequency.lowercased() {
+        case "yearly", "yearlymonth": .annual
+        case "semi-annually", "halfyearly": .semiannual
+        default: RecurrenceType(rawValue: frequency.lowercased())
         }
     }
 }
@@ -3044,6 +3044,7 @@ struct MoneyAmountPicker: View {
 struct SummaryTile: View {
     let title: String
     let value: Double
+    var currencyCode: String? = nil
     let helpText: String
     var iconImageName: String? = nil
     var boldHelpNote: String = ""
@@ -3088,7 +3089,7 @@ struct SummaryTile: View {
                             .tint(AppPalette.background)
                             .frame(height: isCompact ? 30 : 38, alignment: .leading)
                     } else {
-                        Text(value.currencyText)
+                        Text(currencyCode.map { value.formatted(.currency(code: $0)) } ?? value.currencyText)
                             .font(.system(size: isCompact ? 24 : (hasIconImage ? 28 : 34), weight: .bold))
                             .foregroundStyle(value < 0 ? AppPalette.primary : AppPalette.background)
                             .lineLimit(1)

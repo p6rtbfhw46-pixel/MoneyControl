@@ -136,6 +136,89 @@ struct CurrentAccountV2ListView: View {
     }
 
     private func rowView(_ row: CurrentAccountV2DisplayRow) -> some View {
+        CurrentAccountV2Card(row: row, periodKey: presentation.periodKey, expandedRowID: $expandedRowID,
+                             pendingDeleteRowID: $pendingDeleteRowID, onEdit: onEdit, onPay: onPay)
+    }
+
+    private func groupCard(title: String, rows: [CurrentAccountV2DisplayRow]) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title)
+                .font(.subheadline.bold())
+                .foregroundStyle(AppPalette.background)
+                .frame(height: 18, alignment: .center)
+            VStack(spacing: 8) {
+                ForEach(rows) { row in rowView(row) }
+            }
+            .padding(.vertical, 2)
+        }
+        .padding(.horizontal, 10)
+        .padding(.top, 7)
+        .padding(.bottom, 12)
+        .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 14))
+        .overlay { RoundedRectangle(cornerRadius: 14).stroke(AppPalette.separator, lineWidth: 1) }
+        .shadow(color: AppPalette.background.opacity(0.04), radius: 3, y: 1)
+        .listRowSeparator(.hidden)
+        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+        .listRowBackground(AppPalette.appBackground)
+    }
+
+    private func flexibleGroupCard(rows: [CurrentAccountV2DisplayRow]) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Button {
+                withAnimation(.snappy) { flexibleExpanded.toggle() }
+            } label: {
+                HStack(spacing: 8) {
+                    Text("\(rows.count)")
+                        .font(.caption.bold())
+                        .foregroundStyle(AppPalette.surface)
+                        .frame(width: 24, height: 24)
+                        .background(AppPalette.mediumBlue, in: Circle())
+                    Text(AppStrings.text(.flexible))
+                        .font(.subheadline.bold())
+                        .foregroundStyle(AppPalette.background)
+                    Spacer()
+                    Image(systemName: "chevron.down")
+                        .rotationEffect(.degrees(flexibleExpanded ? 180 : 0))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("current.flexible")
+            .accessibilityValue(Text(flexibleExpanded ? "−" : "+"))
+            if flexibleExpanded {
+                VStack(spacing: 8) {
+                    ForEach(rows) { row in rowView(row) }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.top, 7)
+        .padding(.bottom, 12)
+        .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 14))
+        .overlay { RoundedRectangle(cornerRadius: 14).stroke(AppPalette.separator, lineWidth: 1) }
+        .shadow(color: AppPalette.background.opacity(0.04), radius: 3, y: 1)
+        .listRowSeparator(.hidden)
+        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+        .listRowBackground(AppPalette.appBackground)
+    }
+
+    private static func periodKey(for date: Date) -> Int {
+        let components = Calendar.current.dateComponents([.year, .month], from: date)
+        return (components.year ?? 0) * 100 + (components.month ?? 0)
+    }
+
+}
+
+struct CurrentAccountV2Card: View {
+    let row: CurrentAccountV2DisplayRow
+    let periodKey: Int
+    @Binding var expandedRowID: UUID?
+    @Binding var pendingDeleteRowID: UUID?
+    let onEdit: (UUID) -> Void
+    let onPay: (UUID) -> Void
+
+    var body: some View {
         let isExpanded = expandedRowID == row.id
 
         return VStack(spacing: 0) {
@@ -269,69 +352,6 @@ struct CurrentAccountV2ListView: View {
         .shadow(color: AppPalette.background.opacity(0.04), radius: 3, y: 1)
     }
 
-    private func groupCard(title: String, rows: [CurrentAccountV2DisplayRow]) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(title)
-                .font(.subheadline.bold())
-                .foregroundStyle(AppPalette.background)
-                .frame(height: 18, alignment: .center)
-            VStack(spacing: 8) {
-                ForEach(rows) { row in rowView(row) }
-            }
-            .padding(.vertical, 2)
-        }
-        .padding(.horizontal, 10)
-        .padding(.top, 7)
-        .padding(.bottom, 12)
-        .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 14))
-        .overlay { RoundedRectangle(cornerRadius: 14).stroke(AppPalette.separator, lineWidth: 1) }
-        .shadow(color: AppPalette.background.opacity(0.04), radius: 3, y: 1)
-        .listRowSeparator(.hidden)
-        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
-        .listRowBackground(AppPalette.appBackground)
-    }
-
-    private func flexibleGroupCard(rows: [CurrentAccountV2DisplayRow]) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Button {
-                withAnimation(.snappy) { flexibleExpanded.toggle() }
-            } label: {
-                HStack(spacing: 8) {
-                    Text("\(rows.count)")
-                        .font(.caption.bold())
-                        .foregroundStyle(AppPalette.surface)
-                        .frame(width: 24, height: 24)
-                        .background(AppPalette.mediumBlue, in: Circle())
-                    Text(AppStrings.text(.flexible))
-                        .font(.subheadline.bold())
-                        .foregroundStyle(AppPalette.background)
-                    Spacer()
-                    Image(systemName: "chevron.down")
-                        .rotationEffect(.degrees(flexibleExpanded ? 180 : 0))
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("current.flexible")
-            .accessibilityValue(Text(flexibleExpanded ? "−" : "+"))
-            if flexibleExpanded {
-                VStack(spacing: 8) {
-                    ForEach(rows) { row in rowView(row) }
-                }
-                .padding(.vertical, 2)
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.top, 7)
-        .padding(.bottom, 12)
-        .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 14))
-        .overlay { RoundedRectangle(cornerRadius: 14).stroke(AppPalette.separator, lineWidth: 1) }
-        .shadow(color: AppPalette.background.opacity(0.04), radius: 3, y: 1)
-        .listRowSeparator(.hidden)
-        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
-        .listRowBackground(AppPalette.appBackground)
-    }
-
     private func cardAction(
         title: String,
         systemImage: String,
@@ -372,8 +392,8 @@ struct CurrentAccountV2ListView: View {
             if let frequency = row.recurrenceFrequency {
                 Text(frequencyTitle(frequency)).lineLimit(1)
             }
-            if row.isIncome, let budget = row.budgetPeriodKey, budget != presentation.periodKey {
-                let next = V2PeriodKey(rawValue: presentation.periodKey).addingMonths(1).rawValue
+            if row.isIncome, let budget = row.budgetPeriodKey, budget != periodKey {
+                let next = V2PeriodKey(rawValue: periodKey).addingMonths(1).rawValue
                 if budget == next {
                     Text(AppStrings.text(.nextMonthBudgetOnlySummary))
                         .fixedSize(horizontal: false, vertical: true)
@@ -407,7 +427,7 @@ struct CurrentAccountV2ListView: View {
         } else if !row.isIncome {
             parts.append(AppStrings.text(.onlyThisMonth))
         }
-        if row.isIncome, let key = row.budgetPeriodKey, key != presentation.periodKey,
+        if row.isIncome, let key = row.budgetPeriodKey, key != periodKey,
            let month = budgetMonth(key) {
             parts.append("\(AppStrings.text(.budgetMonth)) · \(month.monthTitle)")
         }
@@ -544,11 +564,6 @@ struct CurrentAccountV2ListView: View {
 
     private static func amount(_ value: Decimal) -> String {
         NSDecimalNumber(decimal: value).doubleValue.currencyText
-    }
-
-    private static func periodKey(for date: Date) -> Int {
-        let components = Calendar.current.dateComponents([.year, .month], from: date)
-        return (components.year ?? 0) * 100 + (components.month ?? 0)
     }
 
     private func iconName(for row: CurrentAccountV2DisplayRow) -> String {

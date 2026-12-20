@@ -7,7 +7,8 @@ struct MonthlyCashFlowServiceV2 {
     let context: ModelContext
 
     func refresh(changes: [Int: Int64] = [:], rebuild: Bool = false) throws {
-        let markerKey = "monthly-cash-flow"
+        // Rebuild once for stores whose mixed transfers predate incremental updates.
+        let markerKey = "monthly-cash-flow-v2"
         var markerQuery = FetchDescriptor<RecurrenceGenerationMarkerV2>(predicate: #Predicate { $0.scopeKey == markerKey })
         markerQuery.fetchLimit = 1
         let marker = try context.fetch(markerQuery).first

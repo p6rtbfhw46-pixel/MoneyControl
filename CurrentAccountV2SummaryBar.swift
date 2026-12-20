@@ -17,7 +17,8 @@ struct CurrentAccountV2SummaryBar: View {
             SpendAccountBalanceMetric(
                 id: $0.id,
                 name: $0.name,
-                balance: NSDecimalNumber(decimal: $0.balance).doubleValue
+                balance: NSDecimalNumber(decimal: $0.balance).doubleValue,
+                currencyCode: $0.currencyCode
             )
         } ?? []
     }
@@ -41,11 +42,12 @@ struct CurrentAccountV2SummaryBar: View {
 
     private var balanceFootnote: String {
         guard balanceAccounts.count > 1 else { return "" }
-        let total = balanceAccounts.reduce(0) { $0 + $1.balance }
-        return String(
-            format: AppStrings.text(.totalAllAccountsSummary),
-            total.currencyText
-        )
+        let groups = Dictionary(grouping: presentation?.accounts ?? [], by: \.currencyCode)
+        let amounts = groups.keys.sorted().map { code in
+            let sum = groups[code, default: []].reduce(Decimal.zero) { $0 + $1.balance }
+            return groups.count > 1 ? sum.formatted(.currency(code: code)) : NSDecimalNumber(decimal: sum).doubleValue.currencyText
+        }
+        return String(format: AppStrings.text(.totalAllAccountsSummary), amounts.joined(separator: " · "))
     }
 
     var body: some View {
@@ -76,6 +78,7 @@ struct CurrentAccountV2SummaryBar: View {
                     SummaryTile(
                         title: AppStrings.text(.monthUnpaid),
                         value: unpaidExpenses,
+                        currencyCode: Set(balanceAccounts.compactMap(\.currencyCode)).count > 1 ? balanceAccounts.first?.currencyCode : nil,
                         helpText: AppStrings.text(.monthUnpaidHelp),
                         iconImageName: "FaltaPagarIcon",
                         helpArrowEdge: .bottom,

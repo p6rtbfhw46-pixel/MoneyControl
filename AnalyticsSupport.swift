@@ -164,22 +164,6 @@ enum AnalyticsSavingsCreditsFilter {
     case credits
 }
 
-enum AnnualAllocationSimulationKind: String, Identifiable {
-    case savings
-    case credits
-
-    var id: String { rawValue }
-}
-
-struct AnnualAllocationSimulationRow: Identifiable {
-    let id: String
-    let name: String
-    let startingValue: Double
-    let plannedRecurringPaymentValue: Double
-    let allocatedValue: Double
-    let projectedValue: Double
-}
-
 struct AnalyticsExpenseDetailRequest: Identifiable {
     let title: String
     let category: ExpenseCategory
@@ -476,7 +460,7 @@ struct AnalyticsQuickSummaryCards: View {
         HStack(spacing: 12) {
             AnalyticsQuickSummaryCardView(
                 icon: "leaf.fill",
-                title: "Maior poupança",
+                title: AppStrings.localized("Maior poupança", "Largest savings balance"),
                 subtitle: savingSubtitle,
                 value: savingValue,
                 tint: AppPalette.savings,
@@ -486,7 +470,7 @@ struct AnalyticsQuickSummaryCards: View {
 
             AnalyticsQuickSummaryCardView(
                 icon: creditIcon,
-                title: "Maior crédito",
+                title: AppStrings.localized("Maior crédito", "Largest debt"),
                 subtitle: creditSubtitle,
                 value: creditValue,
                 tint: AppPalette.primary,

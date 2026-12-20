@@ -544,6 +544,7 @@ struct ContentView: View {
     @State private var selectedCurrentAccountSidebarTab: CurrentAccountSidebarTab = .monthlyList
     @State private var selectedAnalyticsSidebarTab: AnalyticsSidebarTab = .overview
     @State private var analyticsSavingsCreditsFilter: AnalyticsSavingsCreditsFilter = .all
+    @State private var sidebarPlanningCreation = false
     @State private var selectedManagementSidebarTab: ManagementSidebarTab = .accounts
     @State private var selectedAnalyticsExpenseTab: AnalyticsExpenseTab = .whereSpent
     @State private var selectedAnalyticsPeriod: AnalyticsPeriod = .month
@@ -564,20 +565,12 @@ struct ContentView: View {
     @State private var expandedLightweightEvolutionMarkerID: Date?
     @State private var selectedAdviceIndex = 0
     @State private var showsSavingsPotentialDetails = false
-    @State private var annualAllocationPercentage = 25
-    @State private var showsAnnualAllocationMonths = false
-    @State private var excludedAnnualAllocationMonths: Set<Int> = []
-    @State private var annualAllocationDetailsKind: AnnualAllocationSimulationKind?
     @State private var v2TransactionEditorRequest: V2TransactionEditorRequest?
     @State private var saveNoticeCenter = SaveResultNoticeCenter.shared
     @State private var v2PaymentEditorRequest: V2PaymentEditorRequest?
-    @State private var v2CalendarDetailRow: CurrentAccountV2DisplayRow?
-    @State private var v2CalendarDayRequest: CurrentAccountV2CalendarDayRequest?
     @State private var isProcessingPaymentChange = false
     @State private var currentAccountCreditMovementRequest: CurrentAccountCreditMovementRequest?
     @State private var selectedPlanningShortcut: ManagementV2PlanningRow?
-    @State private var calendarDayRequest: CalendarDayRequest?
-    @State private var calendarDayExpandedTransactionID: UUID?
     @State private var showsSettings = false
     @State private var requestedTutorial: SpendWiseTutorialID?
     @State private var mainTutorial: TutorialSession?
@@ -586,7 +579,6 @@ struct ContentView: View {
     @State private var tutorialSheet: SpendWiseTutorialID?
     @State private var settingsInitialTab: SettingsTab = .budget
     @State private var showsQuickActions = false
-    @State private var showsRecurringQuickActions = false
     @State private var showsReceiptScanner = false
     @State private var showsFilters = false
     @State private var unpaidBreakdown: UnpaidExpensesBreakdownRequest?
@@ -629,30 +621,6 @@ struct ContentView: View {
         return (components.year ?? 0) * 100 + (components.month ?? 0)
     }
 
-    private var currentAccountV2KindFilter: String? {
-        switch (paymentFilter, incomeFilter) {
-        case (.all, .all):
-            return nil
-        case (.all, _):
-            return "income"
-        case (_, .all):
-            return "expense"
-        default:
-            return nil
-        }
-    }
-
-    private var currentAccountV2StatusFilter: String? {
-        switch (paymentFilter, incomeFilter) {
-        case (.paid, .all), (.all, .received):
-            return "paid"
-        case (.unpaid, .all), (.all, .pending):
-            return "unpaid"
-        default:
-            return nil
-        }
-    }
-
     private var accountFilter: CurrentAccountV2Filter {
         CurrentAccountV2Filter(payment: paymentFilter, income: incomeFilter, categories: filteredCategories,
                                expenseType: filteredExpenseType, search: freeTextFilter)
@@ -664,16 +632,13 @@ struct ContentView: View {
 
     private struct AccountReloadKey: Hashable {
         let period: Int
-        let kind: String?
-        let status: String?
         let summaryFilter: CurrentAccountV2Filter?
         let order: CurrentAccountSortOrder
         let filter: CurrentAccountV2Filter
     }
 
     private var currentAccountV2ReloadSignature: AccountReloadKey {
-        AccountReloadKey(period: selectedMonthV2PeriodKey, kind: currentAccountV2KindFilter,
-                         status: currentAccountV2StatusFilter, summaryFilter: summaryFilter, order: sortOrder, filter: accountFilter)
+        AccountReloadKey(period: selectedMonthV2PeriodKey, summaryFilter: summaryFilter, order: sortOrder, filter: accountFilter)
     }
 
     private func v2PeriodKey(for date: Date) -> Int {
@@ -694,17 +659,14 @@ struct ContentView: View {
         }
         return 0
     }
-    private var managementTotalSaved: Double {
-        if let rows = managementSavingsV2ViewModel?.rows {
-            return NSDecimalNumber(decimal: rows.reduce(Decimal.zero) { $0 + $1.balance.decimalValue }).doubleValue
-        }
-        return 0
+    private var managementTotalSaved: String {
+        ManagementBalances((managementSavingsV2ViewModel?.rows ?? []).filter { $0.status == "active" }.map(\.balance)).text
     }
-    private var managementTotalDebt: Double {
-        if let rows = managementCreditsV2ViewModel?.rows {
-            return NSDecimalNumber(decimal: rows.reduce(Decimal.zero) { $0 + $1.balance.decimalValue }).doubleValue
-        }
-        return 0
+    private var managementTotalDebt: String {
+        ManagementBalances((managementCreditsV2ViewModel?.rows ?? []).map(\.balance), negative: true).text
+    }
+    private var accountTotalsText: String {
+        managementAccountsV2ViewModel?.balances.text ?? Double.zero.currencyText
     }
     private var managementActivePlanningCount: Int {
         if let rows = managementPlanningV2ViewModel?.rows {
@@ -760,9 +722,6 @@ struct ContentView: View {
     private var selectedFilteredTransactions: [MoneyTransaction] { filteredTransactions(in: selectedMonth) }
 
     private var currentYear: Int { Calendar.current.component(.year, from: Date()) }
-    private var currentYearMonths: [Date] {
-        MoneyCalculationService.monthsInYear(currentYear)
-    }
     private var notificationScheduleSignature: Int {
         var hasher = Hasher()
         hasher.combine(notificationsEnabled)
@@ -815,7 +774,7 @@ struct ContentView: View {
     private var balanceCardFootnote: String {
         var parts: [String] = []
         if hasMultipleSpendAccounts {
-            parts.append(String(format: AppStrings.text(.totalAllAccountsSummary), totalSpendAccountsBalance.currencyText))
+            parts.append(String(format: AppStrings.text(.totalAllAccountsSummary), accountTotalsText))
         }
         if !futureBudgetReservationFootnote.isEmpty {
             parts.append(futureBudgetReservationFootnote)
@@ -872,11 +831,14 @@ struct ContentView: View {
             var offset = 0
             var lines: [UnpaidExpenseLine] = []
             let filter = summaryFilter
+            var scope: String?
             while true {
                 let page = try repository.load(periodKey: selectedMonthV2PeriodKey, transactionLimit: 200,
                     transactionOffset: offset, kind: "expense", status: "unpaid")
                 let scale = page.accountBalances.first?.minorUnitScale ?? 2
+                scope = page.currencyScope
                 for row in page.transactions {
+                    if let scope, row.currencyCode != scope { continue }
                     let remaining = row.scheduledAmountMinorUnits - row.paidOrReceivedAmountMinorUnits
                     guard remaining > 0 else { continue }
                     let name = row.expenseName ?? ""
@@ -902,7 +864,7 @@ struct ContentView: View {
                 if $0.day != $1.day { return $0.day < $1.day }
                 return $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
             }
-            unpaidBreakdown = UnpaidExpensesBreakdownRequest(lines: lines)
+            unpaidBreakdown = UnpaidExpensesBreakdownRequest(lines: lines, currency: scope)
         } catch {
             saveNoticeCenter.show(.failure(error.localizedDescription))
         }
@@ -1115,6 +1077,7 @@ struct ContentView: View {
             .filter { row in
                 row.kind.lowercased() != "income"
                     && row.status == "active"
+                    && includesAnalyticsCurrency(row.currencyCode)
                     && row.isSubscriptionPlan
             }
             .sorted {
@@ -1379,24 +1342,6 @@ struct ContentView: View {
             PaymentEditorV2(request: request, onSaved: showSaveToast)
                 .environment(\.tutorialSession, session)
         }
-        .sheet(item: $v2CalendarDetailRow) { row in
-            CurrentAccountV2CalendarDetailView(
-                row: row,
-                onEdit: { openV2TransactionEditor(row.id) },
-                onPay: { openV2PaymentEditor(row.id) }
-            )
-        }
-        .sheet(item: $v2CalendarDayRequest) { request in
-            CurrentAccountV2CalendarDayView(
-                day: request.day,
-                month: selectedMonth,
-                rows: currentAccountV2ViewModel?.presentation?.rows.filter {
-                    Calendar.current.component(.day, from: $0.date) == request.day
-                } ?? [],
-                onSelect: openV2CalendarDetail,
-                onPay: openV2PaymentEditor
-            )
-        }
         .sheet(item: $currentAccountCreditMovementRequest) { request in
             CurrentAccountCreditMovementEditor(request: request)
         }
@@ -1424,7 +1369,7 @@ struct ContentView: View {
             )
         }
         .sheet(item: $unpaidBreakdown) { request in
-            UnpaidExpensesBreakdownSheet(lines: request.lines, total: request.total)
+            UnpaidExpensesBreakdownSheet(lines: request.lines, total: request.total, currency: request.currency)
         }
         .sheet(item: $monthRemainingBreakdownRequest) { request in
             MonthRemainingBreakdownSheet(
@@ -1493,6 +1438,7 @@ struct ContentView: View {
             savings.reload()
             planning.reload()
             recurring.reload()
+            recurring.setSimulationCurrency(analyticsV2ViewModel?.currencyScope)
             managementAccountsV2ViewModel = accounts
             managementCreditsV2ViewModel = credits
             managementSavingsV2ViewModel = savings
@@ -1580,8 +1526,6 @@ struct ContentView: View {
         }
         currentAccountV2ViewModel?.reload(
             periodKey: selectedMonthV2PeriodKey,
-            kind: currentAccountV2KindFilter,
-            status: currentAccountV2StatusFilter,
             summaryFilter: summaryFilter, order: sortOrder, filter: accountFilter
         )
     }
@@ -1807,17 +1751,11 @@ struct ContentView: View {
     }
 
     private var sidebarNavigation: some View {
-        SidebarNavigationLayout(
-            sidebar: {
-                sidebarMenu
-            },
-            detail: {
-                mainContent
-            },
-            bottomActions: {
-                sidebarQuickActionsArea
-            }
-        )
+        SidebarNavigationLayout {
+            sidebarMenu
+        } detail: {
+            mainContent
+        }
     }
 
     private var mainContent: some View {
@@ -1842,6 +1780,15 @@ struct ContentView: View {
     }
 
     private var sidebarMenu: some View {
+        ScrollViewReader { reader in
+            sidebarSections
+                .onChange(of: mainTutorial?.step?.target) { _, target in
+                    if target == .planningAddButton { reader.scrollTo(ManagementSidebarTab.planning, anchor: .bottom) }
+                }
+        }
+    }
+
+    private var sidebarSections: some View {
         List {
             Section {
                 ForEach(CurrentAccountSidebarTab.allCases) { tab in
@@ -1859,6 +1806,21 @@ struct ContentView: View {
             }
 
             Section {
+                managementSidebarMenuButton(for: .accounts, label: AppStrings.localized("Ver contas", "View accounts"))
+                    .tutorialTarget(.sidebarAccounts)
+            } header: {
+                SidebarSectionHeaderLabel(title: ManagementSidebarTab.accounts.title, systemImage: ManagementSidebarTab.accounts.systemImage)
+            }
+
+            Section {
+                ForEach([ManagementSidebarTab.savings, ManagementSidebarTab.credits]) { tab in
+                    managementSidebarMenuButton(for: tab)
+                }
+            } header: {
+                SidebarSectionHeaderLabel(title: AppStrings.text(.management), systemImage: MainTab.management.systemImage)
+            }
+
+            Section {
                 ForEach(AnalyticsSidebarTab.allCases) { tab in
                     analyticsSidebarMenuButton(for: tab)
                 }
@@ -1867,8 +1829,6 @@ struct ContentView: View {
             }
 
             Section {
-                managementSidebarMenuButton(for: .accounts)
-                    .tutorialTarget(.sidebarAccounts)
                 managementSidebarMenuButton(for: .recurringExpenses)
                 managementSidebarMenuButton(for: .recurringIncome)
             } header: {
@@ -1876,14 +1836,23 @@ struct ContentView: View {
             }
 
             Section {
-                ForEach([ManagementSidebarTab.savings, ManagementSidebarTab.credits, ManagementSidebarTab.planning]) { tab in
-                    managementSidebarMenuButton(for: tab)
-                }
+                managementSidebarMenuButton(for: .planning, label: AppStrings.localized("Ver planeamentos", "View plans"))
+                    .id(ManagementSidebarTab.planning)
             } header: {
-                SidebarSectionHeaderLabel(title: AppStrings.text(.management), systemImage: MainTab.management.systemImage)
+                HStack {
+                    SidebarSectionHeaderLabel(title: ManagementSidebarTab.planning.title, systemImage: ManagementSidebarTab.planning.systemImage)
+                    Spacer()
+                    SidebarHeaderActionButton(systemImage: "plus", accessibilityLabel: planningText("Novo planeamento", "New planning")) {
+                        selectedManagementSidebarTab = .planning
+                        selectMainTab(.management)
+                        sidebarPlanningCreation = true
+                    }
+                    .tutorialTarget(.planningAddButton)
+                }
             }
         }
         .listStyle(.sidebar)
+        .listSectionSpacing(2)
         .accessibilityIdentifier("management.sidebar")
         .scrollContentBackground(.hidden)
         .background(AppPalette.appBackground)
@@ -1908,33 +1877,45 @@ struct ContentView: View {
         CurrentAccountSidebarHeader(
             systemImage: MainTab.currentAccount.systemImage,
             activeFilterCount: activeFilterCount,
-            showsQuickActions: showsQuickActions,
             onFilters: {
                 selectMainTab(.currentAccount)
                 showsFilters = true
-            },
-            onAdd: {
+            }
+        ) {
+            Button(AppStrings.text(.expense), systemImage: "minus.circle") {
                 selectMainTab(.currentAccount)
-                withAnimation(.snappy) {
-                    showsRecurringQuickActions = false
-                    showsQuickActions.toggle()
+                openV2NewTransaction(mode: .expense, date: selectedMonth)
+            }
+            Button(AppStrings.text(.income), systemImage: "plus.circle") {
+                selectMainTab(.currentAccount)
+                openV2NewTransaction(mode: .income, date: selectedMonth)
+            }
+            if hasActiveSavings {
+                Button(SavingsStrings.text(.saving), systemImage: "leaf") {
+                    selectMainTab(.currentAccount)
+                    openPresetExpense(title: AppStrings.text(.newSavingExpense), expenseName: savingExpenseName)
                 }
             }
-        )
+            if hasActiveCredits {
+                Button(CreditStrings.text(.credit), systemImage: "creditcard") {
+                    selectMainTab(.currentAccount)
+                    openCurrentAccountCreditMovement()
+                }
+            }
+        }
     }
 
     private var recurringSidebarHeader: some View {
         RecurringSidebarHeader(
-            showsQuickActions: showsRecurringQuickActions,
-            onAdd: {
-                selectedManagementSidebarTab = .recurringExpenses
-                selectMainTab(.management)
-                withAnimation(.snappy) {
-                    showsQuickActions = false
-                    showsRecurringQuickActions.toggle()
-                }
-            }
+            onExpense: { addSidebarRecurring(income: false) },
+            onIncome: { addSidebarRecurring(income: true) }
         )
+    }
+
+    private func addSidebarRecurring(income: Bool) {
+        selectedManagementSidebarTab = income ? .recurringIncome : .recurringExpenses
+        selectMainTab(.management)
+        openV2NewTransaction(mode: income ? .salary : .monthlyExpense, date: Date().monthStart)
     }
 
     private func currentAccountSidebarMenuButton(for tab: CurrentAccountSidebarTab) -> some View {
@@ -1962,10 +1943,10 @@ struct ContentView: View {
         }
     }
 
-    private func managementSidebarMenuButton(for tab: ManagementSidebarTab) -> some View {
+    private func managementSidebarMenuButton(for tab: ManagementSidebarTab, label: String? = nil) -> some View {
         SidebarSubmenuButton(
-            title: tab.title,
-            systemImage: tab.systemImage,
+            title: label ?? tab.title,
+            systemImage: label == nil ? tab.systemImage : "list.bullet.rectangle",
             isSelected: selectedTab == .management && selectedManagementSidebarTab == tab
         ) {
             selectedManagementSidebarTab = tab
@@ -2002,21 +1983,6 @@ struct ContentView: View {
             }
         )
     }
-
-    private var sidebarQuickActionsArea: some View {
-        Group {
-            if showsQuickActions && selectedTab == .currentAccount {
-                quickActionsBar
-                    .padding(.vertical, 8)
-                    .background(AppPalette.appBackground)
-            } else if showsRecurringQuickActions && selectedTab == .management {
-                recurringQuickActionsBar
-                    .padding(.vertical, 8)
-                    .background(AppPalette.appBackground)
-            }
-        }
-    }
-
 
     @ViewBuilder
     private var currentAccountView: some View {
@@ -2114,12 +2080,11 @@ struct ContentView: View {
                 days: monthCalendarDays,
                 weekdaySymbols: calendarWeekdaySymbols,
                 presentation: presentation,
-                onDaySelect: { v2CalendarDayRequest = CurrentAccountV2CalendarDayRequest(day: $0) },
-                onSelect: openV2CalendarDetail,
                 onEdit: openV2TransactionEditor,
-                onPay: openV2PaymentEditor
+                onPay: openV2PaymentEditor,
+                onDelete: deleteV2Transaction
             )
-            .task(id: presentation.periodKey) {
+            .task(id: presentation.rows.count < presentation.matchingRowCount) {
                 guard let model = currentAccountV2ViewModel else { return }
                 await model.loadCalendarMonth(presentation.periodKey)
             }
@@ -2186,25 +2151,11 @@ struct ContentView: View {
         monthNavigationBar
     }
 
-    private func areaHeroImage(
-        _ name: String,
-        aspectRatio: CGFloat,
-        horizontalPadding: CGFloat? = nil
-    ) -> some View {
-        AreaHeroImage(
-            name: name,
-            aspectRatio: aspectRatio,
-            horizontalPadding: horizontalPadding ?? 12,
-            usesSidebarNavigation: usesSidebarNavigation
-        )
-    }
-
     private var currentAccountHero: some View {
         ZStack(alignment: .topTrailing) {
-            areaHeroImage(
-                localizedHeroAsset(portuguese: "CurrentAccountHero", english: "CurrentAccountHeroEnglish"),
-                aspectRatio: currentAccountHeroAspectRatio
-            )
+            AreaHeroImage(area: .currentAccount)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
 
             Button {
                 let shouldShowCards = !(showsCurrentAccountBalanceCard || showsCurrentAccountPlanningCards)
@@ -2228,57 +2179,6 @@ struct ContentView: View {
         }
     }
 
-    private func localizedHeroAsset(portuguese: String, english: String) -> String {
-        AppStrings.currentLanguage == .portuguese ? portuguese : english
-    }
-
-    private func localizedAreaHeroImage(
-        imageName: String,
-        title: String,
-        subtitle: String,
-        aspectRatio: CGFloat,
-        horizontalPadding: CGFloat? = nil
-    ) -> some View {
-        let sidePadding = horizontalPadding ?? 12
-        let effectiveAspectRatio = usesSidebarNavigation ? aspectRatio / 0.8 : aspectRatio
-        let textMaxWidth: CGFloat = usesSidebarNavigation ? 500 : 235
-        let textLeadingPadding: CGFloat = usesSidebarNavigation ? 54 : 28
-
-        return ZStack(alignment: .leading) {
-            Image(imageName)
-                .resizable()
-                .scaledToFill()
-
-            VStack(alignment: .leading, spacing: usesSidebarNavigation ? 14 : 10) {
-                Text(title)
-                    .font(.system(size: usesSidebarNavigation ? 42 : 28, weight: .bold))
-                    .foregroundStyle(AppPalette.surface)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-
-                Text(subtitle)
-                    .font(.system(size: usesSidebarNavigation ? 24 : 16, weight: .regular))
-                    .foregroundStyle(AppPalette.surface)
-                    .lineSpacing(3)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: textMaxWidth, alignment: .leading)
-            .padding(.leading, textLeadingPadding)
-        }
-        .frame(maxWidth: .infinity)
-        .aspectRatio(effectiveAspectRatio, contentMode: .fit)
-        .clipShape(RoundedRectangle(cornerRadius: 24))
-        .shadow(color: AppPalette.background.opacity(0.10), radius: 18, y: 8)
-        .padding(.horizontal, sidePadding)
-        .padding(.top, 8)
-        .padding(.bottom, 8)
-    }
-
-    private var currentAccountHeroAspectRatio: CGFloat {
-        usesSidebarNavigation ? 1334.0 / 310.0 : 1334.0 / 250.0
-    }
-
     @ViewBuilder
     private var creditsView: some View {
         if usesSidebarNavigation {
@@ -2289,16 +2189,13 @@ struct ContentView: View {
     }
 
     private var sidebarCreditsView: some View {
-        SidebarAnalyticsScreen(
-            heroName: localizedHeroAsset(portuguese: "AnalyticsHero", english: "AnalyticsHeroEnglish")
-        ) {
+        SidebarAnalyticsScreen {
             selectedAnalyticsContent
         }
     }
 
     private var phoneCreditsView: some View {
         PhoneAnalyticsScreen(
-            heroName: localizedHeroAsset(portuguese: "AnalyticsHero", english: "AnalyticsHeroEnglish"),
             selection: $selectedAnalyticsSidebarTab,
             tabs: phoneAnalyticsTabs,
             onAppear: normalizePhoneAnalyticsTabIfNeeded
@@ -2337,9 +2234,20 @@ struct ContentView: View {
 
     @ViewBuilder
     private var selectedAnalyticsContent: some View {
+        if let scope = analyticsV2ViewModel?.currencyScope {
+            Label(AppStrings.localized("Análise em ", "Analysis in ") + scope
+                  + AppStrings.localized(" · Sem conversão cambial", " · No currency conversion"),
+                  systemImage: "info.circle")
+                .font(.caption).foregroundStyle(AppPalette.mutedText)
+        }
         switch selectedAnalyticsSidebarTab {
         case .overview:
             analyticsOverviewContent
+            if let model = analyticsV2ViewModel, let scope = model.currencyScope {
+                ForEach(model.balancesByCurrency.filter { $0.currencyCode != scope }, id: \.currencyCode) { group in
+                    AnalyticsCurrencySummary(group: group)
+                }
+            }
         case .monthYear:
             analyticsMonthYearCard
                 .onAppear { startAnalysisTutorialIfNeeded(.monthYear) }
@@ -2478,20 +2386,24 @@ struct ContentView: View {
         VStack(spacing: 16) {
             if analyticsSavingsCreditsFilter != .credits {
                 if managementRecurringV2ViewModel?.simulation?.hasPlans == true {
-                    annualAllocationSimulationCard(for: .savings)
+                    AnnualAllocationSimulationCard(details: monthlyRecurringSavingsDetails,
+                                                   accounts: analyticsV2SavingRows, total: analyticsSavingsTotal)
                 }
                 analyticsSavingsCard
             }
 
             if analyticsSavingsCreditsFilter != .savings {
-                if managementRecurringV2ViewModel?.simulation?.hasPlans == true {
-                    annualAllocationSimulationCard(for: .credits)
+                if !analyticsV2CreditRows.isEmpty {
+                    CreditForecastCard(loans: analyticsV2CreditRows.map {
+                        let description = $0.details?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                        let name = $0.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let distinct = !description.isEmpty && name.localizedCaseInsensitiveCompare(description) != .orderedSame
+                        let title = name.isEmpty ? description : (distinct ? "\(name) · \(description)" : name)
+                        return CreditForecast.Loan(id: $0.id, name: title, debt: max(0, $0.balanceMinorUnits))
+                    }, revision: financialRevision, currencyScope: analyticsV2ViewModel?.currencyScope)
                 }
                 analyticsCreditsCard
             }
-        }
-        .sheet(item: $annualAllocationDetailsKind) { kind in
-            annualAllocationDetailsSheet(for: kind)
         }
     }
 
@@ -2507,11 +2419,8 @@ struct ContentView: View {
     @ViewBuilder
     private var managementView: some View {
         if usesSidebarNavigation {
-            ManagementSidebarScreen(
-                heroName: localizedHeroAsset(portuguese: "ManagementHero", english: "ManagementHeroEnglish")
-            ) {
-                selectedManagementSidebarContent
-            }
+            selectedManagementSidebarContent
+                .id(selectedManagementSidebarTab)
         } else {
             managementCardsView
         }
@@ -2531,16 +2440,20 @@ struct ContentView: View {
         case .credits:
             CreditsSettingsView()
         case .planning:
-            planningManagementView
+            PlanningManagementView(sidebarCreation: $sidebarPlanningCreation)
+                .onAppear {
+                    if !sidebarPlanningCreation && mainTutorial?.step == nil {
+                        mainTutorial = TutorialSession.automatic(.planFuture)
+                    }
+                }
         }
     }
 
     private var managementCardsView: some View {
         ManagementOverviewScreen(
-            heroName: localizedHeroAsset(portuguese: "ManagementHero", english: "ManagementHeroEnglish"),
             recurringMonthlyBalance: managementRecurringMonthlyBalance,
             accountCount: managementAccountsV2ViewModel?.rows.count ?? 0,
-            accountsBalance: totalSpendAccountsBalance,
+            accountsBalance: accountTotalsText,
             totalSaved: managementTotalSaved,
             totalDebt: managementTotalDebt,
             activePlanningSummary: managementActivePlanningSummary,
@@ -2581,15 +2494,20 @@ struct ContentView: View {
     }
 
     private var analyticsListsCard: some View {
-        AnalyticsChartCard(
+        let plans = displayedConfiguredSubscriptions
+        let cost = SubscriptionCost(plans)
+        let all = selectedSubscriptionAnalysisScope == .all
+        return AnalyticsChartCard(
             title: AppStrings.text(.subscriptionsThisMonth),
-            total: displayedConfiguredSubscriptions.reduce(0) {
-                $0 + NSDecimalNumber(decimal: MoneyV2Value(minorUnits: $1.amountMinorUnits, currencyCode: $1.currencyCode, minorUnitScale: $1.minorUnitScale).decimalValue).doubleValue
-            }
+            total: NSDecimalNumber(decimal: cost.monthly).doubleValue,
+            totalCaption: all ? AppStrings.localized("Média mensal", "Monthly average") : nil
         ) {
             subscriptionScopePicker
-        } content: {
-            AnalyticsSubscriptionList(transactions: displayedConfiguredSubscriptions)
+            if all {
+                FinancialFormulaLine(label: AppStrings.localized("Custo anual estimado", "Estimated annual cost"),
+                                     value: NSDecimalNumber(decimal: cost.annual).doubleValue.currencyText)
+            }
+            AnalyticsSubscriptionList(transactions: plans)
         }
     }
 
@@ -2601,7 +2519,6 @@ struct ContentView: View {
         }
         .pickerStyle(.segmented)
         .tint(AppPalette.background)
-        .frame(width: 150)
     }
 
     private func openManagedAsset(_ asset: ManagedAsset) {
@@ -2632,7 +2549,7 @@ struct ContentView: View {
             savingValue: largestSavingV2.map { NSDecimalNumber(decimal: $0.balance.decimalValue).doubleValue.currencyText } ?? Double.zero.currencyText,
             creditIcon: "creditcard",
             creditSubtitle: largestCreditV2?.name ?? AppStrings.text(.noCredits),
-            creditValue: largestCreditV2.map { (-NSDecimalNumber(decimal: $0.balance.decimalValue).doubleValue).currencyText } ?? Double.zero.currencyText,
+            creditValue: largestCreditV2.map { NSDecimalNumber(decimal: -$0.balance.decimalValue).doubleValue.currencyText } ?? Double.zero.currencyText,
             savingsAction: {
                 if let row = largestSavingV2 { openManagedAsset(.saving(row.id)) }
                 else { openAnalyticsTab(.savingsCredits, savingsCreditsFilter: .savings) }
@@ -2643,223 +2560,6 @@ struct ContentView: View {
             }
         )
         .frame(maxWidth: .infinity)
-    }
-
-    private var annualAllocationFraction: Double {
-        Double(annualAllocationPercentage) / 100
-    }
-
-    private var annualRecurringAllocation: Double {
-        monthlyRecurringSavingsDetails.reduce(0) { total, detail in
-            guard !excludedAnnualAllocationMonths.contains(detail.month.monthNumber) else {
-                return total
-            }
-            return total + max(detail.remaining, 0) * annualAllocationFraction
-        }
-    }
-
-    private func annualPlannedCreditPayments(for creditID: UUID) -> Double {
-        managementRecurringV2ViewModel?.simulation?.payments(
-            for: creditID, excluding: excludedAnnualAllocationMonths
-        ) ?? 0
-    }
-
-    private func annualAllocationRows(
-        for kind: AnnualAllocationSimulationKind
-    ) -> [AnnualAllocationSimulationRow] {
-        let allocation = annualRecurringAllocation
-
-        switch kind {
-        case .savings:
-            return analyticsV2SavingRows.map { saving in
-                let startingValue = NSDecimalNumber(decimal: saving.balance.decimalValue).doubleValue
-                return AnnualAllocationSimulationRow(
-                    id: saving.id.uuidString,
-                    name: saving.name,
-                    startingValue: startingValue,
-                    plannedRecurringPaymentValue: 0,
-                    allocatedValue: allocation,
-                    projectedValue: startingValue + allocation
-                )
-            }
-        case .credits:
-            return analyticsV2CreditRows.map { credit in
-                let startingValue = NSDecimalNumber(decimal: credit.balance.decimalValue).doubleValue
-                let recurringPayments = annualPlannedCreditPayments(for: credit.id)
-                let debtAfterRecurringPayments = max(startingValue - recurringPayments, 0)
-                let appliedValue = min(debtAfterRecurringPayments, allocation)
-                return AnnualAllocationSimulationRow(
-                    id: credit.id.uuidString,
-                    name: credit.name,
-                    startingValue: startingValue,
-                    plannedRecurringPaymentValue: min(startingValue, recurringPayments),
-                    allocatedValue: appliedValue,
-                    projectedValue: max(debtAfterRecurringPayments - allocation, 0)
-                )
-            }
-        }
-    }
-
-    private func annualAllocationTotalRow(
-        for kind: AnnualAllocationSimulationKind
-    ) -> AnnualAllocationSimulationRow {
-        let allocation = annualRecurringAllocation
-
-        switch kind {
-        case .savings:
-            let startingValue = analyticsSavingsTotal
-            return AnnualAllocationSimulationRow(
-                id: "savings-total",
-                name: AppStrings.text(.annualSimulationTotal),
-                startingValue: startingValue,
-                plannedRecurringPaymentValue: 0,
-                allocatedValue: allocation,
-                projectedValue: startingValue + allocation
-            )
-        case .credits:
-            let startingValue = analyticsCreditDebtTotal
-            let recurringPayments = analyticsV2CreditRows.reduce(0.0) { total, credit in
-                let creditDebt = NSDecimalNumber(decimal: credit.balance.decimalValue).doubleValue
-                let plannedPayments = annualPlannedCreditPayments(for: credit.id)
-                return total + min(creditDebt, plannedPayments)
-            }
-            let debtAfterRecurringPayments = max(startingValue - recurringPayments, 0)
-            return AnnualAllocationSimulationRow(
-                id: "credits-total",
-                name: AppStrings.text(.annualSimulationTotal),
-                startingValue: startingValue,
-                plannedRecurringPaymentValue: recurringPayments,
-                allocatedValue: min(debtAfterRecurringPayments, allocation),
-                projectedValue: max(debtAfterRecurringPayments - allocation, 0)
-            )
-        }
-    }
-
-    private func annualAllocationSimulationCard(
-        for kind: AnnualAllocationSimulationKind
-    ) -> some View {
-        let tint = kind == .savings ? AppPalette.savings : AppPalette.primary
-        let rows = annualAllocationRows(for: kind)
-        let totalRow = annualAllocationTotalRow(for: kind)
-        let title = kind == .savings
-            ? AppStrings.text(.annualSimulationSavingsTitle)
-            : AppStrings.text(.annualSimulationCreditTitle)
-        let subtitle = String(
-            format: AppStrings.text(.annualSimulationSubtitle),
-            annualAllocationPercentage
-        )
-        let presentedRows = rows.map { row in
-            AnnualAllocationRowPresentation(
-                row: row,
-                payoffEstimate: kind == .credits
-                    ? annualCreditPayoffEstimate(for: row)
-                    : nil
-            )
-        }
-        let presentedTotal = AnnualAllocationRowPresentation(
-            row: totalRow,
-            payoffEstimate: kind == .credits
-                ? annualCreditPayoffEstimate(for: totalRow)
-                : nil
-        )
-
-        return AnnualAllocationSimulationCard(
-            allocationPercentage: $annualAllocationPercentage,
-            showsMonths: $showsAnnualAllocationMonths,
-            excludedMonths: $excludedAnnualAllocationMonths,
-            kind: kind,
-            tint: tint,
-            title: title,
-            subtitle: subtitle,
-            months: currentYearMonths,
-            recurringAllocation: annualRecurringAllocation,
-            rows: presentedRows,
-            total: presentedTotal
-        ) {
-            annualAllocationDetailsKind = kind
-        }
-    }
-
-    private func annualCreditPayoffEstimate(
-        for row: AnnualAllocationSimulationRow
-    ) -> String {
-        let debt = row.startingValue
-        guard debt > 0 else {
-            return AppStrings.text(.annualSimulationAlreadyPaid)
-        }
-
-        let annualPayment = row.plannedRecurringPaymentValue + annualRecurringAllocation
-        guard annualPayment > 0 else {
-            return AppStrings.text(.annualSimulationPayoffUnavailable)
-        }
-
-        let estimatedMonthsValue = ceil((debt / annualPayment) * 12)
-        guard estimatedMonthsValue.isFinite,
-              estimatedMonthsValue <= Double(Int.max) else {
-            return AppStrings.text(.annualSimulationPayoffUnavailable)
-        }
-
-        let estimatedMonths = max(Int(estimatedMonthsValue), 1)
-        let duration = annualCreditPayoffDuration(months: estimatedMonths)
-        return String(
-            format: AppStrings.text(.annualSimulationPayoffEstimate),
-            duration
-        )
-    }
-
-    private func annualCreditPayoffDuration(months: Int) -> String {
-        let years = months / 12
-        let remainingMonths = months % 12
-        var components: [String] = []
-
-        if years > 0 {
-            let yearUnit = years == 1
-                ? AppStrings.text(.durationYearSingular)
-                : AppStrings.text(.durationYearPlural)
-            components.append("\(years) \(yearUnit)")
-        }
-
-        if remainingMonths > 0 {
-            let monthUnit = remainingMonths == 1
-                ? AppStrings.text(.durationMonthSingular)
-                : AppStrings.text(.durationMonthPlural)
-            components.append("\(remainingMonths) \(monthUnit)")
-        }
-
-        return components.joined(separator: " \(AppStrings.text(.durationAnd)) ")
-    }
-
-    private func annualAllocationDetailsSheet(
-        for kind: AnnualAllocationSimulationKind
-    ) -> some View {
-        let tint = kind == .savings ? AppPalette.savings : AppPalette.primary
-        let title = kind == .savings
-            ? AppStrings.text(.annualSimulationSavingsTitle)
-            : AppStrings.text(.annualSimulationCreditTitle)
-        let months = monthlyRecurringSavingsDetails.map { detail in
-            let isExcluded = excludedAnnualAllocationMonths.contains(detail.month.monthNumber)
-            let positiveRemaining = max(detail.remaining, 0)
-
-            return AnnualAllocationMonthPresentation(
-                month: detail.month,
-                isExcluded: isExcluded,
-                income: detail.income,
-                expenses: detail.expenses,
-                remaining: positiveRemaining,
-                allocationPercentage: annualAllocationPercentage,
-                appliedValue: isExcluded ? 0 : positiveRemaining * annualAllocationFraction
-            )
-        }
-
-        return AnnualAllocationDetailsView(
-            kind: kind,
-            title: title,
-            tint: tint,
-            months: months,
-            annualAllocation: annualRecurringAllocation
-        ) {
-            annualAllocationDetailsKind = nil
-        }
     }
 
     private var analyticsSavingsCard: some View {
@@ -2904,8 +2604,13 @@ struct ContentView: View {
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
+    private func includesAnalyticsCurrency(_ code: String) -> Bool {
+        guard let scope = analyticsV2ViewModel?.currencyScope else { return true }
+        return scope == code
+    }
+
     private var analyticsV2SavingRows: [ManagementV2AssetRow] {
-        managementSavingsV2ViewModel?.rows.filter { $0.status == "active" } ?? []
+        managementSavingsV2ViewModel?.rows.filter { $0.status == "active" && includesAnalyticsCurrency($0.currencyCode) } ?? []
     }
 
     private var analyticsCreditAccounts: [CreditAccount] {
@@ -2915,7 +2620,7 @@ struct ContentView: View {
     }
 
     private var analyticsV2CreditRows: [ManagementV2AssetRow] {
-        managementCreditsV2ViewModel?.rows.filter { $0.status == "active" } ?? []
+        managementCreditsV2ViewModel?.rows.filter { $0.status == "active" && includesAnalyticsCurrency($0.currencyCode) } ?? []
     }
 
     private var analyticsSavingsTotal: Double {
@@ -2950,11 +2655,14 @@ struct ContentView: View {
         guard let previousTotal = previousAnalyticsNetWorthTotal,
               let ratio = analyticsNetWorthVariationRatio
         else {
-            return "Ainda não existe valor do mês anterior suficiente para calcular a variação."
+            return AppStrings.localized("Ainda não existe valor do mês anterior suficiente para calcular a variação.", "There is not enough data from last month to calculate the change.")
         }
 
         let difference = analyticsNetWorthTotal - previousTotal
-        return "Património atual: \(analyticsNetWorthTotal.currencyText)\nPatrimónio do mês anterior: \(previousTotal.currencyText)\nDiferença: \(difference.currencyText)\nPercentagem: \(difference.currencyText) ÷ \(abs(previousTotal).currencyText) = \(percentageText(abs(ratio), total: 1))"
+        return AppStrings.localized(
+            "Património atual: \(analyticsNetWorthTotal.currencyText)\nPatrimónio do mês anterior: \(previousTotal.currencyText)\nDiferença: \(difference.currencyText)\nPercentagem: \(difference.currencyText) ÷ \(abs(previousTotal).currencyText) = \(percentageText(abs(ratio), total: 1))",
+            "Current net worth: \(analyticsNetWorthTotal.currencyText)\nLast month’s net worth: \(previousTotal.currencyText)\nDifference: \(difference.currencyText)\nPercentage: \(difference.currencyText) ÷ \(abs(previousTotal).currencyText) = \(percentageText(abs(ratio), total: 1))"
+        )
     }
 
     private func refreshEvolutionIfNeeded() async {
@@ -3080,7 +2788,7 @@ struct ContentView: View {
         do {
             let page = try MovementHistoryV2Repository(context: modelContext).page(
                 from: bounds.start, until: bounds.endExclusive, scale: analyticsV2ViewModel?.snapshot?.minorUnitScale ?? 2,
-                after: reset ? nil : historyCursor)
+                after: reset ? nil : historyCursor, currency: analyticsV2ViewModel?.currencyScope)
             if reset {
                 historyTotal = page.total ?? 0
                 analyticsHistoryLines = []
@@ -3230,6 +2938,10 @@ struct ContentView: View {
                 return
             }
             mainTutorial = session
+        case .planFuture where usesSidebarNavigation:
+            selectedManagementSidebarTab = .planning
+            selectMainTab(.management)
+            mainTutorial = session
         case .monthYear, .financialInsights:
             openAnalyticsTab(tutorial == .monthYear ? .monthYear : .summaries)
             mainTutorial = session
@@ -3371,9 +3083,6 @@ struct ContentView: View {
         if tab != .currentAccount {
             showsQuickActions = false
         }
-        if tab != .management {
-            showsRecurringQuickActions = false
-        }
     }
 
     private func presentMonthRemainingBreakdown(
@@ -3405,12 +3114,6 @@ struct ContentView: View {
         }
     }
 
-    private func openV2CalendarDetail(_ transactionID: UUID) {
-        v2CalendarDetailRow = currentAccountV2ViewModel?.presentation?.rows.first {
-            $0.id == transactionID
-        }
-    }
-
     private func openV2PaymentEditor(_ transactionID: UUID) {
         guard let viewModel = currentAccountV2ViewModel,
               let accountID = viewModel.snapshot?.transactions.first(where: { $0.id == transactionID })?.accountID
@@ -3434,6 +3137,7 @@ struct ContentView: View {
         guard loadedAnalyticsRevision != financialRevision else { return }
         let model = analyticsV2ViewModel ?? AnalyticsV2ViewModel(context: modelContext)
         model.reload()
+        managementRecurringV2ViewModel?.setSimulationCurrency(model.currencyScope)
         analyticsV2ViewModel = model
         if let error = model.lastError {
             saveNoticeCenter.show(.failure(error.localizedDescription))
@@ -3445,8 +3149,6 @@ struct ContentView: View {
     private func reloadV2Presentation() {
         currentAccountV2ViewModel?.reload(
             periodKey: selectedMonthV2PeriodKey,
-            kind: currentAccountV2KindFilter,
-            status: currentAccountV2StatusFilter,
             summaryFilter: summaryFilter, order: sortOrder, filter: accountFilter
         )
         managementAccountsV2ViewModel?.reload()
@@ -3514,67 +3216,12 @@ struct ContentView: View {
         AccountsSettingsView()
     }
 
-    private var quickActionsBar: some View {
-        PhoneQuickActionsBar(
-            hasSavings: hasActiveSavings,
-            hasCredits: hasActiveCredits,
-            onSaving: {
-                openPresetExpense(
-                    title: AppStrings.text(.newSavingExpense),
-                    expenseName: savingExpenseName
-                )
-            },
-            onCredit: openCurrentAccountCreditMovement,
-            onIncome: {
-                openV2NewTransaction(mode: .income, date: selectedMonth)
-                showsQuickActions = false
-            },
-            onExpense: {
-                openV2NewTransaction(mode: .expense, date: selectedMonth)
-                showsQuickActions = false
-            }
-        )
-    }
-
-    private var recurringQuickActionsBar: some View {
-        RecurringQuickActionsBar(
-            onExpense: {
-                selectedManagementSidebarTab = .recurringExpenses
-                openV2NewTransaction(mode: .monthlyExpense, date: Date().monthStart)
-                showsRecurringQuickActions = false
-            },
-            onIncome: {
-                selectedManagementSidebarTab = .recurringIncome
-                openV2NewTransaction(mode: .salary, date: Date().monthStart)
-                showsRecurringQuickActions = false
-            }
-        )
-    }
-
     private var hasActiveSavings: Bool {
         managementSavingsV2ViewModel?.rows.contains { $0.status == "active" } ?? false
     }
 
     private var hasActiveCredits: Bool {
         managementCreditsV2ViewModel?.rows.contains { $0.status == "active" } ?? false
-    }
-
-    private var recurringSavingQuickActionButton: some View {
-        PhoneVerticalQuickActionButton(
-            title: SavingsStrings.text(.saving),
-            imageName: "QuickActionPoupanca"
-        ) {
-            openPresetRecurringExpense(title: AppStrings.text(.newRecurringSavingExpense), expenseName: savingExpenseName)
-        }
-    }
-
-    private var recurringCreditQuickActionButton: some View {
-        PhoneVerticalQuickActionButton(
-            title: CreditStrings.text(.credit),
-            imageName: "QuickActionCredito"
-        ) {
-            openPresetRecurringExpense(title: AppStrings.text(.newRecurringCreditPaymentExpense), expenseName: creditPaymentExpenseName)
-        }
     }
 
     private var savingExpenseName: String {
@@ -3678,17 +3325,6 @@ struct ContentView: View {
             title: AppStrings.text(.receiptReadFailureTitle),
             message: message
         )
-    }
-
-    private func openPresetRecurringExpense(title: String, expenseName: String) {
-        selectedManagementSidebarTab = .recurringExpenses
-        openV2NewTransaction(
-            mode: .monthlyExpense,
-            title: title,
-            category: expenseName,
-            date: Date().monthStart
-        )
-        showsRecurringQuickActions = false
     }
 
     @MainActor
@@ -4288,7 +3924,7 @@ private struct MonthRemainingBreakdownSheet: View {
 
             Spacer(minLength: 8)
 
-            Text(value.currencyText)
+            Text(calculation.currencyCode.map { value.formatted(.currency(code: $0)) } ?? value.currencyText)
                 .font(isResult ? .headline.bold() : .subheadline.bold())
                 .foregroundStyle(color)
                 .monospacedDigit()
@@ -4312,6 +3948,7 @@ private struct UnpaidExpenseLine: Identifiable {
 private struct UnpaidExpensesBreakdownRequest: Identifiable {
     let id = UUID()
     let lines: [UnpaidExpenseLine]
+    let currency: String?
     var total: Double { lines.reduce(0) { $0 + $1.remainingAmount } }
 }
 
@@ -4320,6 +3957,11 @@ private struct UnpaidExpensesBreakdownSheet: View {
 
     let lines: [UnpaidExpenseLine]
     let total: Double
+    let currency: String?
+
+    private func formatted(_ amount: Double) -> String {
+        currency.map { amount.formatted(.currency(code: $0)) } ?? amount.currencyText
+    }
 
     var body: some View {
         NavigationStack {
@@ -4338,7 +3980,7 @@ private struct UnpaidExpensesBreakdownSheet: View {
                                 unpaidExpenseRow(line)
                             }
                         } footer: {
-                            Text(String(format: AppStrings.text(.detailedTotal), total.currencyText))
+                            Text(String(format: AppStrings.text(.detailedTotal), formatted(total)))
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(AppPalette.background)
                         }
@@ -4376,7 +4018,7 @@ private struct UnpaidExpensesBreakdownSheet: View {
 
                 Spacer(minLength: 8)
 
-                Text(line.remainingAmount.currencyText)
+                Text(formatted(line.remainingAmount))
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(AppPalette.primary)
                     .monospacedDigit()
@@ -4400,7 +4042,7 @@ private struct UnpaidExpensesBreakdownSheet: View {
     }
 
     private func unpaidAmountChip(title: String, value: Double) -> some View {
-        Text("\(title): \(value.currencyText)")
+        Text("\(title): \(formatted(value))")
             .font(.caption2.weight(.semibold))
             .foregroundStyle(AppPalette.mutedText)
             .padding(.horizontal, 8)

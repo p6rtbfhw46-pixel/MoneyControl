@@ -346,10 +346,7 @@ struct RecurringSetupInvitation: View {
 
     private var invitation: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Image(pt ? "RecurringCombinedHero" : "RecurringCombinedHeroEnglish")
-                .resizable()
-                .scaledToFit()
-                .clipShape(RoundedRectangle(cornerRadius: 14))
+            AreaHeroImage(area: .recurring, cornerRadius: 14)
                 .accessibilityHidden(true)
 
             Text(pt ? "Comece pelas recorrências" : "Start with recurring transactions")

@@ -335,6 +335,9 @@ final class AssetMovementServiceV2 {
               let account = try savingAccount(id: movement.savingAccountID) else {
             throw AssetMovementServiceV2Error.savingMovementNotFound(effectID)
         }
+        guard movement.kind != "transferIn", movement.kind != "transferOut" else {
+            throw AssetMovementServiceV2Error.invalidAmount
+        }
         if movement.operationID == operationID { return }
 
         if amountMinorUnits < movement.amountMinorUnits && amountMinorUnits < 0 &&
@@ -367,6 +370,9 @@ final class AssetMovementServiceV2 {
         guard let movement = try savingMovement(effectID: effectID),
               let account = try savingAccount(id: movement.savingAccountID) else {
             throw AssetMovementServiceV2Error.savingMovementNotFound(effectID)
+        }
+        guard movement.kind != "transferIn", movement.kind != "transferOut" else {
+            throw AssetMovementServiceV2Error.invalidAmount
         }
         do {
             if !fromPlanning && movement.amountMinorUnits < 0 {

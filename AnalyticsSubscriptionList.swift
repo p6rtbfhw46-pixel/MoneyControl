@@ -8,6 +8,34 @@ extension RecurringTransactionV2 {
     }
 }
 
+struct SubscriptionCost {
+    let annual: Decimal
+    var monthly: Decimal { annual / 12 }
+
+    init(_ plans: [RecurringTransactionV2], year: Int = Calendar.current.component(.year, from: .now)) {
+        annual = plans.reduce(Decimal.zero) { total, plan in
+            let count: Int
+            switch plan.recurrence {
+            case .weekly:
+                let calendar = Calendar.current
+                let weekday = plan.occurrenceWeekday ?? calendar.component(.weekday, from: plan.startsAt)
+                let first = Date.monthStart(month: 1, year: year)
+                let offset = (weekday - calendar.component(.weekday, from: first) + 7) % 7
+                let days = calendar.range(of: .day, in: .year, for: first)?.count ?? 365
+                count = 1 + (days - 1 - offset) / 7
+            case .monthly: count = 12
+            case .quarterly: count = 4
+            case .semiannual: count = 2
+            case .annual, .yearlyMonth: count = 1
+            case nil: return total
+            }
+            let money = MoneyV2Value(minorUnits: plan.amountMinorUnits, currencyCode: plan.currencyCode,
+                                     minorUnitScale: plan.minorUnitScale)
+            return total + money.decimalValue * Decimal(count)
+        }
+    }
+}
+
 struct AnalyticsSubscriptionList: View {
     let transactions: [RecurringTransactionV2]
 
@@ -35,14 +63,17 @@ struct AnalyticsSubscriptionList: View {
     }
 
     private func subtitle(for transaction: RecurringTransactionV2) -> String {
-        let dateStyle = Date.FormatStyle(date: .abbreviated, time: .omitted)
-            .locale(Locale(identifier: AppStrings.currentLocaleIdentifier))
-        var parts = [transaction.startsAt.formatted(dateStyle)]
+        var parts = [String]()
         if let recurrence = transaction.recurrence {
             parts.append(recurrence.title)
         }
-        if let day = transaction.occurrenceDay {
+        if transaction.recurrence == .weekly, let weekday = transaction.occurrenceWeekday {
+            parts.append(Date.weekdayName(for: min(7, max(1, weekday))))
+        } else if let day = transaction.occurrenceDay, day > 0 {
             parts.append("\(AppStrings.text(.day)) \(day)")
+        }
+        if transaction.recurrence == .annual {
+            parts.append(Date.monthName(forMonthNumber: transaction.startsAt.monthNumber))
         }
         return parts.joined(separator: " - ")
     }

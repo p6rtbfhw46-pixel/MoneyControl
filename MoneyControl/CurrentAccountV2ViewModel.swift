@@ -61,7 +61,9 @@ final class CurrentAccountV2ViewModel {
                 status: status, listIndex: listIndex
             )
             self.summaryFilter = summaryFilter
-            let unpaid = try summaryFilter.map { try repository.unpaidExpenses(periodKey: periodKey, filter: $0) }
+            let scope = snapshot?.currencyScope
+            let unpaidFilter = scope == nil ? summaryFilter : (summaryFilter ?? .init())
+            let unpaid = try unpaidFilter.map { try repository.unpaidExpenses(periodKey: periodKey, filter: $0, currency: scope) }
             let account = snapshot?.accountBalances.first
             filteredUnpaidExpenses = unpaid.map {
                 NSDecimalNumber(decimal: MoneyV2Value(minorUnits: $0, currencyCode: account?.currencyCode ?? "EUR",

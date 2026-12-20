@@ -1,115 +1,106 @@
 import SwiftUI
 
-/// Grelha de calendário alimentada exclusivamente por ocorrências V2 materializadas.
+/// iPad calendar. Only the selected month's materialized V2 occurrences are grouped.
 struct CurrentAccountV2CalendarView: View {
     let month: Date
     let today: Date
     let days: [Int?]
     let weekdaySymbols: [String]
     let presentation: CurrentAccountV2DisplayState
-    let onDaySelect: (Int) -> Void
-    let onSelect: (UUID) -> Void
     let onEdit: (UUID) -> Void
     let onPay: (UUID) -> Void
-
-    private var rowsByDay: [Int: [CurrentAccountV2CalendarRow]] {
-        CurrentAccountV2CalendarData.rowsByDay(rows: presentation.rows)
-    }
+    let onDelete: (UUID) -> Void
 
     var body: some View {
-        VStack(spacing: 0) {
-            LazyVGrid(
-                columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7),
-                spacing: 4
-            ) {
-                ForEach(weekdaySymbols, id: \.self) { symbol in
-                    Text(symbol)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 4)
-                }
-
-                ForEach(Array(days.enumerated()), id: \.offset) { _, day in
-                    dayCell(day)
+        let grouped = CurrentAccountV2CalendarData.rowsByDay(rows: presentation.rows)
+        ScrollView {
+            VStack(spacing: 10) {
+                CurrentAccountCalendarWeekdayHeader(symbols: weekdaySymbols)
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 7), spacing: 8) {
+                    ForEach(days.enumerated(), id: \.offset) { _, day in
+                        if let day {
+                            let date = month.date(day: day)
+                            CalendarDayCell(day: day, date: date, isToday: Calendar.current.isDate(date, inSameDayAs: today),
+                                            rows: grouped[day] ?? [], periodKey: presentation.periodKey,
+                                            onEdit: onEdit, onPay: onPay, onDelete: onDelete)
+                        } else {
+                            Color.clear.frame(minHeight: 144)
+                        }
+                    }
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 8)
+            .padding(.horizontal)
+            .padding(.top, 4)
+            .padding(.bottom, 18)
+        }
+        .accessibilityIdentifier("calendar.grid")
+    }
+}
 
+private struct CalendarDayCell: View {
+    let day: Int
+    let date: Date
+    let isToday: Bool
+    let rows: [CurrentAccountV2CalendarRow]
+    let periodKey: Int
+    let onEdit: (UUID) -> Void
+    let onPay: (UUID) -> Void
+    let onDelete: (UUID) -> Void
+    @State private var showsDay = false
+    @State private var selected: CurrentAccountV2CalendarRow?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Button { showsDay = true } label: {
+                CurrentAccountCalendarDayLabel(day: day, isToday: isToday)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityIdentifier("calendar.day.\(day)")
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 24), spacing: 4)], alignment: .leading, spacing: 5) {
+                ForEach(rows.prefix(9)) { item in
+                    let row = item.row
+                    let color = row.isIncome ? AppPalette.positive : ExpenseCategory(rawValue: row.category ?? "")?.color ?? AppPalette.primary
+                    Button { selected = item } label: {
+                        CurrentAccountCalendarTransactionLabel(
+                            icon: row.isIncome ? "banknote.fill" : ExpenseTypeIcon.name(for: row.expenseName ?? row.title),
+                            textColor: color,
+                            backgroundColor: row.isIncome ? AppPalette.mintSurface : color.opacity(0.18),
+                            statusColor: row.isPaidOrReceived ? AppPalette.positive : AppPalette.primary
+                        )
+                    }
+                    .accessibilityLabel(row.title)
+                    .accessibilityValue(NSDecimalNumber(decimal: row.amount).doubleValue.currencyText)
+                }
+                if rows.count > 9 {
+                    Button { showsDay = true } label: {
+                        CurrentAccountCalendarMoreLabel(hiddenCount: rows.count - 9)
+                    }
+                    .accessibilityIdentifier("calendar.more.\(day)")
+                }
+            }
+            .frame(maxWidth: 84)
             Spacer(minLength: 0)
         }
-        .background(AppPalette.appBackground)
-    }
-
-    @ViewBuilder
-    private func dayCell(_ day: Int?) -> some View {
-        if let day {
-            let rows = rowsByDay[day] ?? []
-            VStack(alignment: .leading, spacing: 4) {
-                Text(String(day))
-                    .font(.caption.weight(isToday(day) ? .bold : .regular))
-                    .foregroundStyle(isToday(day) ? AppPalette.primary : .primary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                ForEach(rows.prefix(3)) { row in
-                    Button {
-                        onSelect(row.id)
-                    } label: {
-                        HStack(spacing: 3) {
-                            Circle()
-                                .fill(row.kind == "income" ? Color.green : Color.red)
-                                .frame(width: 5, height: 5)
-                            Text(row.title)
-                                .font(.caption2)
-                                .lineLimit(1)
-                            Spacer(minLength: 0)
-                        }
-                        .foregroundStyle(.primary)
-                    }
-                    .buttonStyle(.plain)
-                    .contextMenu {
-                        if row.status != "paid" && row.status != "received" {
-                            Button {
-                                onPay(row.id)
-                            } label: {
-                                Label(AppStrings.text(.pay), systemImage: "checkmark.circle")
-                            }
-                        }
-                        Button {
-                            onEdit(row.id)
-                        } label: {
-                            Label(AppStrings.text(.editPrefix), systemImage: "pencil")
-                        }
-                    }
-                }
-
-                if rows.count > 3 {
-                    Text("+\(rows.count - 3)")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-
-                Spacer(minLength: 0)
-            }
-            .padding(6)
-            .frame(minHeight: 76, alignment: .topLeading)
-            .background(Color.white.opacity(0.65))
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .contentShape(Rectangle())
-            .onTapGesture {
-                onDaySelect(day)
-            }
-        } else {
-            Color.clear
-                .frame(minHeight: 76)
+        .buttonStyle(.plain)
+        .padding(.vertical, 7)
+        .padding(.horizontal, 3)
+        .frame(maxWidth: .infinity, minHeight: 144, maxHeight: .infinity, alignment: .topLeading)
+        .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 12))
+        .overlay {
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(isToday ? AppPalette.primary.opacity(0.45) : AppPalette.separator, lineWidth: 1)
+                .allowsHitTesting(false)
         }
-    }
-
-    private func isToday(_ day: Int) -> Bool {
-        let calendar = Calendar.current
-        return calendar.component(.day, from: today) == day
-            && calendar.component(.month, from: today) == calendar.component(.month, from: month)
-            && calendar.component(.year, from: today) == calendar.component(.year, from: month)
+        .popover(isPresented: $showsDay) {
+            CurrentAccountV2CalendarDayView(date: date, rows: rows, periodKey: periodKey,
+                                            onEdit: onEdit, onPay: onPay, onDelete: onDelete)
+                .presentationCompactAdaptation(.popover)
+        }
+        .popover(item: $selected) { item in
+            CurrentAccountV2CalendarDetailView(row: item.row, periodKey: periodKey,
+                                               onEdit: onEdit, onPay: onPay, onDelete: onDelete)
+                .presentationCompactAdaptation(.popover)
+        }
     }
 }

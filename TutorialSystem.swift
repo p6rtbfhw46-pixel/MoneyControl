@@ -160,8 +160,8 @@ enum SpendWiseTutorials {
                 id: "multipleAccounts.sidebarAccounts", target: .sidebarAccounts,
                 title: pt ? "Consulte as suas contas" : "View your accounts",
                 message: pt
-                    ? "Abra Contas para consultar os saldos individuais e escolher a conta principal."
-                    : "Open Accounts to see individual balances and choose your primary account.",
+                    ? "Toque em «Ver contas» para consultar os saldos individuais e escolher a conta principal."
+                    : "Tap “View accounts” to see individual balances and choose your primary account.",
                 advanceMode: .nextButton
             )
         ]

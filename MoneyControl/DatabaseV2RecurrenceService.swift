@@ -1,7 +1,7 @@
 import Foundation
 import SwiftData
 
-struct V2PeriodKey: Sendable, Equatable {
+nonisolated struct V2PeriodKey: Sendable, Equatable {
     let year: Int
     let month: Int
 
@@ -110,7 +110,7 @@ final class RecurrenceGenerationServiceV2 {
             // Look up only the candidate identities, including occurrences moved to another month.
             var pending: [(series: RecurringTransactionV2, date: Date, identity: String)] = []
             for series in recurringTransactions where (series.resumePeriodKey ?? key) <= key {
-                for occurrence in scheduledDates(for: series, period: period) {
+                for occurrence in VirtualScheduleV2(series, calendar: calendar).dates(in: period) {
                     let identity = V2OccurrenceIdentity.occurrenceIdentity(stableIdentity: series.stableIdentity,
                                                                          occurrenceToken: occurrence.token)
                     pending.append((series, occurrence.date, identity))
@@ -237,26 +237,43 @@ final class RecurrenceGenerationServiceV2 {
         return summary
     }
 
-    private func scheduledDates(
-        for recurrence: RecurringTransactionV2,
-        period: V2PeriodKey
-    ) -> [(date: Date, token: String)] {
+}
+
+// Both the materializer and read-only forecasts use the same calendar and identity tokens.
+nonisolated struct VirtualScheduleV2: Sendable {
+    let calendar: Calendar
+    let startsAt: Date
+    let endsAt: Date?
+    let frequency: String
+    let occurrenceDay: Int?
+    let occurrenceWeekday: Int?
+
+    init(_ series: RecurringTransactionV2, calendar: Calendar) {
+        self.calendar = calendar
+        startsAt = series.startsAt
+        endsAt = series.endsAt
+        frequency = series.frequency
+        occurrenceDay = series.occurrenceDay
+        occurrenceWeekday = series.occurrenceWeekday
+    }
+
+    func dates(in period: V2PeriodKey) -> [(date: Date, token: String)] {
         guard let periodStart = calendar.date(from: DateComponents(year: period.year, month: period.month, day: 1)) else {
             return []
         }
 
-        if let endDate = recurrence.endsAt, endDate < periodStart {
+        if let endDate = self.endsAt, endDate < periodStart {
             return []
         }
 
-        let frequency = recurrence.frequency.lowercased()
+        let frequency = self.frequency.lowercased()
         let monthDistance = monthsBetween(
-            from: V2PeriodKey(date: recurrence.startsAt, calendar: calendar),
+            from: V2PeriodKey(date: self.startsAt, calendar: calendar),
             to: period
         )
 
         if frequency == "weekly" {
-            return weeklyDates(for: recurrence, period: period)
+            return weeklyDates(period: period)
         }
 
         let interval: Int
@@ -277,12 +294,12 @@ final class RecurrenceGenerationServiceV2 {
             return []
         }
 
-        guard let date = date(for: recurrence, in: period) else {
+        guard let date = date(in: period) else {
             return []
         }
 
-        guard calendar.startOfDay(for: date) >= calendar.startOfDay(for: recurrence.startsAt),
-              recurrence.endsAt.map({ date <= $0 }) ?? true else {
+        guard calendar.startOfDay(for: date) >= calendar.startOfDay(for: self.startsAt),
+              self.endsAt.map({ date <= $0 }) ?? true else {
             return []
         }
 
@@ -290,7 +307,6 @@ final class RecurrenceGenerationServiceV2 {
     }
 
     private func weeklyDates(
-        for recurrence: RecurringTransactionV2,
         period: V2PeriodKey
     ) -> [(date: Date, token: String)] {
         guard let periodStart = calendar.date(from: DateComponents(year: period.year, month: period.month, day: 1)) else {
@@ -300,7 +316,7 @@ final class RecurrenceGenerationServiceV2 {
         guard let days = calendar.range(of: .day, in: .month, for: periodStart) else {
             return []
         }
-        let weekday = recurrence.occurrenceWeekday ?? calendar.component(.weekday, from: recurrence.startsAt)
+        let weekday = self.occurrenceWeekday ?? calendar.component(.weekday, from: self.startsAt)
         var matches: [(Date, Int)] = []
 
         for day in days {
@@ -313,22 +329,21 @@ final class RecurrenceGenerationServiceV2 {
         }
 
         return matches.filter { date, _ in
-            date >= calendar.startOfDay(for: recurrence.startsAt) && (recurrence.endsAt.map { date <= $0 } ?? true)
+            date >= calendar.startOfDay(for: self.startsAt) && (self.endsAt.map { date <= $0 } ?? true)
         }.map { date, ordinal in
             (date, "\(period.rawValue)-weekly-\(weekday)-\(ordinal)")
         }
     }
 
     private func date(
-        for recurrence: RecurringTransactionV2,
         in period: V2PeriodKey
     ) -> Date? {
         guard let periodStart = calendar.date(from: DateComponents(year: period.year, month: period.month, day: 1)) else {
             return nil
         }
 
-        let day = recurrence.occurrenceDay
-            ?? calendar.component(.day, from: recurrence.startsAt)
+        let day = self.occurrenceDay
+            ?? calendar.component(.day, from: self.startsAt)
         let validDay = min(
             day,
             calendar.range(of: .day, in: .month, for: periodStart)?.count ?? day

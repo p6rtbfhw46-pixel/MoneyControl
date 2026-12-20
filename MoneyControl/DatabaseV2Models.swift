@@ -745,7 +745,7 @@ final class AuditLogEntryV2 {
     }
 }
 
-enum V2OccurrenceIdentity {
+nonisolated enum V2OccurrenceIdentity {
     static func occurrenceIdentity(stableIdentity: String, occurrenceToken: String) -> String {
         "\(stableIdentity)::\(occurrenceToken)"
     }

@@ -2,6 +2,25 @@ import Foundation
 import Observation
 import SwiftData
 
+struct ManagementBalances {
+    private(set) var totals: [String: Decimal] = [:]
+
+    init(_ values: [MoneyV2Value], negative: Bool = false) {
+        for value in values {
+            totals[value.currencyCode, default: 0] += negative ? -value.decimalValue : value.decimalValue
+        }
+    }
+
+    var text: String {
+        if totals.count <= 1 {
+            return NSDecimalNumber(decimal: totals.values.first ?? 0).doubleValue.currencyText
+        }
+        return totals.keys.sorted().map { code in
+            totals[code, default: 0].formatted(.currency(code: code))
+        }.joined(separator: " · ")
+    }
+}
+
 struct ManagementV2AccountRow: Identifiable, Equatable {
     let id: UUID
     let name: String
@@ -87,8 +106,12 @@ final class AccountsV2ViewModel {
         }
     }
 
+    var balances: ManagementBalances { ManagementBalances(rows.map(\.balance)) }
+
     var totalBalanceMinorUnits: Int64 {
-        rows.reduce(0) { $0 + $1.balanceMinorUnits }
+        guard let first = rows.first else { return 0 }
+        return MoneyV2Value(decimalValue: balances.totals[first.currencyCode, default: 0],
+                            currencyCode: first.currencyCode, minorUnitScale: first.minorUnitScale).minorUnits
     }
 }
 

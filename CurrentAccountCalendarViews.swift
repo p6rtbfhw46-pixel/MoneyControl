@@ -42,7 +42,7 @@ struct CurrentAccountCalendarWeekdayHeader: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            ForEach(symbols, id: \.self) { symbol in
+            ForEach(symbols.enumerated(), id: \.offset) { _, symbol in
                 Text(symbol)
                     .font(.caption.bold())
                     .foregroundStyle(AppPalette.mutedText)
@@ -71,6 +71,8 @@ struct CurrentAccountCalendarMoreLabel: View {
     var body: some View {
         Text("+\(hiddenCount)")
             .font(.caption2.bold())
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
             .foregroundStyle(AppPalette.mutedText)
             .frame(width: 24, height: 24)
             .background(AppPalette.separator.opacity(0.7), in: Circle())

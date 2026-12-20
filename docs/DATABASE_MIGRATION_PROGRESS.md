@@ -1906,3 +1906,111 @@ Após reabrir, a leitura da base sintética confirmou 49 000 despesas com descri
 O repositório devolve uma previsão opcional para a Conta Corrente. Os meses anteriores e os posteriores ao segundo mês seguinte deixam de apresentar um zero fictício. Os nove testes de CurrentAccountV2ViewModelTests passaram em iPhone 17e e iPad Pro de 11 polegadas. Incluem zero real, mudança de ano, filtros e rendimentos reservados. No iPhone, testRemainingCardFollowsForecastWindow confirmou a ocultação, o regresso do cartão e a permanência de «Ainda por Pagar». A instalação separada SpendWise 49k foi atualizada no iPhone 18 Pro e manteve os 49 000 registos e os totais dos 49 meses.
 
 A revisão do código confirmou as 12 entradas e 38 pares de título e mensagem em PT e EN, incluindo a variante de iPad. Foram inspecionadas as imagens dos cabeçalhos. No iPhone passaram a configuração inicial em inglês, o convite em português e inglês e o guia de Recorrentes em inglês. No iPad passaram Recorrentes e Primeiros passos em português e Várias contas em inglês. Não foram percorridos manualmente todos os passos nas duas línguas.
+
+## Barra lateral e calendário no iPad — 14 de dezembro de 2026
+
+A referência do iPhone foi guardada no commit 80aaeb6 em refactor/incremental-performance. Na fase seguinte, Contas passou para baixo do Resumo, Planeamentos ganhou uma entrada própria e os destinos da barra lateral deixaram de acrescentar o cabeçalho genérico de Gestão. Os menus nativos de Conta Corrente e Recorrentes ficam junto ao botão de adição.
+
+O calendário do iPad agrupa as ocorrências materializadas do mês uma vez por apresentação da grelha. Recupera os componentes de dia, ícones e contagem da referência main e apresenta os cartões V2 em janelas ancoradas na célula. O corpo e os auxiliares do cartão extraído da lista coincidem com 80aaeb6, com a chave do mês passada diretamente ao componente.
+
+No iPad Pro de 11 polegadas passaram cinco testes de interface com dados isolados. Foram verificados Contas e Planeamentos, os dois menus, pagamento e edição pelo calendário, um dia com 13 movimentos e os tutoriais Várias contas e Primeiros passos. No iPhone 17e passaram sete testes de interface sobre pagamentos parciais, histórico, primeiros passos, ordenação, Contas, previsão e Planeamentos. Passaram também os três testes de apresentação da Conta Corrente V2. O Xcode reportou uma falha na recolha de diagnósticos após uma execução no iPhone com os testes concluídos sem falhas. As capturas do iPad mostram a orientação vertical. A aplicação restringe a orientação a vertical no AppDelegate.
+
+## Banners originais e atalhos do iPad — 15 de dezembro de 2026
+
+A versão final usa os recursos originais de cada idioma. O catálogo de imagens não tem alterações em relação ao commit 80aaeb6. O componente AreaHeroImage uniformiza as dimensões das áreas principais, sem contorno nem sombra. As primeiras medições incluíam as margens da ilustração fora da área visível. O elemento de acessibilidade passou a identificar a moldura visível. As capturas revelaram uma faixa clara em Poupanças em inglês e texto junto à margem de Recorrentes. Foi ajustado o enquadramento mantendo os ficheiros originais.
+
+Os testes testAreaBannerSizes e testPortugueseAreaBanners passaram nos simuladores iPhone 17e e iPad Pro de 11 polegadas. Foram comparadas as alturas e larguras de oito áreas no iPhone e sete no iPad, que usa a barra lateral em vez do ecrã geral de Gestão. No iPad foram verificados o acesso direto ao editor a partir de outra área, o botão lateral com Planeamentos já aberto, a ausência do botão no topo e os destaques dos tutoriais de Planeamentos e Contas. No iPhone passaram os testes do tutorial e do editor de Planeamentos. Sem validação em equipamento físico.
+
+## Nitidez dos dois banners — 15 de dezembro de 2026
+
+Análise e Recorrentes passaram a apresentar texto nativo e a manter a proporção da parte ilustrada dos recursos existentes. Nos simuladores iPhone 17e e iPad Pro de 11 polegadas passaram testAreaBannerSizes e testPortugueseAreaBanners, com verificação dos títulos acessíveis e dimensões em inglês e português. O teste testTutorialFirstSteps passou nos dois dispositivos com o novo convite. Foram revistas capturas da transição entre o fundo e o texto. Sem alteração dos ficheiros de imagem.
+
+## Revisão de Análise, Contas, Créditos e Poupanças — 15 de dezembro de 2026
+
+A marca no anel de Análise estava presente no desenho de origem. A nova versão desenha o anel em SwiftUI e preserva o restante gráfico. Foi removida a proporção forçada em Contas. Os textos de Contas, Créditos e Poupanças são agora nativos. Passaram testAreaBannerSizes e testPortugueseAreaBanners no iPhone 17e e iPad Pro de 11 polegadas, com verificação dos títulos localizados e das dimensões. Foram inspecionadas capturas dos simuladores. Sem alterações aos ficheiros de imagem.
+
+## Conta Corrente e Planeamentos — 15 de dezembro de 2026
+
+Os testes testAreaBannerSizes e testPortugueseAreaBanners passaram nos simuladores iPhone 17e e iPad Pro de 11 polegadas. Confirmaram as dimensões comuns, os títulos em português e inglês e a alternância do botão do olho. As ilustrações usam os recursos originais com escala proporcional.
+
+## Amortização mensal simulada — 15 de dezembro de 2026
+
+A projeção mantém o ano hipotético de janeiro a dezembro. Calcula as prestações ligadas a cada crédito e o reforço sobre a margem positiva de cada mês, em Decimal com arredondamento mensal a cêntimos. Meses excluídos não amortizam, mas contam no prazo. O cartão e o detalhe limitam os pagamentos ao saldo em dívida. Cada linha individual simula um crédito isolado. O total partilha o reforço pela ordem da lista, depois de aplicar as prestações vinculadas. Não há gravação nem extrapolação para além do ano.
+
+Passaram os 11 testes de DatabaseV2RecurringTransactionServiceTests e os testes de interface testHypotheticalYearAndRemainingSpend e testMonthlyCreditPayoffExample no simulador iPhone 17e. Com dívida de 1 691 € e prestações de 112 €, o teste de domínio aplicou 347 € adicionais em janeiro e confirmou 896 € após quatro meses e liquidação em dezembro. Com reforços disponíveis de 320 € por mês, confirmou o quarto mês, 448 € em prestações e 1 243 € adicionais. Foram também testados os meses excluídos, pagamentos anuais, limites, arredondamento e o total de vários créditos. O teste de interface reproduziu os valores da captura com margem positiva apenas em dezembro, verificou 12 meses e confirmou que excluir dezembro impede a liquidação no ano. A distribuição mensal real não consta da captura.
+
+### Projeção de créditos a partir do mês corrente — 18 de dezembro de 2026
+
+Substitui a simulação de crédito de 15 de dezembro. A média anual antecipava montantes futuros. A correção intermédia ainda projetava um ano hipotético, retirava prestações em meses excluídos, mantinha as despesas após a liquidação e calculava os cartões como simulações independentes.
+
+CreditForecast carrega uma fotografia de leitura num contexto próprio. Consulta movimentos do período, rendimentos atribuídos ao orçamento, ocorrências individuais movidas, exclusões e séries ativas. As identidades existentes impedem duplicação, mesmo para movimentos liquidados. Apenas o montante pendente entra na previsão. VirtualScheduleV2 partilha o calendário e os tokens com a geração real. Não há alterações no schema, gravações ou alargamento da janela persistida. A simulação de poupanças mantém o ano hipotético.
+
+Dois cenários independentes em cêntimos, até 600 meses, sem juros adicionais. Primeiro descontam-se as prestações limitadas ao saldo de todos os créditos. A percentagem aplica-se uma única vez à margem global positiva, com arredondamento bancário. As prestações libertadas aumentam automaticamente o remanescente e entram uma única vez no cálculo do reforço. Meses desmarcados só bloqueiam reforços. Distribuição igual por defeito, ou prioridade ao menor ou maior saldo após as prestações, com UUID para desempate. CreditAccountV2 não tem taxa de juro. Os cartões e o resumo usam o mesmo resultado. O motor é cancelável e as alterações dos controlos não voltam à base de dados.
+
+Xcode 27, esquema MoneyControl Full Tests, iPhone 17e com iOS 26.5 e dados de teste. Passaram 8 testes CreditForecastTests e 10 DatabaseV2RecurringTransactionServiceTests. O cálculo comparativo com 40 créditos durante 600 meses demorou cerca de 80 ms no simulador, excluindo leitura e desenho. A regressão de janeiro a julho liquidou 1691 € com 784 € de prestações e 907 € de reforços, sobrando 245,10 € em julho. Sem reforços foram 16 meses. O cenário anterior com o prémio apenas em dezembro manteve 347 € de reforço em dezembro e passou a 16 meses ao excluir esse mês. Verificados também saldo negativo, arredondamento, seleção, reinvestimento, calendário, pagamento parcial, horizonte e reconciliação entre períodos.
+
+Reinvestimento automático validado no iPhone 17e com nove testes do motor e um teste de interface. Com duas prestações de 100 €, a liquidação de um crédito aumenta o remanescente de 200 € para 300 €. O reforço seguinte é de 75 € a 25% ou 300 € a 100%.
+
+Gráfico de créditos validado no simulador iPhone 17e. Passaram os nove testes de cálculo, testCreditChartPaging com dois créditos e gesto horizontal, testMonthlyCreditPayoffExample com os três seletores e as setas, e testHypotheticalYearAndRemainingSpend durante a integração. As capturas revelaram que o último número do eixo era omitido. A marcação de dois em dois meses com âncoras centradas permitiu confirmar o mês 24 na segunda página. Sem validação específica no iPad.
+
+O detalhe mensal passou a destacar o reforço efetivo sem alterar o motor financeiro. Compilação e nove testes CreditForecastTests passaram. No iPhone 17e em inglês, testHypotheticalYearAndRemainingSpend confirmou o reforço de 200 sobre 800 disponíveis a 25%. A captura mostra prestação de 150 e total de 350. Sem validação visual no iPad ou em português nesta alteração.
+
+### Validação do simulador de créditos em iPad — 19 de dezembro de 2026
+
+Xcode, esquema MoneyControl Full Tests, iOS 26.5. Passaram testPadCreditForecastPT e testPadCreditForecastEN nos simuladores iPad Pro M5 de 11 e 13 polegadas em retrato. Nos dois idiomas, a simulação de dois créditos usa 25% de 720, com reforço total de 180 repartido em duas parcelas de 90. Capturas do cartão, gráfico e detalhe mensal permitiram ajustar a altura do gráfico e a distribuição dos cartões, que inicialmente deixava uma coluna vazia no iPad de 13 polegadas. Passaram ainda testHypotheticalYearAndRemainingSpend e testMonthlyCreditPayoffExample no iPhone 17e. Os nomes Test loan e Second loan são dados fictícios da fixture. Sem alterações nos cálculos ou na persistência.
+
+### Preferências locais da simulação de créditos e evolução mensal
+
+CreditForecastPreferences usa um único valor em UserDefaults. As escolhas são cruzadas com os identificadores dos créditos com dívida à entrada e em cada atualização dos dados. Nenhum saldo ou resultado da projeção é guardado nas preferências. Não há alteração do schema ou dos serviços financeiros.
+
+Xcode, iOS 26.5, dados fictícios isolados. Passaram os 11 testes de CreditForecastTests. O teste de integração repetiu o fluxo com crédito selecionado e desmarcado. Uma dívida de 100 € com pagamento pendente passou a 60 € e depois a zero com pagamentos de 40 € e 60 €. A projeção considerou apenas o montante em falta. Após remover o crédito liquidado pela operação normal da V2, a segunda dívida continuou em 200 €, a conta passou de 500 € a 400 €, com dois movimentos e reconciliação consistente. Verificaram-se também seleção vazia e créditos novos.
+
+O gráfico foi testado com toque e mudança de página no iPhone. A interface de créditos foi exercitada em PT no iPhone e no iPad Pro de 11 polegadas e em EN no iPad Pro de 13 polegadas. A execução simultânea no mesmo simulador interferiu no arranque de um processo. As execuções seguintes foram separadas por dispositivo. O teste de reabertura passou a aguardar o fecho de cada seletor antes de interagir com o seguinte.
+
+Na repetição isolada no iPhone 17e passaram os 11 testes de domínio e testCreditPreferencesAfterRelaunch. A reabertura confirmou 75%, janeiro excluído, prioridade à maior dívida e a identidade do crédito desmarcado.
+
+Deslocamento contínuo e nomes de apresentação validados em simuladores iOS 26.5. Passaram os 11 testes de CreditForecastTests e três percursos de interface. No iPhone 17e, testCreditChartContinuousScrolling confirmou que um arrasto curto avançou de dezembro para março, a consulta por toque e a distinção de dois créditos com nome igual na seleção, legenda e cartões. testMonthlyCreditPayoffExample confirmou as setas e os meses excluídos. No iPad Pro de 13 polegadas, testPadCreditForecastPT confirmou a descrição Visa Revolut no pagamento e na explicação mensal.
+
+### Nome e descrição na simulação de créditos
+
+O nome original e a descrição livre passam a aparecer juntos em todas as referências da simulação. O teste de interface usa dois créditos com o mesmo nome, um com descrição longa e o outro sem descrição. O gráfico e a seleção foram verificados no iPhone. A verificação visual do estado anual detetou que a primeira versão expunha o estado na acessibilidade sem o desenhar corretamente. O ícone e o texto passaram a ser componentes separados. A nova captura do iPhone confirmou «Liquidado» em verde acima de cada nome. Sem alteração dos saldos, identificadores ou preferências.
+
+### 2026-12-19 — Conta corrente, amortização e transferências
+
+- Os filtros de estado aplicam-se por tipo antes da paginação. Validaram-se as nove combinações e a coexistência de pagamentos e receitas por receber.
+- A pré-visualização de amortização mostra a dívida atual, o valor a aplicar e o saldo previsto, sem lançar movimentos. Testes avulso (42 − 12 = 30) e recorrente (125 − 25 = 100).
+- Contas e Poupanças partilham a transferência interna V2, incluindo entre poupanças. Os dois efeitos são atómicos e não se editam ou removem isoladamente. O resumo das poupanças inclui entradas e saídas e o histórico contabiliza a transferência uma vez.
+- Xcode, iOS 26.5, dados fictícios. Passaram 28 testes em quatro suites, incluindo repetição, restauro e reconciliação, e sete testes distintos de interface em execuções seletivas (seis no iPhone 17e em EN e um no iPad Pro 11 em PT). Sem validação em equipamento físico.
+
+### 2026-12-20 — Subscrições em Insights
+
+Seletor abaixo do título e total. A lista omite a data de início e inclui o mês nas anuais. Dois testes de interface PT e EN passaram no simulador iPhone 17e. Captura PT verificada com título numa linha e ambas as periodicidades em Todos.
+
+### 2026-12-20 — Reforço de poupanças
+
+O cartão usa a simulação de recorrências existente, arredonda cada reforço a cêntimos com Decimal e usa a mesma série para o total, gráfico, objetivo e detalhe mensal. Sem alteração de schema. Xcode no iPhone 17e simulado, com dados fictícios, 11 testes de DatabaseV2AreaRepositoryTests e três testes de interface passaram. Capturas PT e EN verificadas. Com saldo 100, objetivo 900 e remanescente 800, a meta passa de abril a 25% para março a 50% excluindo janeiro. O relançamento preservou a seleção e o reforço anual de 4400. Sem validação específica no iPad ou equipamento físico nesta alteração.
+
+### 2026-12-20 — Revisão transversal da aplicação
+
+Na branch refactor/incremental-performance, a bateria de testes unitários de MoneyControl passou. O Xcode reportou 119 testes em 20 suites, com DatabaseV2PerformanceBenchmarks desativada. Seleção de testes de interface em iOS 26.5 com dados fictícios, sem recorrer a stores pessoais. No iPad Pro 11 passaram os cinco cenários de barra lateral, calendário, criação de planeamento, transferência e simulação de crédito. No iPhone 17e passaram inicialmente sete de nove, incluindo configuração inicial, tutoriais, recorrência anual, subscrições, navegação, pagamentos e histórico. A captura da receita restaurada mostrou dois filtros ativos e o atalho Filtros com distintivo. A largura de acessibilidade do botão passou de 58 para 60 pontos com o distintivo.
+
+Resultados adicionais com bases em memória e testes temporários de diagnóstico, sem alterações ao produto nesta revisão.
+
+- Transferir 40 EUR de uma conta com 100 EUR para poupanças deixou o fecho mensal persistido em 100 EUR. Uma reconstrução de MonthlyCashFlowServiceV2 atualizou o fecho para 60 EUR, em linha com o saldo da conta. Rever TransferServiceV2 para atualizar o fluxo líquido bancário na mesma operação, sem classificar como despesa ou receita.
+- Transferir os 100 EUR de uma poupança e eliminar a origem vazia reduziu o histórico geral de uma linha para zero. Reproduzido com destino conta e com destino poupança. O saldo de destino manteve os 100 EUR. Rever a retenção dos efeitos em deleteSavingAccount e a seleção em MovementHistoryV2Repository.
+- AnalyticsV2ViewModel somou 100 EUR e 50 USD como 150 USD. Com 100 EUR ativos e 50 EUR numa poupança fechada, o total foi 150 EUR e a lista de poupanças ativas apresenta apenas a primeira. Clarificar o âmbito dos totais e separar moedas.
+- Revisão estática das traduções principais, de crédito e de poupanças encontrou as mesmas chaves e formatos em PT e EN. SettingsEditor mantém textos fixos em português nas notificações, bloqueio e palavras-passe de backup. A lista Todos em Subscrições soma valores com periodicidades diferentes sem indicar um período comum. O detalhe do orçamento em SettingsEditor só agrega semiannual, embora a geração também reconheça semi-annually.
+
+Os dois testes inicialmente afetados no iPhone passaram ao repetir com os filtros de estado em Todos. Os dados financeiros estão isolados, mas estes testes herdam preferências do simulador. As alterações temporárias de diagnóstico foram retiradas. Não foi corrida a totalidade dos testes de interface nem realizada validação em equipamento físico.
+
+### Correções após a revisão transversal — 20 de dezembro de 2026
+
+Os testes de regressão reproduziram as sete situações antes de aplicar as correções. Nos testes financeiros, 100 EUR menos uma transferência de 40 EUR para poupanças deixava um fecho de 100 EUR, a eliminação da poupança de origem apagava a linha do histórico, os totais misturavam moedas ou poupanças encerradas e a grafia semi-annually era ignorada no detalhe do orçamento. Na interface, o cartão de Subscrições somava preços por cobrança e as preferências em EN tinham notificações em PT.
+
+O serviço de transferências aplica o fluxo bancário na mesma unidade de trabalho e mantém o controlo de repetição. O marcador monthly-cash-flow-v2 provoca uma reconstrução única dos fechos na próxima atualização das bases antigas. Não há migração de schema. A consulta do histórico recupera a transferência pelo evento de auditoria quando a origem foi eliminada, com paginação própria. O teste cobre também exportação e restauro em memória. Sem evento de auditoria original não se inventa uma transferência histórica.
+
+Os testes de cálculo incluem uma devolução de 12 EUR repetida com o mesmo identificador, fecho de 72 EUR, separação EUR/USD, poupança encerrada e duas despesas semestrais de 25 EUR com total conjunto de 50 EUR em cada semestre. O exemplo de uma mensalidade e uma anuidade de 12,50 cada resulta em 162,50 por ano e 13,54 de média mensal. O teste semanal inclui o ano de 2026 com 53 quintas-feiras.
+
+Validação com Xcode, iOS 26.5 e dados de teste isolados. A última execução unitária em cada formato reportou 126 testes em 21 suites sem falhas e o grupo opcional de benchmarks desativado. Foram exercitados 62 cenários funcionais distintos nos simuladores iPhone 17e, 17 e 17 Pro e 15 cenários nos simuladores iPad Pro 11 e iPad Air 13, com sobreposição entre formatos. As contagens referem-se a execuções seletivas ao longo da revisão. Os fluxos de moeda, subscrições, segurança e backup foram repetidos em ambos os formatos depois dos últimos ajustes.
+
+A primeira execução da validação de subscrições no iPad procurou o título do iPhone. Após usar Summaries na barra lateral, a verificação passou nos dois iPads. Os testes de interface iniciam com filtros de estado neutros para não herdarem os filtros do cenário anterior. As capturas revelaram ainda dois títulos em PT na visão geral EN e o sinal negativo de uma dívida a zero. Os novos testes verificam estes casos. O teste de desempenho de arranque e quatro configurações de lançamento passaram no iPhone 17 Pro. Sem benchmarks com históricos sintéticos de 1 000 a 500 000 movimentos e sem ensaio em equipamento físico ou com dados pessoais.

@@ -20,10 +20,23 @@ final class RecurringTransactionsV2ViewModel {
         self.repository = RecurringTransactionV2Repository(context: context)
     }
 
+    private var simulationCurrency: String?
+
+    func setSimulationCurrency(_ currency: String?) {
+        guard simulationCurrency != currency else { return }
+        simulationCurrency = currency
+        simulation = RecurringYearSimulation(plans: simulationPlans)
+    }
+
+    private var simulationPlans: [RecurringTransactionV2] {
+        guard let simulationCurrency else { return rows }
+        return rows.filter { $0.currencyCode == simulationCurrency }
+    }
+
     func reload(includeInactive: Bool = false) {
         do {
             rows = try repository.transactions(status: includeInactive ? nil : "active")
-            simulation = includeInactive ? nil : RecurringYearSimulation(plans: rows)
+            simulation = includeInactive ? nil : RecurringYearSimulation(plans: simulationPlans)
             errorMessage = nil
         } catch {
             rows = []

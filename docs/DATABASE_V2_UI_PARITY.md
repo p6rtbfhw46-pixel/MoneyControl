@@ -8,7 +8,7 @@ de testar uma instalação nova e aceitar exclusivamente ficheiros V2.
 | Área/funcionalidade | Ficheiro original | Dependência V1 a substituir | Serviço/repositório V2 | Estado financeiro | Estado funcional | Estado visual | Próxima ação |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Arranque e onboarding | `MoneyControlApp.swift`, `OnboardingView.swift`, `InitialSetupWizardView.swift` | Store/configuração V1 | `makeV2Schema()`, `SpendAccountV2Service`, `SpendWiseV2ProductionContainer` | IMPLEMENTADO | IMPLEMENTADO PARCIAL | ORIGINAL PRESERVADA | Container V2 já é ativo em instalações novas; remover views legadas com queries V1 e executar regressão de arranque/persistência |
-| Navegação iPhone/iPad | `ContentView.swift`, componentes Phone/Sidebar | Estado e queries V1 | ViewModels por área | PENDENTE | PENDENTE | ORIGINAL PRESERVADA | Adaptar origem sem nova root |
+| Navegação iPhone/iPad | `ContentView.swift`, componentes Phone/Sidebar | Estado e queries V1 | ViewModels por área | IMPLEMENTADO PARCIAL | IMPLEMENTADO PARCIAL | AJUSTADA NO IPAD | Validar as restantes rotas e larguras de janela |
 | Conta corrente | `ContentView.swift`, `CurrentAccount*`, `CurrentAccountV2ListView.swift` | `MoneyTransaction`, `@Query`, cálculos históricos | `CurrentAccountV2Repository`, `CurrentAccountV2ViewModel`, `CurrentAccountV2DisplayState`, `CurrentAccountV2SummaryBar`, `CurrentAccountV2ListView`, `PaymentServiceV2`, `MonthlyTransactionServiceV2`, requests DTO-only | IMPLEMENTADO PARCIAL | IMPLEMENTADO / TESTADO PARCIAL | ORIGINAL PRESERVADA | Quando há apresentação V2, a lista e sheets usam UUIDs e comandos V2 para editar/pagar/eliminar/excluir; remover fallback MonthPage, queries V1 e migrar calendário/filtros |
 | Despesas e rendimentos | `TransactionEditor.swift`, `TransactionEditorV2.swift`, `MoneyDomain.swift` | Entidades V1 e gravação direta | `DatabaseV2TransactionService`, `MonthlyTransactionServiceV2`, `RecurringTransactionServiceV2`, `V2TransactionEditorRequest` | IMPLEMENTADO PARCIAL | IMPLEMENTADO PARCIAL | ORIGINAL PRESERVADA | Editor DTO-only V2 cobre transações simples e recorrências com validação de dias; completar campos/exclusões/pagamentos e validar paridade antes de substituir o editor original |
 | Pagamentos/recebimentos | `ContentView.swift`, `PaymentEditorV2.swift`, `CurrentAccountV2CalendarDetailView.swift`, tutoriais | Pagamentos V1 | `DatabaseV2PaymentService`, `CurrentAccountV2ViewModel`, `V2PaymentEditorRequest`, `MonthlyTransactionServiceV2` | IMPLEMENTADO PARCIAL | IMPLEMENTADO PARCIAL | ORIGINAL PRESERVADA | Editor e detalhe DTO-only V2 já recebem o último effectID e suportam reversão; migrar popover de dia/histórico e remover fallback V1 |
@@ -514,3 +514,92 @@ Por pedido do utilizador, Contas deixa de apresentar o botão flutuante de recei
 A Conta Corrente mostra «Disponível no mês» no mês atual e nos dois seguintes, incluindo resultados reais de zero. Nos restantes meses, a ausência de previsão oculta o cartão e a linha correspondente na barra lateral. O cartão «Ainda por Pagar» ocupa a largura disponível no iPhone.
 
 Os 12 tutoriais e o convite para Recorrentes acompanham o idioma da app. A introdução explica a duração da previsão. Os ecrãs de boas-vindas, o resumo de Recorrentes e o detalhe mensal passam a ter textos em inglês e português. Os guias destacam os próprios ecrãs da aplicação, com os respetivos cabeçalhos localizados.
+
+
+### Navegação e calendário do iPad — 14 de dezembro de 2026
+
+A barra lateral apresenta Contas após o Resumo e Planeamentos fora da secção Gestão. No iPad cada destino apresenta o seu próprio cabeçalho. As ações de Conta Corrente e Recorrentes abrem num menu junto ao respetivo botão de adição. No iPhone mantêm-se os separadores e os atalhos flutuantes.
+
+A grelha do iPad recupera da referência em main o destaque do dia atual, os ícones, os indicadores de estado e as janelas de detalhe por dia ou por movimento. Os dados pertencem ao mês selecionado e chegam pelo CurrentAccountV2ViewModel. Cada ação usa o identificador da ocorrência V2. A grelha adapta as colunas de ícones à largura disponível. O cartão de movimento é partilhado com a lista. A navegação e a apresentação das janelas ficam nos componentes do calendário. Não foi demonstrada equivalência visual integral com a versão histórica.
+
+### Cabeçalhos e navegação — 15 de dezembro de 2026
+
+No iPad, Contas e Planeamentos usam o mesmo cabeçalho de secção que Gestão, com as linhas «Ver contas» e «Ver planeamentos». Gestão segue Contas. A criação de planeamentos e o destaque do respetivo tutorial usam o botão da barra lateral. O iPhone mantém a criação na barra de navegação.
+
+Os banners de área no iPhone e no iPad usam os ficheiros originais PT e EN, com margens laterais de 16 pontos e proporção comum de 4,4 para 1. O enquadramento compensa as diferenças de formato das imagens de Contas e Recorrentes, a margem superior da imagem inglesa de Poupanças e o perímetro de Planeamentos. A resolução e a tipografia incorporadas nas imagens originais continuam a limitar a nitidez.
+
+### Tipografia de Análise e Recorrentes — 15 de dezembro de 2026
+
+Os dois cabeçalhos usam a parte ilustrada dos recursos originais com escala proporcional e texto SwiftUI localizado. O fundo prolonga as cores da imagem na zona de leitura. Mantêm a proporção de 4,4 para 1 e as margens dos restantes cabeçalhos. O convite de Recorrentes usa o mesmo componente com o raio de canto próprio do tutorial. Os restantes banners continuam a usar o texto integrado nos recursos.
+
+### Análise, Contas, Créditos e Poupanças — 15 de dezembro de 2026
+
+O gráfico circular de Análise é desenhado em SwiftUI para evitar a marca no segmento roxo da ilustração original. O gráfico de barras e as folhas continuam a usar a imagem do catálogo. Contas usa a carteira com escala proporcional e a variante localizada. Créditos e Poupanças conservam as ilustrações originais. Os quatro cabeçalhos usam títulos e descrições nativos em português e inglês e conservam as dimensões comuns.
+
+### Conta Corrente e Planeamentos — 15 de dezembro de 2026
+
+Os títulos e as descrições passam a usar texto nativo nas duas línguas. A Conta Corrente preserva a carteira e o telemóvel da imagem correspondente ao idioma. O botão de visibilidade conserva a posição e a área de toque originais. Planeamentos usa as duas extremidades da imagem original para manter o calendário, o avião, as moedas e as folhas. Ambos seguem as dimensões comuns dos banners.
+
+### Simulação de amortização — 15 de dezembro de 2026
+
+O prazo resulta do primeiro mês em que o saldo projetado chega a zero no ano hipotético. Se ainda houver dívida no fim do ano, o cartão indica que os 12 meses não bastam. O detalhe do total geral distingue reforço disponível, prestação aplicada, pagamento adicional e dívida final de cada mês. A simulação de poupanças mantém o cálculo anterior.
+
+### Simulação plurianual de créditos — 18 de dezembro de 2026
+
+Substitui o comportamento de 15 de dezembro apenas em Análises → Créditos. O cartão permite configurar 25%, 50%, 75% ou 100%, créditos, meses anuais de reforço e distribuição. O reinvestimento das prestações libertadas é automático. Todos os créditos ativos começam selecionados. Sem seleção não há projeção. O detalhe expansível apresenta anos civis e meses desde o mês atual. Os totais referem-se à seleção e o remanescente inclui também as prestações dos restantes créditos. A dívida após os primeiros 12 meses distingue-se dos acumulados até à liquidação ou ao limite de 50 anos.
+
+Os primeiros testes de interface não localizavam o valor do remanescente na linha agrupada nem a ação de desmarcar todos. O valor tem agora uma identificação de acessibilidade própria e o grupo de seleção não impõe o seu identificador aos botões filhos. Passaram no iPhone os percursos em português para excluir dezembro e desmarcar os créditos e em inglês para abrir o ano e conferir o remanescente mensal. Sem validação visual específica desta alteração no iPad.
+
+### Seletores e gráfico de créditos
+
+Créditos, Meses e Distribuição usam o mesmo DisclosureGroup. A percentagem continua visível. Cada crédito tem uma cor atribuída a partir da ordenação dos identificadores de todos os créditos ativos. A seleção, o gráfico e os cartões conservam essa associação ao alterar a seleção. A cor pode mudar se mudar o conjunto de créditos ativos.
+
+O gráfico apresenta períodos consecutivos de 12 meses desde o mês atual. Permite deslizar horizontalmente ou usar as setas. Cada linha termina no mês da liquidação ou no horizonte da projeção. O quadrado azul e o traço descontínuo indicam o cenário sem reforços. O círculo verde e a linha contínua indicam o cenário com reforços. Os prazos também estão escritos na legenda e nos cartões.
+
+### Reforço mensal no detalhe dos créditos
+
+O botão de detalhes tem fundo azul escuro e texto branco. O cabeçalho mensal mostra o reforço efetivo, limitado à dívida. Ao expandir, cada crédito selecionado apresenta prestação, reforço e total a pagar. A secção «Como foi calculado?» reúne o remanescente, o orçamento e a evolução da dívida. Os contadores de movimentos registados e virtuais foram retirados da apresentação.
+
+### Amortização no iPad em português e inglês
+
+O cartão usa o espaço disponível depois da barra lateral. Com pelo menos 530 pontos interiores no iPad e texto até ao tamanho Large, os cenários ficam lado a lado. Com menos espaço, os blocos ficam empilhados. O gráfico tem 275 pontos de altura no iPad e mostra os doze números dos meses nas primeiras páginas. O detalhe abre numa folha maior e reparte os cartões de pagamento pela largura e pelo número de créditos ainda com dívida. O iPhone mantém uma coluna e o tamanho de folha do sistema.
+
+Foram revistos os textos dos seletores, prazos, reforços, despesas e totais nos dois idiomas. As frequências antigas yearly e semi-annually usam os títulos traduzidos das recorrências anuais e semestrais. Os nomes de créditos introduzidos pelo utilizador são preservados.
+
+### Preferências e exploração da evolução da dívida
+
+A simulação de créditos permite selecionar créditos e meses individualmente. Os atalhos para selecionar ou desmarcar todos foram retirados dessa área. A simulação de poupanças conserva o seu botão para incluir os meses.
+
+A evolução da dívida segue o estilo do gráfico de evolução temporal com escala à esquerda, fundo arredondado, preenchimento suave, marcador e consulta por toque. A escala continua mensal. As setas e o gesto horizontal percorrem intervalos de doze meses. O resumo mostra o saldo de todos os créditos selecionados no fim do mês assinalado em cada cenário. Mantêm-se as cores dos créditos e a comparação de prazos.
+
+Percentagem, estratégia, meses excluídos e identificadores dos créditos desmarcados são preferências locais. Os saldos vêm sempre da V2. Entram por defeito os novos créditos com dívida. Créditos liquidados ou removidos deixam de participar na seleção. Desmarcar todos individualmente mantém a seleção vazia até escolher um crédito ou surgir uma nova dívida.
+
+### Deslocamento contínuo e identificação dos créditos
+
+A evolução da dívida passa a ter deslocamento horizontal livre, com até 12 meses visíveis e setas que avançam ou recuam um mês. A escala completa é fixa durante a deslocação. O gráfico desenha apenas os pontos próximos da área visível e preserva a consulta por toque.
+
+Na simulação, o nome original e a descrição livre aparecem juntos, separados por um ponto médio. Descrições vazias ou iguais ao nome são omitidas. A legenda permite passar os prazos para a linha seguinte. No resumo anual, cada crédito pago tem o estado explícito «Liquidado» ou «Paid off» junto ao ícone verde. Essa escolha é comum à seleção, aos cartões, à legenda, à acessibilidade das curvas, aos créditos liquidados por ano, aos pagamentos mensais e à explicação do cálculo. O identificador do crédito mantém-se independente do texto.
+
+### Conta Corrente, amortização e transferências com poupanças
+
+Os estados de pagamentos e receitas funcionam em paralelo. «Por receber» mantém os pagamentos e «Por pagar» mantém as receitas. Quando os dois estão ativos, cada grupo respeita o seu próprio estado. A pesquisa e os filtros de categoria e tipo conservam o âmbito anterior.
+
+Ao selecionar um crédito na classificação de amortização, o editor mostra a dívida atual, o pagamento agendado e a dívida prevista depois desse movimento. Nas edições desconta apenas a parte em falta. Se o valor ultrapassar a dívida, apresenta a diferença e limita a previsão a zero. Esta área é informativa e não lança pagamentos.
+
+Contas e Poupanças partilham «Mover dinheiro». As opções De e Para permitem alternar entre contas e poupanças ativas. O botão de troca inverte a direção. As transferências aparecem nos dois extratos, e o histórico geral considera uma única saída. A poupança regista os valores no resumo das entradas e saídas. Uma transferência não pode ser editada ou apagada como movimento isolado de poupança. Para devolver o dinheiro pode ser feita a transferência inversa.
+
+### Simulação de reforço de poupanças
+
+Em Análises, o cartão de poupanças mantém o ano hipotético das recorrências de janeiro a dezembro. O destino é o total geral ou uma poupança ativa. Apenas o destino escolhido recebe o reforço simulado. Quando a poupança tem um objetivo, a simulação indica se já foi atingido, o primeiro mês em que seria atingido ou quanto faltaria. A meta não limita os reforços. A percentagem, os meses excluídos e o identificador do destino ficam nas preferências locais. Se o destino não estiver ativo, o cartão apresenta o total geral. A simulação não altera saldos nem agenda transferências.
+
+### Validação das sete inconsistências — 20 de dezembro de 2026
+
+| Área | Comportamento |
+| --- | --- |
+| Transferências | Só o dinheiro que entra ou sai do conjunto de contas bancárias altera o fecho efetivo mensal. A transferência interna continua fora das receitas e despesas. |
+| Histórico | A eliminação da origem de uma transferência com poupanças conserva a linha no histórico geral através do evento de auditoria. Com a origem existente, apresenta-se o lançamento original uma vez. |
+| Moedas | A visão geral apresenta saldos separados por moeda. Havendo várias, a análise detalhada privilegia a moeda configurada quando disponível, seguida da conta principal ou do primeiro código disponível. Não existem taxas de câmbio. A previsão da Conta Corrente usa a moeda da conta principal quando as contas têm moedas diferentes. |
+| Poupanças | A lista de poupanças ativas, o total em Gestão e a simulação de reforço excluem poupanças encerradas. O histórico das poupanças encerradas continua consultável. |
+| Subscrições | Mensal continua a incluir apenas as mensalidades. Todos apresenta o equivalente mensal e o custo estimado de um ano completo ao preço atual, independentemente da data de adesão. O valor por linha é o preço por cobrança. As semanas usam o número de ocorrências do dia da semana no ano civil. |
+| Recorrências semestrais | O detalhe do orçamento agrega as duas grafias de frequência reconhecidas pelo gerador, sem gerar ou alterar ocorrências. |
+| Idioma | Preferências, bloqueio, biometria, pedidos de palavra-passe e erros de backup usam PT ou EN. No iPad a página das subscrições continua a chamar-se Resumos, no iPhone Insights. |

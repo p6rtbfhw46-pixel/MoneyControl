@@ -212,25 +212,25 @@ struct SettingsEditor: View {
 
             Section {
                 Toggle(isOn: $notificationsEnabled) {
-                    Label("Notificações", systemImage: notificationsEnabled ? "bell.fill" : "bell.slash")
+                    Label(AppStrings.localized("Notificações", "Notifications"), systemImage: notificationsEnabled ? "bell.fill" : "bell.slash")
                         .font(.headline.bold())
                         .foregroundStyle(AppPalette.background)
                 }
                 .tint(AppPalette.primary)
 
-                Text("A app pode usar notificações para avisos importantes, como despesas por pagar e lembretes relacionados com o orçamento.")
+                Text(AppStrings.localized("A app pode usar notificações para avisos importantes, como despesas por pagar e lembretes relacionados com o orçamento.", "SpendWise can send notifications about unpaid expenses and budget reminders."))
                     .font(.caption)
                     .foregroundStyle(AppPalette.mutedText)
                     .fixedSize(horizontal: false, vertical: true)
 
                 Toggle(isOn: $launchPaymentReminderEnabled) {
-                    Label("Aviso ao abrir a app", systemImage: "exclamationmark.circle")
+                    Label(AppStrings.localized("Aviso ao abrir a app", "Reminder at launch"), systemImage: "exclamationmark.circle")
                         .font(.headline.bold())
                         .foregroundStyle(AppPalette.background)
                 }
                 .tint(AppPalette.primary)
 
-                Text("Mostra um aviso no início ao abrir a app quando existir algo a pagar.")
+                Text(AppStrings.localized("Mostra um aviso no início ao abrir a app quando existir algo a pagar.", "Show a reminder when you open the app if a payment is due."))
                     .font(.caption)
                     .foregroundStyle(AppPalette.mutedText)
                     .fixedSize(horizontal: false, vertical: true)
@@ -382,11 +382,11 @@ struct SettingsEditor: View {
                             .frame(width: 30, height: 30)
 
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("Bloquear app com código")
+                            Text(AppStrings.localized("Bloquear app com código", "Lock app with passcode"))
                                 .font(.headline.bold())
                                 .foregroundStyle(AppPalette.background)
 
-                            Text(appLockEnabled ? "A SpendWise pede autenticação ao voltar à app." : "Crie um código de 4 dígitos para proteger o acesso à app.")
+                            Text(appLockEnabled ? AppStrings.localized("A SpendWise pede autenticação ao voltar à app.", "SpendWise asks you to authenticate when you return to the app.") : AppStrings.localized("Crie um código de 4 dígitos para proteger o acesso à app.", "Create a 4-digit passcode to protect access to the app."))
                                 .font(.subheadline)
                                 .foregroundStyle(AppPalette.mutedText)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -413,11 +413,11 @@ struct SettingsEditor: View {
                             .frame(width: 30, height: 30)
 
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("Usar \(AppLockService.biometricTypeName)")
+                            Text(AppStrings.localized("Usar \(AppLockService.biometricTypeName)", "Use \(AppLockService.biometricTypeName)"))
                                 .font(.headline.bold())
                                 .foregroundStyle(AppPalette.background)
 
-                            Text("Permite desbloquear com biometria e manter o código como alternativa.")
+                            Text(AppStrings.localized("Permite desbloquear com biometria e manter o código como alternativa.", "Use biometrics to unlock the app and keep your passcode as a backup."))
                                 .font(.subheadline)
                                 .foregroundStyle(AppPalette.mutedText)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -481,15 +481,15 @@ struct SettingsEditor: View {
                 showsAppLockSetup = false
             }
         }
-        .alert("Remover bloqueio da app?", isPresented: $showsDisableAppLockConfirmation) {
+        .alert(AppStrings.localized("Remover bloqueio da app?", "Remove app lock?"), isPresented: $showsDisableAppLockConfirmation) {
             Button(AppStrings.text(.cancel), role: .cancel) {}
-            Button("Remover", role: .destructive) {
+            Button(AppStrings.localized("Remover", "Remove"), role: .destructive) {
                 AppLockService.deletePIN()
                 appLockEnabled = false
                 appLockBiometricsEnabled = false
             }
         } message: {
-            Text("A app deixará de pedir código ou biometria ao abrir.")
+            Text(AppStrings.localized("A app deixará de pedir código ou biometria ao abrir.", "The app will no longer ask for a passcode or biometrics when you open it."))
         }
         .alert(AppStrings.text(.deleteAllDataTitle), isPresented: $showsDeleteAllDataConfirmation) {
             Button(AppStrings.text(.cancel), role: .cancel) {}
@@ -502,9 +502,9 @@ struct SettingsEditor: View {
         } message: {
             Text(backupHelp?.message ?? "")
         }
-        .alert("Encriptar backup", isPresented: $showsExportPasswordPrompt) {
-            SecureField("Palavra-passe", text: $exportPassword)
-            SecureField("Confirmar palavra-passe", text: $exportPasswordConfirmation)
+        .alert(AppStrings.localized("Encriptar backup", "Encrypt backup"), isPresented: $showsExportPasswordPrompt) {
+            SecureField(AppStrings.localized("Palavra-passe", "Password"), text: $exportPassword)
+            SecureField(AppStrings.localized("Confirmar palavra-passe", "Confirm password"), text: $exportPasswordConfirmation)
             Button(AppStrings.text(.cancel), role: .cancel) {
                 exportPassword = ""
                 exportPasswordConfirmation = ""
@@ -513,7 +513,7 @@ struct SettingsEditor: View {
                 exportEncryptedBackup()
             }
         } message: {
-            Text("Defina uma palavra-passe para proteger o ficheiro. Vai precisar dela para importar este backup.")
+            Text(AppStrings.localized("Defina uma palavra-passe para proteger o ficheiro. Vai precisar dela para importar este backup.", "Set a password to protect the file. You will need it to import this backup."))
         }
         .alert(AppStrings.text(.importBackupConfirmationTitle), isPresented: hasPendingImportedBackup) {
             Button(AppStrings.text(.cancel), role: .cancel) { pendingImportedBackup = nil }
@@ -521,8 +521,8 @@ struct SettingsEditor: View {
         } message: {
             Text(AppStrings.text(.importBackupConfirmationMessage))
         }
-        .alert("Backup encriptado", isPresented: $showsImportPasswordPrompt) {
-            SecureField("Palavra-passe", text: $importPassword)
+        .alert(AppStrings.localized("Backup encriptado", "Encrypted backup"), isPresented: $showsImportPasswordPrompt) {
+            SecureField(AppStrings.localized("Palavra-passe", "Password"), text: $importPassword)
             Button(AppStrings.text(.cancel), role: .cancel) {
                 pendingEncryptedBackup = nil
                 importPassword = ""
@@ -531,7 +531,7 @@ struct SettingsEditor: View {
                 decryptPendingBackup()
             }
         } message: {
-            Text("Introduza a palavra-passe usada ao exportar este backup.")
+            Text(AppStrings.localized("Introduza a palavra-passe usada ao exportar este backup.", "Enter the password used to export this backup."))
         }
         .alert(backupNotice?.title ?? "", isPresented: showsBackupNotice) {
             Button(AppStrings.text(.ok)) { backupNotice = nil }
@@ -699,15 +699,15 @@ struct SettingsEditor: View {
     private func backupErrorMessage(_ error: Error) -> String {
         switch error {
         case BackupError.emptyPassword:
-            return "Introduza uma palavra-passe para proteger o backup."
+            return AppStrings.localized("Introduza uma palavra-passe para proteger o backup.", "Enter a password to protect the backup.")
         case BackupError.passwordMismatch:
-            return "As palavras-passe não coincidem."
+            return AppStrings.localized("As palavras-passe não coincidem.", "The passwords do not match.")
         case BackupError.invalidBackup, SpendWiseV2BackupError.invalidFormat:
             return AppStrings.text(.importBackupFailureMessage)
         case BackupError.unsupportedVersion:
-            return "Este backup pertence a uma versão com uma estrutura de dados diferente e não pode ser restaurado nesta versão da app."
+            return AppStrings.localized("Este backup pertence a uma versão com uma estrutura de dados diferente e não pode ser restaurado nesta versão da app.", "This backup uses a different data format and cannot be restored in this version of the app.")
         case BackupError.invalidPassword:
-            return "Não foi possível desencriptar o backup. Confirme a palavra-passe."
+            return AppStrings.localized("Não foi possível desencriptar o backup. Confirme a palavra-passe.", "Could not decrypt the backup. Check your password.")
         default:
             return error.localizedDescription
         }
@@ -741,7 +741,7 @@ struct SettingsEditor: View {
             NotificationCenter.default.post(name: .spendWiseStoreDidRestore, object: nil)
             backupNotice = BackupNotice(
                 title: AppStrings.text(.deleteAllData),
-                message: "Todos os dados foram apagados."
+                message: AppStrings.localized("Todos os dados foram apagados.", "All data has been deleted.")
             )
         } catch {
             backupNotice = BackupNotice(
@@ -763,11 +763,11 @@ private struct RecurringSaveProgressCurtain: View {
                     .controlSize(.large)
                     .tint(AppPalette.background)
 
-                Text("A atualizar recorrentes…")
+                Text(AppStrings.localized("A atualizar recorrentes…", "Updating recurring transactions…"))
                     .font(.headline)
                     .foregroundStyle(AppPalette.background)
 
-                Text("A aplicar a alteração aos planeamentos futuros.")
+                Text(AppStrings.localized("A aplicar a alteração aos planeamentos futuros.", "Applying the change to future plans."))
                     .font(.subheadline)
                     .foregroundStyle(AppPalette.mutedText)
                     .multilineTextAlignment(.center)
@@ -864,7 +864,7 @@ struct BudgetSettingsView: View {
             VStack(spacing: 0) {
                 ScrollView {
                     VStack(spacing: 12) {
-                        recurringHeroImage
+                        AreaHeroImage(area: .recurring)
 
                         recurringBudgetSummaryCard
                         .tutorialField(.recurringSummary)
@@ -885,7 +885,7 @@ struct BudgetSettingsView: View {
                         .frame(maxWidth: .infinity)
                         .background(AppPalette.surface, in: RoundedRectangle(cornerRadius: 28))
                     }
-                    .padding(.horizontal)
+                    .padding(.horizontal, 16)
                     .padding(.top, 8)
                     .padding(.bottom, 128)
                 }
@@ -1006,25 +1006,6 @@ struct BudgetSettingsView: View {
         }
     }
 
-    private var recurringHeroName: String {
-        let suffix = AppStrings.currentLanguage == .portuguese ? "" : "English"
-
-        if showsListControls {
-            return "RecurringCombinedHero\(suffix)"
-        }
-
-        return selectedList == 0 ? "RecurringExpensesHero\(suffix)" : "RecurringIncomeHero\(suffix)"
-    }
-
-    private var recurringHeroImage: some View {
-        Image(recurringHeroName)
-            .resizable()
-            .scaledToFit()
-            .frame(maxWidth: .infinity)
-            .clipShape(RoundedRectangle(cornerRadius: 24))
-            .shadow(color: AppPalette.background.opacity(0.10), radius: 14, y: 6)
-    }
-
     private var recurringBudgetSummaryCard: some View {
         VStack(spacing: 10) {
             HStack(spacing: 10) {
@@ -1116,7 +1097,7 @@ struct BudgetSettingsView: View {
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(250))
             do {
-                pendingRecurringBudgetBreakdownRequest = try RecurringBudgetBreakdownRequest(months: recurringBudgetMonths())
+                pendingRecurringBudgetBreakdownRequest = try RecurringBudgetBreakdownRequest(months: Self.recurringBudgetMonths(context: modelContext))
             } catch {
                 helpNotice = BackupNotice(title: AppStrings.text(.budgetSettings), message: error.localizedDescription)
             }
@@ -1128,7 +1109,7 @@ struct BudgetSettingsView: View {
         recurringIncomeTotal - recurringBudgetedTotal
     }
 
-    private func recurringBudgetMonths() throws -> [RecurringBudgetMonthBreakdown] {
+    static func recurringBudgetMonths(context modelContext: ModelContext) throws -> [RecurringBudgetMonthBreakdown] {
         let start = V2PeriodKey(date: .now, calendar: .current)
         let first = start.rawValue
         let last = start.addingMonths(11).rawValue
@@ -1144,7 +1125,7 @@ struct BudgetSettingsView: View {
             guard let id = row.recurringTransactionID, let definition = byID[id] else { continue }
             let isIncome = row.kind == "income"
             let key = isIncome ? row.budgetPeriodKey ?? row.periodKey : row.periodKey
-            let bucket = isIncome ? "income" : definition.frequency
+            let bucket = isIncome ? "income" : (definition.recurrence?.rawValue ?? definition.frequency)
             let amount = MoneyV2Value(minorUnits: row.scheduledAmountMinorUnits, currencyCode: row.currencyCode,
                                       minorUnitScale: definition.minorUnitScale).decimalValue
             totals[key, default: [:]][bucket, default: 0] += amount
@@ -1360,7 +1341,7 @@ struct BudgetSettingsView: View {
     }
 }
 
-private struct RecurringBudgetMonthBreakdown: Identifiable {
+struct RecurringBudgetMonthBreakdown: Identifiable {
     let month: Date
     let income: Double
     let weeklyExpenses: Double

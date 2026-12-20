@@ -28,7 +28,6 @@ private extension ManagementV2AssetRow {
 struct CreditsSettingsView: View {
     var initialAccountID: UUID? = nil
     @State private var openedInitialAccount = false
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.modelContext) private var modelContext
     private var creditAccounts: [ManagementV2AssetRow] { v2ViewModel?.rows ?? [] }
     @State private var editorRequest: CreditEditorRequest?
@@ -45,9 +44,7 @@ struct CreditsSettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                if horizontalSizeClass == .compact {
-                    creditsHeroImage
-                }
+                AreaHeroImage(area: .credits)
 
                 if creditAccounts.contains(where: { $0.creditStatus == .settled }) {
                     Toggle(CreditStrings.text(.showSettled), isOn: $showsSettled)
@@ -89,7 +86,7 @@ struct CreditsSettingsView: View {
                 }
                 .buttonStyle(.plain)
             }
-            .padding()
+            .padding(16)
         }
         .background(AppPalette.appBackground)
         .task {
@@ -114,14 +111,6 @@ struct CreditsSettingsView: View {
         NotificationCenter.default.post(name: .creditsDidChange, object: nil)
     }
 
-    private var creditsHeroImage: some View {
-        Image(AppStrings.currentLanguage == .portuguese ? "CreditHero" : "CreditHeroEnglish")
-            .resizable()
-            .scaledToFit()
-            .frame(maxWidth: .infinity)
-            .clipShape(RoundedRectangle(cornerRadius: 22))
-            .shadow(color: AppPalette.background.opacity(0.10), radius: 12, y: 6)
-    }
 }
 
 private struct CreditSummaryCard: View {

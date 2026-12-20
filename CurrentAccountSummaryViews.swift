@@ -6,6 +6,7 @@ struct SpendAccountBalanceMetric: Identifiable, Equatable {
     let id: UUID
     let name: String
     let balance: Double
+    var currencyCode: String? = nil
 }
 
 struct CurrentAccountSummaryMetrics: Equatable {
@@ -26,6 +27,7 @@ struct MonthRemainingCalculation: Equatable, Sendable {
     let base: Double
     let income: Double
     let unpaidExpenses: Double
+    var currencyCode: String? = nil
 
     var result: Double { base + income - unpaidExpenses }
 }
@@ -58,6 +60,7 @@ struct AccountBalanceSummaryTile: View {
         SummaryTile(
             title: "\(AppStrings.text(.balanceThisMonth)) - \(account.name)",
             value: account.balance,
+            currencyCode: accounts.contains(where: { $0.currencyCode != account.currencyCode }) ? account.currencyCode : nil,
             helpText: AppStrings.text(.balanceThisMonthHelp),
             iconImageName: "SaldoDisponivelIcon",
             footnote: footnote,
@@ -108,6 +111,7 @@ struct CurrentAccountMonthRemainingCard: View {
                 ? AppStrings.text(.monthBudgetExceeded)
                 : AppStrings.text(.monthRemaining),
             value: value,
+            currencyCode: calculation.currencyCode,
             helpText: AppStrings.text(.monthRemainingHelp),
             iconImageName: "PodeGastarIcon",
             boldHelpNote: AppStrings.text(.monthRemainingHelpNote),

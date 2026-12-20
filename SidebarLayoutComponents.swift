@@ -1,9 +1,8 @@
 import SwiftUI
 
-struct SidebarNavigationLayout<Sidebar: View, Detail: View, BottomActions: View>: View {
+struct SidebarNavigationLayout<Sidebar: View, Detail: View>: View {
     @ViewBuilder let sidebar: Sidebar
     @ViewBuilder let detail: Detail
-    @ViewBuilder let bottomActions: BottomActions
 
     var body: some View {
         NavigationSplitView {
@@ -11,9 +10,6 @@ struct SidebarNavigationLayout<Sidebar: View, Detail: View, BottomActions: View>
         } detail: {
             NavigationStack {
                 detail
-                    .safeAreaInset(edge: .bottom) {
-                        bottomActions
-                    }
             }
         }
         .navigationSplitViewStyle(.balanced)
